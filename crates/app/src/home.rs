@@ -1556,14 +1556,18 @@ impl Render for HomePage {
         if !self.card_shift.is_empty() {
             window.request_animation_frame();
         }
+        // Network hidden in the sidebar (#584) hides the block here too, as for Favorites (#539);
+        // the mapped drives then stay in reach among the drives, as the sidebar keeps them under
+        // This PC (#387). Collapsed is not hidden.
+        let network_hidden = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .is_hidden(SidebarSection::Network);
         let places = Arc::clone(&self.places);
         let mut drives: Vec<AnyElement> = places
             .iter()
             .filter_map(|p| match p.kind {
-                PlaceKind::Drive {
-                    remote: false,
-                    space,
-                } => Some((p, space)),
+                PlaceKind::Drive { remote, space } if !remote || network_hidden => Some((p, space)),
                 _ => None,
             })
             .enumerate()
@@ -1625,7 +1629,7 @@ impl Render for HomePage {
         let mut net: Vec<(String, PathBuf)> = self
             .places
             .iter()
-            .filter(|p| matches!(p.kind, PlaceKind::Drive { remote: true, .. }))
+            .filter(|p| !network_hidden && matches!(p.kind, PlaceKind::Drive { remote: true, .. }))
             .map(|p| {
                 (
                     crate::place_names::place_label(&self.names, p),
@@ -1633,7 +1637,7 @@ impl Render for HomePage {
                 )
             })
             .collect();
-        for share in &self.shares {
+        for share in self.shares.iter().filter(|_| !network_hidden) {
             if !net.iter().any(|(_, p)| p == share) {
                 let label = crate::place_names::shown_name(&self.names, share)
                     .unwrap_or_else(|| share.display().to_string());
