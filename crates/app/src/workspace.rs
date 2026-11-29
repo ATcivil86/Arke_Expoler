@@ -452,6 +452,8 @@ pub(crate) struct Workspace {
     title_layout: crate::explorer::TitleLayout,
     /// Mouse buttons pressed in this window, to end presses whose release went elsewhere.
     held_buttons: crate::press_guard::HeldButtons,
+    /// A finger pressed and held on a touch screen, working as the mouse (#378).
+    touch_hold: crate::touch_hold::TouchHold,
     /// The dragged tab beside the pointer once it is outside the window.
     tab_ghost: Option<tabghost::TabGhost>,
     /// The tab or favorite being dragged, and the animation and hit testing that reorder them
@@ -729,6 +731,7 @@ impl Workspace {
             dividers: Dividers::default(),
             title_layout: crate::explorer::TitleLayout::default(),
             held_buttons: crate::press_guard::HeldButtons::default(),
+            touch_hold: crate::touch_hold::TouchHold::default(),
             tab_ghost: None,
             tab_drag: tabdrag::TabDrag::default(),
             tab_layout: Rc::default(),
@@ -2785,8 +2788,11 @@ impl Workspace {
                     let shell = Arc::clone(&shell);
                     let moved = Arc::clone(&shell);
                     window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, window, cx| {
+                        // A finger's drag stays in Arke: Windows' drag loop reads the mouse
+                        // button, which a finger doesn't hold, and would drop at once (#378).
                         if phase != gpui::DispatchPhase::Bubble
                             || e.pressed_button != Some(MouseButton::Left)
+                            || cx.has_global::<crate::touch_hold::TouchPress>()
                         {
                             return;
                         }
@@ -2815,6 +2821,7 @@ impl Workspace {
                             && lost
                             && e.button == MouseButton::Left
                             && cx.has_global::<crate::explorer::PendingDragOut>()
+                            && !cx.has_global::<crate::touch_hold::TouchPress>()
                         {
                             log::info!(
                                 "press lost mid-drag: the files go to Windows drag and drop"
@@ -3039,6 +3046,7 @@ impl Render for Workspace {
             .text_size(theme::fs_14())
             // First, so it hears every mouse event before the elements do.
             .child(self.held_buttons.watch())
+            .child(self.touch_hold.watch())
             .when(
                 self.dividers.panes || self.dividers.sidebar,
                 gpui::Styled::cursor_col_resize,

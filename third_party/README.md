@@ -202,6 +202,22 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   locale. The user locale is kept without the buffer's trailing NULs, so it compares equal to the
   same name passed in. Worth offering upstream with the gpui-pre half.
 
+- Touch screens (`src/touch.rs`, new; `src/events.rs` `handle_pointer_msg`,
+  `handle_pointer_capture_changed_msg`, `touch_event` and the `WM_POINTER*` arms of `handle_msg`;
+  `src/window.rs` `WindowsWindowState::touches`): contacts of `PT_TOUCH` pointers are reported as
+  `PlatformInput::Touch` and not passed to `DefWindowProc`, so Windows makes no mouse messages for
+  them. Upstream left them to `DefWindowProc`, which turns a finger into the mouse: a drag on the
+  file list drew a marquee or dragged files instead of scrolling (#378). GPUI's own recognizer
+  then turns taps into clicks and drags into scroll events (`ScrollSource::Touch`) that glide on
+  after a flick, and offers long presses, which Arke claims (`crates/app/src/touch_hold.rs`). Pen
+  and touchpad pointers, the mouse, and touches on the title bar or other non-client parts
+  (`WM_NCPOINTER*`) are unchanged. Windows reuses pointer ids, so each contact gets a new
+  `TouchId`, and updates of a finger held still are left out. A contact that starts while GPUI
+  can't take input (an event handler runs a message loop) is left to `DefWindowProc` as before;
+  one already reported that ends meanwhile is reported as cancelled before the next touch event,
+  since the recognizer follows one touch at a time and would ignore the others while it waits.
+  Touching an anchored popup doesn't activate it (`WM_POINTERACTIVATE`, as `WM_MOUSEACTIVATE`).
+
 ## gpui-pre 0.3.11
 
 Zed's GPUI (Apache-2.0), unchanged except for:

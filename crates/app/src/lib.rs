@@ -98,6 +98,7 @@ mod shell;
 mod shell_host;
 mod spring;
 mod thumb_host;
+mod touch_hold;
 #[cfg(windows)]
 mod uninstall;
 mod update;
