@@ -1165,6 +1165,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn folder_visit(&self, slot: u64, visit: Option<FolderVisit>) {
         let _ = (slot, visit);
     }
+    /// F5 on the folder the pane `slot` announced with [`Self::folder_visit`]: the shell is told
+    /// of the visit again, on the same announcement, so a sync client that fills a folder when a
+    /// shell window navigates to it hears of it again. Nothing when the pane announces nothing.
+    /// Returns at once.
+    fn folder_revisit(&self, slot: u64) {
+        let _ = slot;
+    }
 }
 
 /// Shortcut file name such as `notes.txt - Shortcut.lnk` (localized; drive roots use the letter).

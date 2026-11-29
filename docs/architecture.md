@@ -71,6 +71,6 @@ Use these instead of writing another copy:
 - **Source checks** (`crates/app/src/tests/source_checks.rs`): shared app code names neither the
   `windows` crate nor `platform::windows`; no `#[path]`; no other copy of `wide()`; nothing starts
   PowerShell but "Open in Terminal"; UI text comes from the locales; colors and sizes come from
-  the theme.
+  the theme; no source names one particular third-party program.
 - **CI:** the portable crates (`arke-core`, `arke-formats`, `arke-notes`, `arke-remote`,
   `arke-platform`) are also checked on Linux, so Windows-only code can't slip into them unnoticed.

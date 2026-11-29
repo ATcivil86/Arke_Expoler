@@ -10,8 +10,9 @@
 //!   when the provider isn't listed in the sidebar, so their badges and cloud menu items show too.
 //! - The first scan of a folder that finds it inside a sync root also tells the shell the pane
 //!   shows it, as File Explorer does ([`crate::shell::Shell::folder_visit`]): some sync clients
-//!   (WPS Cloud) only add a folder's online-only items then (#319). The announcement lasts while
-//!   the pane shows that folder ([`VisitRule`]; [`VisitGuard`] ends it when the pane goes away).
+//!   only add a folder's online-only items then (#319). The announcement lasts while the pane
+//!   shows that folder ([`VisitRule`]; [`VisitGuard`] ends it when the pane goes away); F5 tells
+//!   the shell of it again on the same announcement ([`crate::shell::Shell::folder_revisit`]).
 //!   Folders outside a sync root cost nothing more: the scan reads whether it is one anyway.
 //! - A hint from the shell that the folder's items changed (see `platform/src/windows/folder_visit.rs`) lists it
 //!   again on a background thread, one listing at a time ([`Recheck`]), and reloads only when
@@ -428,6 +429,16 @@ impl Explorer {
             shell: Arc::clone(&self.services.shell),
             slot,
         });
+    }
+
+    /// F5: the folder this pane announces is announced again, on the same announcement, so a sync
+    /// client that fills a folder when a shell window navigates to it hears of it again.
+    pub(super) fn revisit_cloud_folder(&self) {
+        if let Some(visit) = &self.cloud.visit
+            && self.cloud.dir.as_deref() == self.current_path()
+        {
+            visit.shell.folder_revisit(visit.slot);
+        }
     }
 
     /// Whether the folder `dir` is shown and fully listed, with no navigation running.
