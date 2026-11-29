@@ -873,16 +873,18 @@ impl IndexService {
         Some(out)
     }
 
-    /// Every item below `dir` this index has, with the changes seen since its build (see
-    /// [`Index::items_under`]): a search below `dir` can take these instead of walking it. `None`
-    /// when the index can't stand in for a walk: not known to be current (only the saved index
-    /// so far, the watcher broke or lost events, a rewalk to catch up still running), cut off at
-    /// the item limit, no index yet, `dir` not covered, or cancelled.
+    /// Every item below `dir` this index has, with the changes seen since its build, handed to
+    /// `found` as the pass finds them (see [`Index::items_under`]): a search below `dir` can take
+    /// these instead of walking it. `None` when the index can't stand in for a walk, before
+    /// anything is handed over: not known to be current (only the saved index so far, the watcher
+    /// broke or lost events, a rewalk to catch up still running), cut off at the item limit, no
+    /// index yet, or `dir` not covered. Also `None` when cancelled or when `found` breaks.
     pub fn items_under(
         &self,
         dir: &Path,
         show_hidden: bool,
         cancel: &AtomicBool,
+        found: &mut crate::index::ItemSink<'_>,
     ) -> Option<crate::index::IndexedTree> {
         let shared = &self.shared;
         if shared.opts.passive || !shared.is_current() {
@@ -894,7 +896,7 @@ impl IndexService {
             return None;
         }
         let overlay = shared.overlay.lock().under(dir);
-        index.items_under(dir, &overlay, show_hidden, cancel)
+        index.items_under(dir, &overlay, show_hidden, cancel, found)
     }
 
     /// Rewalks (no-op if a build is already running).
@@ -2376,8 +2378,17 @@ mod tests {
     }
 
     fn items(svc: &IndexService) -> Option<usize> {
-        svc.items_under(Path::new(r"\\nas\s"), false, &AtomicBool::new(false))
-            .map(|tree| tree.items.len())
+        let mut count = 0;
+        svc.items_under(
+            Path::new(r"\\nas\s"),
+            false,
+            &AtomicBool::new(false),
+            &mut |_, _| {
+                count += 1;
+                std::ops::ControlFlow::Continue(())
+            },
+        )
+        .map(|_| count)
     }
 
     /// A search may take a folder's items from the index only while the index is known to be
@@ -2432,6 +2443,78 @@ mod tests {
         );
         wait("built", || ready(&svc));
         assert_eq!(items(&svc), None);
+    }
+
+    /// Below a local drive the index stands in for a search's walk too (#563): the search lists
+    /// only the folders the index doesn't enter and finds what a walk finds. Once the index
+    /// isn't known to be current, the search walks, and still finds it all.
+    #[test]
+    fn a_search_below_a_local_drive_takes_the_index() {
+        use crate::index::ItemSink;
+        use crate::search::{SearchResults, SearchService, TreeSource};
+        let fs = FakeFs::new();
+        let dir = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0);
+        let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+        fs.insert_dir(r"C:\", vec![dir("work")]);
+        fs.insert_dir(
+            r"C:\work",
+            vec![dir("docs"), dir("node_modules"), file("plan.txt")],
+        );
+        fs.insert_dir(r"C:\work\docs", vec![file("plan-b.txt")]);
+        fs.insert_dir(r"C:\work\node_modules", vec![file("plan-lib.js")]);
+        let svc = Arc::new(IndexService::start(
+            Arc::clone(&fs) as Arc<dyn Fs>,
+            IndexOptions {
+                roots: vec![PathBuf::from(r"C:\")],
+                skip_build_dirs: true,
+                ..share_opts(None)
+            },
+            || {},
+        ));
+        wait("built", || ready(&svc));
+        let source: TreeSource = {
+            let svc = Arc::clone(&svc);
+            Arc::new(
+                move |dir: &Path,
+                      show_hidden: bool,
+                      cancel: &AtomicBool,
+                      found: &mut ItemSink<'_>| {
+                    svc.items_under(dir, show_hidden, cancel, found)
+                },
+            )
+        };
+        let (tx, rx) = flume::unbounded::<SearchResults>();
+        let search = SearchService::with_index(
+            Arc::clone(&fs) as Arc<dyn Fs>,
+            Arc::new(move |r| {
+                let _ = tx.send(r);
+            }),
+            Some(source),
+        )
+        .walking_first(Duration::ZERO);
+        let find = |what: &str| {
+            let g = search.start(PathBuf::from(r"C:\work"), false, what, Clock::default());
+            let r = loop {
+                let r = rx.recv_timeout(Duration::from_secs(5)).expect("no result");
+                if r.generation == g && !r.searching {
+                    break r;
+                }
+            };
+            let mut found: Vec<String> = r.hits.iter().map(|h| h.rel.to_string()).collect();
+            found.sort();
+            found
+        };
+        let all = [r"docs\plan-b.txt", r"node_modules\plan-lib.js", "plan.txt"];
+        let listed = fs.read_dir_calls();
+        assert_eq!(find("plan"), all);
+        assert_eq!(
+            fs.read_dir_calls() - listed,
+            1,
+            "only node_modules is listed"
+        );
+
+        fs.emit(Path::new(r"C:\"), &WatchEvent::Rescan);
+        assert_eq!(find("plan"), all, "walked");
     }
 
     /// A rewalk while the share is offline keeps the index there is instead of an empty one.

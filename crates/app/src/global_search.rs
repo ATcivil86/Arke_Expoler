@@ -19,10 +19,11 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use arke_core::Fs;
-use arke_core::index::IndexHit;
+use arke_core::index::{IndexHit, ItemSink};
 use arke_core::index_query::{self as iq, NameMatch};
 use arke_core::index_service::{IndexOptions, IndexService, IndexStatus};
 use arke_core::journal::Journal;
@@ -84,17 +85,34 @@ const NET_THREADS: usize = 8;
 static NET_SERVICES: parking_lot::RwLock<Vec<Arc<IndexService>>> =
     parking_lot::RwLock::new(Vec::new());
 
-/// Everything below `dir` from the index of the network location it is in, so a search there
-/// doesn't walk the share; `None` when no network index covers it. Background threads only.
+/// The local drives' index service, for searches on background threads (see [`indexed_tree`]).
+/// Weak: turning global search off drops the service, and with it this.
+static LOCAL_SERVICE: parking_lot::RwLock<Weak<IndexService>> =
+    parking_lot::RwLock::new(Weak::new());
+
+/// Everything below `dir` from the index of the drive or network location it is in, handed to
+/// `found` as found, so a search there doesn't walk all of it (#563); `None` when no current
+/// index covers it. Background threads only.
 pub(crate) fn indexed_tree(
     dir: &std::path::Path,
     show_hidden: bool,
     cancel: &AtomicBool,
+    found: &mut ItemSink<'_>,
 ) -> Option<arke_core::index::IndexedTree> {
-    let services = NET_SERVICES.read().clone();
-    services
-        .iter()
-        .find_map(|service| service.items_under(dir, show_hidden, cancel))
+    let mut services = NET_SERVICES.read().clone();
+    services.extend(LOCAL_SERVICE.read().upgrade());
+    let mut handed = false;
+    for service in services {
+        let tree = service.items_under(dir, show_hidden, cancel, &mut |rel, entry| {
+            handed = true;
+            found(rel, entry)
+        });
+        // Once one handed over items, it was the one covering `dir`, even if it stopped.
+        if tree.is_some() || handed {
+            return tree;
+        }
+    }
+    None
 }
 
 /// Index of one network location.
@@ -253,6 +271,7 @@ impl GlobalSearch {
         self.service = None;
         self.worker = None;
         self.status = IndexStatus::default();
+        self.publish_services();
         if want {
             self.start(cx);
         }
@@ -344,16 +363,17 @@ impl GlobalSearch {
                 changed = true;
             }
         }
-        self.publish_net();
+        self.publish_services();
         if changed {
             cx.notify();
         }
     }
 
-    /// Makes the network locations' indexes available to searches below them
-    /// ([`indexed_tree`]).
-    fn publish_net(&self) {
+    /// Makes the local drives' and the network locations' indexes available to searches below
+    /// them ([`indexed_tree`]). Called whenever one of them is started or dropped.
+    fn publish_services(&self) {
         *NET_SERVICES.write() = self.net.iter().filter_map(|n| n.service.clone()).collect();
+        *LOCAL_SERVICE.write() = self.service.as_ref().map_or_default(Arc::downgrade);
     }
 
     /// Start indexing a network location. If not opened yet this session (NAS may be asleep), read
@@ -471,7 +491,7 @@ impl GlobalSearch {
                     this.start_net(root, cx);
                 }
             }
-            this.publish_net();
+            this.publish_services();
             cx.notify();
         });
     }
@@ -505,7 +525,7 @@ impl GlobalSearch {
                         this.start_net(root, cx);
                     }
                 }
-                this.publish_net();
+                this.publish_services();
             });
         })
         .detach();
@@ -518,7 +538,7 @@ impl GlobalSearch {
     }
 
     fn refresh_status(&mut self, cx: &mut Context<Self>) {
-        self.publish_net();
+        self.publish_services();
         for net in &mut self.net {
             let status = net.service.as_ref().map_or_default(|s| s.status());
             if status != net.status {
@@ -659,6 +679,7 @@ impl GlobalSearch {
                     this.service = None;
                     this.worker = None;
                     this.status = IndexStatus::default();
+                    this.publish_services();
                     this.start(cx);
                 }
                 cx.notify();

@@ -581,41 +581,31 @@ pub struct BuildProgress {
     pub partial: parking_lot::Mutex<Option<Arc<Index>>>,
 }
 
-/// One item from [`Index::items_under`].
-#[derive(Clone, Debug)]
-pub struct IndexedItem {
-    /// Path relative to the folder asked about (`sub\file.txt`).
-    pub rel: String,
-    /// The item as a listing gives it; of the attributes only Hidden is known.
-    pub entry: Entry,
-}
+/// Receives the items of [`Index::items_under`] one at a time: the path relative to the folder
+/// asked about (`sub\file.txt`) and the item as a listing gives it (of the attributes only Hidden
+/// is known). [`ControlFlow::Break`] stops the pass.
+pub type ItemSink<'a> = dyn FnMut(&str, Entry) -> std::ops::ControlFlow<()> + 'a;
 
-/// What [`Index::items_under`] has below a folder.
+/// What [`Index::items_under`] has below a folder besides the items it handed over.
 #[derive(Clone, Debug, Default)]
 pub struct IndexedTree {
-    /// Every item the index has there.
-    pub items: Vec<IndexedItem>,
     /// Folders there whose contents the index doesn't have (build folders with "skip build
     /// folders", exclusions, hidden system folders), relative like the items: a search walks
     /// these itself. Snapshots and recycle bins aren't among them.
     pub unindexed: Vec<String>,
 }
 
-impl IndexedItem {
-    fn new(rel: String, name: &str, kind: EntryKind, size: u64, mtime: u32, hidden: bool) -> Self {
-        /// `FILE_ATTRIBUTE_HIDDEN`.
-        const HIDDEN: u32 = 0x2;
-        Self {
-            rel,
-            entry: Entry::new(
-                name,
-                kind,
-                size,
-                to_system_time(mtime),
-                if hidden { HIDDEN } else { 0 },
-            ),
-        }
-    }
+/// An item of [`Index::items_under`] as a listing gives it.
+fn indexed_entry(name: &str, kind: EntryKind, size: u64, mtime: u32, hidden: bool) -> Entry {
+    /// `FILE_ATTRIBUTE_HIDDEN`.
+    const HIDDEN: u32 = 0x2;
+    Entry::new(
+        name,
+        kind,
+        size,
+        to_system_time(mtime),
+        if hidden { HIDDEN } else { 0 },
+    )
 }
 
 /// One folder's listing during a walk.
@@ -1324,12 +1314,14 @@ impl Index {
         }
     }
 
-    /// Everything the index has below `dir`, at any depth, with `overlay`'s changes applied: each
+    /// Everything the index has below `dir`, at any depth, with `overlay`'s changes applied, handed
+    /// to `found` one item at a time as the pass finds them (nothing is collected first): each
     /// item's path relative to `dir` and an entry like a listing gives (attributes: only Hidden).
     /// Without `show_hidden`, hidden items and everything inside hidden folders are left out, as
     /// a walk leaves them. Folders below that the index doesn't enter are listed in
     /// [`IndexedTree::unindexed`]. `None` when the index doesn't have `dir`'s contents (not under
-    /// a root, a folder it doesn't enter, gone since the build) or when cancelled.
+    /// a root, a folder it doesn't enter, gone since the build), before anything is handed over;
+    /// also when cancelled or when `found` breaks.
     #[expect(
         clippy::too_many_lines,
         reason = "one pass over the index, then the changes it lacks"
@@ -1340,6 +1332,7 @@ impl Index {
         overlay: &Overlay,
         show_hidden: bool,
         cancel: &AtomicBool,
+        found: &mut ItemSink<'_>,
     ) -> Option<IndexedTree> {
         // The folder itself (or one above it) is gone since the build.
         if overlay.is_removed(dir) {
@@ -1365,22 +1358,41 @@ impl Index {
         // are left out too.
         let mut hidden_folders: HashSet<String> = HashSet::new();
         let track_hidden = !show_hidden && !added.is_empty();
-        // Folders inside `dir` that are walked into, with their relative path.
+        // Folders inside `dir` that are walked into, with their relative path, and a bit per
+        // node id for the cheap "not one of them" (almost every node when `dir` is small).
         let mut folders: HashMap<u32, String> = HashMap::from([(top, String::new())]);
+        let mut entered = vec![0u64; self.nodes.len().div_ceil(64)];
+        let enter = |entered: &mut [u64], id: u32| {
+            let id = id as usize;
+            if let Some(word) = entered.get_mut(id / 64) {
+                *word |= 1 << (id % 64);
+            }
+        };
+        enter(&mut entered, top);
         let mut tree = IndexedTree::default();
+        // The current item's relative path, reused so an item costs no allocation of its own.
+        let mut rel = String::new();
         for (i, node) in self.nodes.iter().enumerate().skip(top as usize + 1) {
             if i % (64 * 1024) == 0 && cancel.load(Ordering::Relaxed) {
                 return None;
+            }
+            let parent = node.parent() as usize;
+            if entered
+                .get(parent / 64)
+                .is_none_or(|word| word & (1 << (parent % 64)) == 0)
+            {
+                continue;
             }
             let Some(parent_rel) = folders.get(&node.parent()) else {
                 continue;
             };
             let name = self.name(node);
-            let rel = if parent_rel.is_empty() {
-                name.to_string()
-            } else {
-                format!("{parent_rel}\\{name}")
-            };
+            rel.clear();
+            if !parent_rel.is_empty() {
+                rel.push_str(parent_rel);
+                rel.push('\\');
+            }
+            rel.push_str(name);
             // Lowercase only when there are changes to look up (a path per item otherwise).
             let lower = if added.is_empty() && removed.is_empty() {
                 String::new()
@@ -1437,19 +1449,24 @@ impl Index {
             if kind == EntryKind::Dir {
                 if node.flags() & (FLAG_DIR | FLAG_LINK | FLAG_PRUNED) == FLAG_DIR {
                     folders.insert(id, rel.clone());
+                    enter(&mut entered, id);
                 } else if node.flags() & FLAG_PRUNED != 0 && !is_skipped_dir(&name.to_lowercase()) {
                     // Not entered by the index (build folders, exclusions, hidden system
                     // folders), but a walk would find what's inside.
                     tree.unindexed.push(rel.clone());
                 }
             }
-            tree.items
-                .push(IndexedItem::new(rel, name, kind, size, mtime, hidden));
+            if found(&rel, indexed_entry(name, kind, size, mtime, hidden)).is_break() {
+                return None;
+            }
         }
         // Recorded since the build and not in the index: new items.
         let mut fresh: Vec<(String, Seen)> = added.into_values().collect();
         fresh.sort_by(|a, b| a.0.cmp(&b.0));
         for (rel, seen) in fresh {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
             let gone_or_hidden = Path::new(&rel).ancestors().skip(1).any(|a| {
                 let a = key(&a.to_string_lossy());
                 removed.contains(&a) || hidden_folders.contains(&a)
@@ -1469,14 +1486,10 @@ impl Index {
                 EntryKind::File
             };
             let mtime = u32::try_from(seen.modified).unwrap_or(u32::MAX);
-            tree.items.push(IndexedItem::new(
-                rel,
-                &name,
-                kind,
-                seen.size,
-                mtime,
-                seen.hidden,
-            ));
+            let entry = indexed_entry(&name, kind, seen.size, mtime, seen.hidden);
+            if found(&rel, entry).is_break() {
+                return None;
+            }
         }
         Some(tree)
     }
@@ -4746,13 +4759,18 @@ mod tests {
         overlay.record(PathBuf::from(r"\\nas\s\docs\a.txt"), Some(seen));
         let cancel = AtomicBool::new(false);
         let items = |show_hidden: bool| {
-            let mut items: Vec<(String, u64)> = index
-                .items_under(Path::new(r"\\nas\s\docs"), &overlay, show_hidden, &cancel)
-                .unwrap()
-                .items
-                .into_iter()
-                .map(|item| (item.rel, item.entry.size))
-                .collect();
+            let mut items: Vec<(String, u64)> = collect_under(
+                &index,
+                Path::new(r"\\nas\s\docs"),
+                &overlay,
+                show_hidden,
+                &cancel,
+            )
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|(rel, entry)| (rel, entry.size))
+            .collect();
             items.sort();
             items
         };
@@ -4770,10 +4788,78 @@ mod tests {
             ])
         );
         assert!(
-            index
-                .items_under(Path::new(r"\\nas\elsewhere"), &overlay, true, &cancel)
-                .is_none()
+            collect_under(
+                &index,
+                Path::new(r"\\nas\elsewhere"),
+                &overlay,
+                true,
+                &cancel
+            )
+            .is_none()
         );
+    }
+
+    /// [`Index::items_under`] collected: each item's relative path and entry, and the folders it
+    /// doesn't have.
+    fn collect_under(
+        index: &Index,
+        dir: &Path,
+        overlay: &Overlay,
+        show_hidden: bool,
+        cancel: &AtomicBool,
+    ) -> Option<(Vec<(String, Entry)>, Vec<String>)> {
+        let mut items = Vec::new();
+        let tree = index.items_under(dir, overlay, show_hidden, cancel, &mut |rel, entry| {
+            items.push((rel.to_owned(), entry));
+            std::ops::ControlFlow::Continue(())
+        })?;
+        Some((items, tree.unindexed))
+    }
+
+    /// Items come one at a time: the consumer can stop the pass, and a cancelled pass hands over
+    /// nothing more. A small folder in a large index only gets its own items.
+    #[test]
+    fn items_under_stream_and_stop_when_asked() {
+        let mut index = Index {
+            roots: vec![PathBuf::from(r"C:\")],
+            ..Index::default()
+        };
+        let root = index.push(NO_PARENT, r"C:\", FLAG_DIR, 0, 0).unwrap();
+        let big = index.push(root, "big", FLAG_DIR, 0, 0).unwrap();
+        let small = index.push(root, "small", FLAG_DIR, 0, 0).unwrap();
+        for i in 0..1000 {
+            index.push(big, &format!("f{i}.txt"), 0, 1, 0);
+        }
+        index.push(small, "one.txt", 0, 1, 0);
+        let sub = index.push(small, "sub", FLAG_DIR, 0, 0).unwrap();
+        for i in 0..1000 {
+            index.push(big, &format!("g{i}.txt"), 0, 1, 0);
+        }
+        index.push(sub, "two.txt", 0, 1, 0);
+        let overlay = Overlay::default();
+        let cancel = AtomicBool::new(false);
+        let (mut items, unindexed) =
+            collect_under(&index, Path::new(r"C:\small"), &overlay, false, &cancel).unwrap();
+        items.sort_by(|a, b| a.0.cmp(&b.0));
+        let rels: Vec<&str> = items.iter().map(|(rel, _)| rel.as_str()).collect();
+        assert_eq!(rels, ["one.txt", "sub", r"sub\two.txt"]);
+        assert!(unindexed.is_empty());
+
+        let mut seen = 0;
+        let stopped =
+            index.items_under(Path::new(r"C:\"), &overlay, false, &cancel, &mut |_, _| {
+                seen += 1;
+                if seen == 10 {
+                    std::ops::ControlFlow::Break(())
+                } else {
+                    std::ops::ControlFlow::Continue(())
+                }
+            });
+        assert!(stopped.is_none());
+        assert_eq!(seen, 10, "nothing after the break");
+
+        cancel.store(true, Ordering::Relaxed);
+        assert!(collect_under(&index, Path::new(r"C:\"), &overlay, false, &cancel).is_none());
     }
 
     /// Changes go where they belong: an item inside a hidden folder stays hidden with it, a file
@@ -4820,13 +4906,11 @@ mod tests {
         overlay.record(PathBuf::from(r"\\nas\s\.cache\new.bin"), Some(seen(false)));
         overlay.record(PathBuf::from(r"\\nas\s\swap"), Some(seen(true)));
         let cancel = AtomicBool::new(false);
-        let tree = index
-            .items_under(Path::new(r"\\nas\s"), &overlay, false, &cancel)
-            .unwrap();
-        let mut names: Vec<(String, EntryKind)> = tree
-            .items
+        let (items, unindexed) =
+            collect_under(&index, Path::new(r"\\nas\s"), &overlay, false, &cancel).unwrap();
+        let mut names: Vec<(String, EntryKind)> = items
             .iter()
-            .map(|i| (i.rel.clone(), i.entry.kind))
+            .map(|(rel, entry)| (rel.clone(), entry.kind))
             .collect();
         names.sort();
         assert_eq!(
@@ -4839,12 +4923,10 @@ mod tests {
                 ("swap".to_owned(), EntryKind::Dir),
             ]
         );
-        assert_eq!(tree.unindexed, ["node_modules"]);
+        assert_eq!(unindexed, ["node_modules"]);
         overlay.record(PathBuf::from(r"\\nas\s\docs"), None);
         assert!(
-            index
-                .items_under(Path::new(r"\\nas\s\docs"), &overlay, false, &cancel)
-                .is_none()
+            collect_under(&index, Path::new(r"\\nas\s\docs"), &overlay, false, &cancel).is_none()
         );
     }
 
