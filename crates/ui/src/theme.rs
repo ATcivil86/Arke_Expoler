@@ -1217,6 +1217,16 @@ pub fn on_signal() -> Rgba {
 pub fn danger() -> Rgba {
     p().danger
 }
+/// Above this fraction used, a drive's usage bar turns to the danger color.
+pub const USAGE_DANGER: f32 = 0.9;
+/// The fill of a drive's usage bar (the sidebar's and Home's): gray, red when nearly full.
+pub fn usage_fill(used: f32) -> Rgba {
+    if used > USAGE_DANGER {
+        danger()
+    } else {
+        text_subtle()
+    }
+}
 /// Error InfoBar fill; text on it stays `text()` (>= 10:1), only the icon uses `danger()`.
 pub fn danger_surface() -> Rgba {
     p().danger_surface
@@ -1947,5 +1957,14 @@ mod tests {
         // oklch(0.628 0.2577 29.23) is pure sRGB red.
         let red = oklch(0.627_955, 0.257_683, 29.233_885);
         assert!((red.r - 1.).abs() < 0.01 && red.g < 0.01 && red.b < 0.01);
+    }
+
+    /// A drive's usage bar is gray, and turns red only above 90% (the sidebar and Home share it).
+    #[test]
+    fn usage_bar_is_gray_until_nearly_full() {
+        assert_eq!(pack(usage_fill(0.)), pack(text_subtle()));
+        assert_eq!(pack(usage_fill(USAGE_DANGER)), pack(text_subtle()));
+        assert_eq!(pack(usage_fill(0.95)), pack(danger()));
+        assert_ne!(pack(usage_fill(0.5)), pack(signal()));
     }
 }

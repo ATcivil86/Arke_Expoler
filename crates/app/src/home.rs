@@ -252,8 +252,6 @@ fn card_icon() -> gpui::Pixels {
 fn usage_h() -> gpui::Pixels {
     crate::theme::scaled_px(6.)
 }
-/// Above this fraction used, the usage bar turns to the danger color (same as the sidebar).
-const NEARLY_FULL: f32 = 0.9;
 /// Recent file row height (name over folder).
 fn recent_row_h() -> gpui::Pixels {
     crate::theme::scaled_px(48.)
@@ -278,11 +276,6 @@ fn card_bg(selected: bool) -> gpui::Rgba {
 
 /// A drive's usage bar, `used` being the fraction in use.
 fn usage_bar(used: f32) -> gpui::Div {
-    let color = if used > NEARLY_FULL {
-        theme::danger()
-    } else {
-        theme::signal()
-    };
     div()
         .h(usage_h())
         .w_full()
@@ -293,7 +286,7 @@ fn usage_bar(used: f32) -> gpui::Div {
                 .h_full()
                 .w(gpui::relative(used.clamp(0., 1.)))
                 .rounded(theme::R_FULL)
-                .bg(color),
+                .bg(theme::usage_fill(used)),
         )
 }
 

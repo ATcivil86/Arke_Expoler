@@ -50,8 +50,6 @@ fn tree_indent() -> gpui::Pixels {
 fn usage_bar_h() -> gpui::Pixels {
     crate::theme::scaled_px(3.)
 }
-/// Used share above which the usage bar turns red.
-const USAGE_DANGER: f32 = 0.9;
 
 /// Free space shown on a drive row: the text on the right and the used share for the bar.
 struct DriveSpace {
@@ -5220,11 +5218,7 @@ fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
                         .h_full()
                         .w(relative(space.used))
                         .rounded(theme::R_FULL)
-                        .bg(if space.used > USAGE_DANGER {
-                            theme::danger()
-                        } else {
-                            theme::text_subtle()
-                        }),
+                        .bg(theme::usage_fill(space.used)),
                 ),
         )
 }
