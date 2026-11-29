@@ -63,7 +63,7 @@ impl Sink<'_> {
 }
 
 /// Name free in `taken` (lowercase names), Explorer style: `a (2).txt`, `folder (2)`.
-fn free_name(name: &str, is_dir: bool, taken: &HashSet<String>) -> String {
+pub(crate) fn free_name(name: &str, is_dir: bool, taken: &HashSet<String>) -> String {
     let exists = |n: &str| taken.contains(n);
     match name.rsplit_once('.') {
         Some((stem, ext)) if !is_dir && !stem.is_empty() => {
@@ -1024,6 +1024,21 @@ impl Shell for RemoteShell {
             return (outcome(self.remote_op(op, owner, &Sink(progress))), None);
         }
         self.inner.file_op_tracked(op, owner, progress)
+    }
+    fn can_elevate(&self, paths: &[PathBuf]) -> bool {
+        // Servers and phones have permissions of their own.
+        !paths.iter().any(|p| remote(p).is_some()) && self.inner.can_elevate(paths)
+    }
+    fn file_op_elevated(
+        &self,
+        op: &crate::shell::ElevatedOp,
+        owner: Option<WindowRef>,
+        progress: &Arc<OpProgress>,
+    ) -> Result<OpOutcome, ShellError> {
+        if Self::touches_remote(&op.op) {
+            return Err(ShellError::NotOnRemote);
+        }
+        self.inner.file_op_elevated(op, owner, progress)
     }
     fn drag_out(
         &self,

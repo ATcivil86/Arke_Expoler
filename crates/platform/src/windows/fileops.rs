@@ -35,9 +35,10 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::UI::Shell::{
     DROPFILES, DragQueryFileW, FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NO_UI, FOF_NOCONFIRMATION,
-    FOF_RENAMEONCOLLISION, FOFX_RECYCLEONDELETE, FileOperation, HDROP, IFileOperation,
-    IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
-    SHCreateItemFromParsingName, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH,
+    FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE, FOFX_REQUIREELEVATION,
+    FileOperation, HDROP, IFileOperation, IFileOperationProgressSink,
+    IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName, SIGDN,
+    SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
@@ -46,13 +47,16 @@ use windows::core::{HRESULT, PCWSTR, w};
 
 use crate::error::PlatformError;
 use crate::types::WindowRef;
-use crate::types::{ClipboardFiles, FileOp, ItemFailure, OpOutcome, PutBack, Undo};
+use crate::types::{ClipboardFiles, ElevatedOp, FileOp, ItemFailure, OpOutcome, PutBack, Undo};
 use crate::windows::{fast_copy, fast_move, fast_recycle, purge};
 
 pub mod lazy_clipboard;
 
 /// Cancel pressed in a copy engine dialog.
 const COPYENGINE_E_USER_CANCELLED: HRESULT = HRESULT(0x8027_0000_u32.cast_signed());
+/// `HRESULT_FROM_WIN32(ERROR_FILE_EXISTS)`: what an item of an operation run as administrator is
+/// stopped with when its name is taken by something nobody decided to replace ([`guard`]).
+const NAME_TAKEN: HRESULT = HRESULT(0x8007_0050_u32.cast_signed());
 /// `DROPEFFECT_COPY`, as the drop effect format holds it.
 pub const DROPEFFECT_COPY: u32 = 1;
 /// `DROPEFFECT_MOVE`, as the drop effect format holds it.
@@ -154,6 +158,11 @@ mod recorder {
         pub(super) failed: std::cell::RefCell<Vec<(Option<PathBuf>, String, HRESULT)>>,
         /// For a delete: only these items count as done (see [`super::TopItems`]).
         pub(super) top: Option<super::TopItems>,
+        /// For an operation run as administrator with no window of the engine's own, which would
+        /// replace whatever has the name an item gets: the items the user chose to replace.
+        /// Before each item, the engine stops if its name is taken by anything else (see
+        /// [`super::guard`]).
+        pub(super) guard: Option<Vec<PathBuf>>,
     }
 
     /// One completed item.
@@ -190,6 +199,43 @@ mod recorder {
                 )),
                 _ => Ok(()),
             }
+        }
+
+        /// [`Self::gate`], then, for an operation run as administrator, whether the item may be
+        /// written at `folder` (the destination, or for a rename the item's own folder) under
+        /// `name` (its own name when null). See [`super::guard`].
+        fn gate_target(
+            &self,
+            item: Option<&IShellItem>,
+            folder: Option<&IShellItem>,
+            name: &PCWSTR,
+        ) -> windows::core::Result<()> {
+            self.gate()?;
+            let Some(replaced) = &self.guard else {
+                return Ok(());
+            };
+            let source = item.and_then(item_path);
+            let folder = folder.and_then(item_path);
+            let name = if name.is_null() {
+                None
+            } else {
+                // SAFETY: the engine passes a NUL-terminated string that lives for this call.
+                unsafe { name.to_string() }.ok()
+            };
+            super::guard(
+                replaced,
+                source.as_deref(),
+                folder.as_deref(),
+                name.as_deref(),
+            )
+            .map_err(|target| {
+                let hr = super::NAME_TAKEN;
+                let shown = target
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                self.failed.borrow_mut().push((Some(target), shown, hr));
+                windows::core::Error::from(hr)
+            })
         }
 
         /// Records a failed item. Missing items and cancellations don't count.
@@ -293,10 +339,18 @@ mod recorder {
         fn PreRenameItem(
             &self,
             _: u32,
-            _: windows::core::Ref<IShellItem>,
-            _: &PCWSTR,
+            item: windows::core::Ref<IShellItem>,
+            name: &PCWSTR,
         ) -> windows::core::Result<()> {
-            self.gate()
+            if self.guard.is_none() {
+                return self.gate();
+            }
+            // The item's own folder, where the new name goes.
+            let folder = item.as_ref().and_then(|item| {
+                // SAFETY: item is a valid interface the engine passed for this call.
+                unsafe { item.GetParent() }.ok()
+            });
+            self.gate_target(item.as_ref(), folder.as_ref(), name)
         }
         fn PostRenameItem(
             &self,
@@ -314,11 +368,11 @@ mod recorder {
         fn PreMoveItem(
             &self,
             _: u32,
-            _: windows::core::Ref<IShellItem>,
-            _: windows::core::Ref<IShellItem>,
-            _: &PCWSTR,
+            item: windows::core::Ref<IShellItem>,
+            folder: windows::core::Ref<IShellItem>,
+            name: &PCWSTR,
         ) -> windows::core::Result<()> {
-            self.gate()
+            self.gate_target(item.as_ref(), folder.as_ref(), name)
         }
         fn PostMoveItem(
             &self,
@@ -338,11 +392,11 @@ mod recorder {
         fn PreCopyItem(
             &self,
             _: u32,
-            _: windows::core::Ref<IShellItem>,
-            _: windows::core::Ref<IShellItem>,
-            _: &PCWSTR,
+            item: windows::core::Ref<IShellItem>,
+            folder: windows::core::Ref<IShellItem>,
+            name: &PCWSTR,
         ) -> windows::core::Result<()> {
-            self.gate()
+            self.gate_target(item.as_ref(), folder.as_ref(), name)
         }
         fn PostCopyItem(
             &self,
@@ -395,16 +449,16 @@ mod recorder {
         fn PreNewItem(
             &self,
             _: u32,
-            _: windows::core::Ref<IShellItem>,
-            _: &PCWSTR,
+            folder: windows::core::Ref<IShellItem>,
+            name: &PCWSTR,
         ) -> windows::core::Result<()> {
-            self.gate()
+            self.gate_target(None, folder.as_ref(), name)
         }
         fn PostNewItem(
             &self,
             _: u32,
-            _: windows::core::Ref<IShellItem>,
-            _: &PCWSTR,
+            folder: windows::core::Ref<IShellItem>,
+            name: &PCWSTR,
             _: &PCWSTR,
             _: u32,
             hr: HRESULT,
@@ -412,6 +466,14 @@ mod recorder {
         ) -> windows::core::Result<()> {
             self.tick_for(hr);
             self.created(hr, now.as_ref());
+            if hr.is_err() && !super::is_cancel(hr) {
+                // A folder or file that couldn't be made (no permission there, #586) is reported
+                // like any failed item, by the path it was to have.
+                // SAFETY: the engine passes a NUL-terminated string that lives for this call.
+                let name = unsafe { name.to_string() }.unwrap_or_default();
+                let path = folder.as_ref().and_then(item_path).map(|f| f.join(&name));
+                self.failed.borrow_mut().push((path, name, hr));
+            }
             Ok(())
         }
         fn UpdateProgress(&self, total: u32, so_far: u32) -> windows::core::Result<()> {
@@ -600,7 +662,7 @@ pub fn perform_undoable(
     owner: Option<WindowRef>,
     silent: bool,
 ) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
-    let (result, undo) = perform_recorded(op, owner, silent, None);
+    let (result, undo) = perform_recorded(op, owner, silent, None, None);
     (result, undo.recorded())
 }
 
@@ -714,7 +776,7 @@ pub fn perform_tracked(
         other => other,
     };
     HIDE_PROGRESS.set(true);
-    let (result, undo) = perform_recorded(op, owner, false, Some(Arc::clone(progress)));
+    let (result, undo) = perform_recorded(op, owner, false, Some(Arc::clone(progress)), None);
     HIDE_PROGRESS.set(false);
     (with_too_big(result, too_big), with_fast(undo, fast))
 }
@@ -779,7 +841,7 @@ fn copy_tracked(
             dest: dest.to_path_buf(),
         };
         HIDE_PROGRESS.set(true);
-        let done = perform_recorded(&rest, owner, false, Some(Arc::clone(progress)));
+        let done = perform_recorded(&rest, owner, false, Some(Arc::clone(progress)), None);
         HIDE_PROGRESS.set(false);
         done
     };
@@ -825,6 +887,79 @@ fn with_failures(
     }
 }
 
+/// Runs `op` as administrator (#586), after it failed for lack of permission. The system asks
+/// for that permission (UAC) and the engine shows no window of its own (`FOF_NO_UI`): progress
+/// goes to `progress`, and setting `progress.cancel` stops it before the next item, as for any
+/// operation Arke tracks. Arke has settled every name conflict ([`ElevatedOp`]); a name taken
+/// after that stops the operation instead of being replaced ([`guard`]). Items too big for the
+/// Recycle Bin stay where they are and are reported, as in [`perform_tracked`]. Nothing is
+/// recorded to undo: putting the items back would need the same permission.
+///
+/// The engine runs on a thread of its own, a single-threaded apartment ([`run_on_sta`]); this
+/// waits for it. Background thread.
+pub fn perform_elevated(
+    op: &ElevatedOp,
+    owner: Option<WindowRef>,
+    progress: &Arc<crate::types::OpProgress>,
+) -> Result<OpOutcome, PlatformError> {
+    let mut too_big = Vec::new();
+    let kept;
+    let op = match &op.op {
+        FileOp::Delete {
+            paths,
+            recycle: true,
+        } => {
+            let mut limits = fast_recycle::Limits::default();
+            let (big, rest): (Vec<PathBuf>, Vec<PathBuf>) =
+                paths.iter().cloned().partition(|p| limits.exceeds_bin(p));
+            too_big = big;
+            if rest.is_empty() {
+                return with_too_big(Ok(OpOutcome::Done), too_big);
+            }
+            kept = ElevatedOp::plain(FileOp::Delete {
+                paths: rest,
+                recycle: true,
+            });
+            &kept
+        }
+        _ => op,
+    };
+    let progress = Arc::clone(progress);
+    let result =
+        run_on_sta(move || perform_recorded(&op.op, owner, false, Some(progress), Some(op)).0)
+            .unwrap_or_else(|e| Err(e.into()));
+    with_too_big(result, too_big)
+}
+
+/// Whether an item of an operation run as administrator may be written as `name` (its own when
+/// `None`) in `folder`: `Err` with where it would go when something the user didn't choose to
+/// replace (`replaced`) has that name now, or when where it goes can't be worked out. The engine
+/// would replace it without asking, so the operation stops instead (#586). Called by the
+/// [`Recorder`] before each item.
+fn guard(
+    replaced: &[PathBuf],
+    source: Option<&Path>,
+    folder: Option<&Path>,
+    name: Option<&str>,
+) -> Result<(), PathBuf> {
+    let name = name
+        .map(std::ffi::OsStr::new)
+        .or_else(|| source.and_then(Path::file_name));
+    let (Some(folder), Some(name)) = (folder, name) else {
+        return Err(source.map_or_default(Path::to_path_buf));
+    };
+    let target = folder.join(name);
+    // Arke itself may not be allowed to look (a folder only administrators can read): then it
+    // can't be told free either.
+    let exists = !std::fs::symlink_metadata(arke_core::path::verbatim(&target))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    if ElevatedOp::may_write(replaced, source, &target, exists) {
+        Ok(())
+    } else {
+        Err(target)
+    }
+}
+
 /// How to undo moving `from` to `now`.
 fn put_back(from: &Path, now: &Path) -> Option<PutBack> {
     Some(PutBack {
@@ -834,11 +969,14 @@ fn put_back(from: &Path, now: &Path) -> Option<PutBack> {
     })
 }
 
+/// Runs `op` through the copy engine with the [`Recorder`] as its progress sink. `elevated`: it is
+/// that operation, run as administrator ([`perform_elevated`]).
 fn perform_recorded(
     op: &FileOp,
     owner: Option<WindowRef>,
     silent: bool,
     progress: Option<std::sync::Arc<crate::types::OpProgress>>,
+    elevated: Option<&ElevatedOp>,
 ) -> (Result<OpOutcome, PlatformError>, EngineUndo) {
     let recycled = match op {
         FileOp::Delete {
@@ -848,12 +986,24 @@ fn perform_recorded(
         _ => None,
     };
     let shorts = recycled.map_or_default(short_forms);
+    let top = match op {
+        // A permanent delete run as administrator goes through the engine too (Arke's own walk
+        // can't), which also reports what is inside each item.
+        FileOp::Delete { paths, .. } if recycled.is_some() || elevated.is_some() => {
+            Some(TopItems::new(paths, &shorts))
+        }
+        _ => None,
+    };
     let cancel = progress.clone();
     let recorder: IFileOperationProgressSink = Recorder {
         done: std::cell::RefCell::new(Vec::new()),
         progress,
         failed: std::cell::RefCell::new(Vec::new()),
-        top: recycled.map(|paths| TopItems::new(paths, &shorts)),
+        top,
+        // Where the engine settles conflicts by renaming, nothing can be replaced.
+        guard: elevated
+            .filter(|elevated| !elevated.renames_on_collision())
+            .map(ElevatedOp::replaced),
     }
     .into();
     let mut failed = Vec::new();
@@ -865,6 +1015,7 @@ fn perform_recorded(
         Some(&recorder),
         &mut failed,
         &mut unrecorded,
+        elevated,
     );
     // SAFETY: recorder wraps the Recorder created above on this thread; as_impl returns it.
     let sink = unsafe { windows::core::AsImpl::<Recorder>::as_impl(&recorder) };
@@ -1063,6 +1214,7 @@ pub fn undo_tracked(
             Undo::Remove(paths) => Some(TopItems::new(paths, &[])),
             Undo::PutBack(_) => None,
         },
+        guard: None,
     }
     .into();
     HIDE_PROGRESS.set(true);
@@ -1090,6 +1242,7 @@ fn undo_with(
             &mut Vec::new(),
             // An undo isn't offered for undo itself: without the sink only its progress is lost.
             &mut false,
+            None,
         ),
         Undo::PutBack(items) => {
             let _com = Com::init()?;
@@ -1125,7 +1278,7 @@ fn undo_with(
                     .ok()
             });
             // SAFETY: COM is initialized on this thread and fo was created on it.
-            let result = unsafe { finish(&fo, FILEOPERATION_FLAGS(0), owner, silent) };
+            let result = unsafe { finish(&fo, FILEOPERATION_FLAGS(0), owner, silent, false) };
             if let Some(cookie) = cookie {
                 // The operation is over and fo is released right after, sink and all: nothing to
                 // do if this fails.
@@ -1221,6 +1374,7 @@ fn forget_recycled<'a>(places: impl Iterator<Item = &'a str>) {
 /// Runs `op` through the copy engine. Items to delete that the engine can't even take (their
 /// names, say) go to `skipped` while the rest still run; items already gone are left out.
 /// `unrecorded` is set when the engine ran without taking `sink`, so the sink saw none of it.
+/// `elevated`: `op` is that operation, run as administrator, whose sources land where it says.
 fn run(
     op: &FileOp,
     owner: Option<WindowRef>,
@@ -1228,6 +1382,7 @@ fn run(
     sink: Option<&IFileOperationProgressSink>,
     skipped: &mut Vec<ItemFailure>,
     unrecorded: &mut bool,
+    elevated: Option<&ElevatedOp>,
 ) -> Result<OpOutcome, PlatformError> {
     let _com = Com::init()?;
     // SAFETY: COM is initialized on this thread.
@@ -1244,24 +1399,39 @@ fn run(
             let dest_item = shell_item(dest)?;
             let is_copy = matches!(op, FileOp::Copy { .. });
             // Copying into the same folder auto-renames to "... - Copy" like Explorer
-            // instead of asking to replace.
-            if is_copy && sources.iter().any(|s| s.parent() == Some(dest.as_path())) {
+            // instead of asking to replace. Run as administrator, Arke has settled the names.
+            let rename = elevated.map_or_else(
+                || is_copy && sources.iter().any(|s| s.parent() == Some(dest.as_path())),
+                ElevatedOp::renames_on_collision,
+            );
+            if rename {
                 flags |= FOF_RENAMEONCOLLISION;
             }
-            for src in sources {
+            for (ix, src) in sources.iter().enumerate() {
                 let item = shell_item(src)?;
+                // "Keep both" (run as administrator): the free name Arke picked.
+                let new_name = elevated.and_then(|e| e.new_name(ix)).map(wide);
+                let name = new_name
+                    .as_ref()
+                    .map_or_else(PCWSTR::null, |n| PCWSTR(n.as_ptr()));
                 if is_copy {
-                    // SAFETY: valid interfaces; no new name and no per-item sink.
-                    unsafe { fo.CopyItem(&item, &dest_item, PCWSTR::null(), None) }
+                    // SAFETY: valid interfaces, a null or live wide string; no per-item sink.
+                    unsafe { fo.CopyItem(&item, &dest_item, name, None) }
                 } else {
-                    // SAFETY: valid interfaces; no new name and no per-item sink.
-                    unsafe { fo.MoveItem(&item, &dest_item, PCWSTR::null(), None) }
+                    // SAFETY: valid interfaces, a null or live wide string; no per-item sink.
+                    unsafe { fo.MoveItem(&item, &dest_item, name, None) }
                 }?;
             }
         }
         FileOp::Delete { paths, recycle } => {
             if *recycle {
                 flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE;
+                if elevated.is_some() {
+                    // With no window of the engine's own (FOF_NO_UI), an item that can't go to
+                    // the Recycle Bin after all would be deleted for good without a word; this
+                    // makes the engine warn first instead (#586).
+                    flags |= FOF_WANTNUKEWARNING;
+                }
             } else {
                 // Arke has already confirmed the permanent delete.
                 flags |= FOF_NOCONFIRMATION;
@@ -1299,6 +1469,9 @@ fn run(
             }
         }
         FileOp::NewFolder { parent, name } => {
+            if elevated.is_some_and(ElevatedOp::renames_on_collision) {
+                flags |= FOF_RENAMEONCOLLISION;
+            }
             let name = wide(name);
             // SAFETY: a valid interface and a live wide string; no template, no per-item sink.
             unsafe {
@@ -1312,6 +1485,9 @@ fn run(
             }?;
         }
         FileOp::NewFile { parent, name } => {
+            if elevated.is_some_and(ElevatedOp::renames_on_collision) {
+                flags |= FOF_RENAMEONCOLLISION;
+            }
             let name = wide(name);
             // SAFETY: a valid interface and a live wide string; no template, no per-item sink.
             unsafe {
@@ -1336,7 +1512,7 @@ fn run(
             .ok()
     });
     // SAFETY: COM is initialized on this thread and fo was created on it.
-    let result = unsafe { finish(&fo, flags, owner, silent) };
+    let result = unsafe { finish(&fo, flags, owner, silent, elevated.is_some()) };
     if let Some(cookie) = cookie {
         // The operation is over and fo is released right after, sink and all: nothing to do if
         // this fails.
@@ -1346,7 +1522,9 @@ fn run(
     result
 }
 
-/// Sets flags and owner window, performs the operations and maps the result.
+/// Sets flags and owner window, performs the operations and maps the result. `elevate`: run them
+/// as administrator, with the system's permission prompt (UAC) as the only window; the owner
+/// window keeps that prompt in front of Arke.
 ///
 /// # Safety
 /// COM must be initialized on this thread and `fo` created on it.
@@ -1355,8 +1533,14 @@ unsafe fn finish(
     flags: FILEOPERATION_FLAGS,
     owner: Option<WindowRef>,
     silent: bool,
+    elevate: bool,
 ) -> Result<OpOutcome, PlatformError> {
     let flags = if silent { flags | FOF_NO_UI } else { flags };
+    let flags = if elevate {
+        flags | FOFX_REQUIREELEVATION | FOF_NO_UI
+    } else {
+        flags
+    };
     // With Arke's own progress: no progress window (FOF_SILENT) and no error UI
     // (FOF_NOERRORUI; failures are skipped and reported at the end). Confirmations remain.
     let flags = if HIDE_PROGRESS.get() {
@@ -2827,6 +3011,7 @@ mod tests {
             progress: Some(Arc::clone(&progress)),
             failed: std::cell::RefCell::new(Vec::new()),
             top: None,
+            guard: None,
         };
         let done = || progress.done.load(Ordering::Relaxed);
         // Three items wait for the user's choice: nothing is done yet.
@@ -2845,11 +3030,83 @@ mod tests {
             progress: Some(Arc::clone(&progress)),
             failed: std::cell::RefCell::new(Vec::new()),
             top: None,
+            guard: None,
         };
         for _ in 0..3 {
             all.tick_for(S_OK);
         }
         assert_eq!(done(), 4);
+    }
+
+    /// Run as administrator, the engine has no window of its own and replaces whatever has an
+    /// item's name, so before each item the progress sink stops the operation when the name was
+    /// taken after Arke settled the conflicts, and lets through only free names, the item itself
+    /// and what the user chose to replace (#586). A cancel stops it before the next item the
+    /// same way. The sink is called as the engine calls it, without running anything as
+    /// administrator.
+    #[test]
+    fn the_elevated_sink_stops_before_overwriting_and_on_cancel() {
+        let _com = Com::init().unwrap();
+        let sb = Sandbox::new("guard");
+        let a = sb.file(r"src\a.txt", "new");
+        let b = sb.file(r"src\b.txt", "new");
+        sb.file(r"dest\a.txt", "old");
+        let dest = sb.0.join("dest");
+        let progress = Arc::new(crate::types::OpProgress::default());
+        let sink = |replaced: Vec<PathBuf>| -> IFileOperationProgressSink {
+            Recorder {
+                done: std::cell::RefCell::new(Vec::new()),
+                progress: Some(Arc::clone(&progress)),
+                failed: std::cell::RefCell::new(Vec::new()),
+                top: None,
+                guard: Some(replaced),
+            }
+            .into()
+        };
+        let (a_item, b_item) = (shell_item(&a).unwrap(), shell_item(&b).unwrap());
+        let dest_item = shell_item(&dest).unwrap();
+        let code = |result: windows::core::Result<()>| result.map_err(|e| e.code());
+
+        let nobody = sink(Vec::new());
+        // SAFETY: valid interfaces; no new name.
+        let taken = unsafe { nobody.PreCopyItem(0, &a_item, &dest_item, PCWSTR::null()) };
+        assert_eq!(code(taken), Err(NAME_TAKEN), "a.txt is in dest already");
+        // SAFETY: valid interfaces; no new name.
+        let free = unsafe { nobody.PreCopyItem(0, &b_item, &dest_item, PCWSTR::null()) };
+        assert_eq!(code(free), Ok(()), "b.txt is free there");
+        let both = wide("a (2).txt");
+        // SAFETY: valid interfaces and a live wide string.
+        let kept = unsafe { nobody.PreMoveItem(0, &a_item, &dest_item, PCWSTR(both.as_ptr())) };
+        assert_eq!(code(kept), Ok(()), "kept both, under a free name");
+        let onto_a = wide("a.txt");
+        // SAFETY: a valid interface and a live wide string.
+        let renamed = unsafe { nobody.PreRenameItem(0, &b_item, PCWSTR(onto_a.as_ptr())) };
+        assert_eq!(code(renamed), Err(NAME_TAKEN), "a rename onto src\\a.txt");
+        let case = wide("B.txt");
+        // SAFETY: a valid interface and a live wide string.
+        let recased = unsafe { nobody.PreRenameItem(0, &b_item, PCWSTR(case.as_ptr())) };
+        assert_eq!(code(recased), Ok(()), "only the case changes");
+        // SAFETY: nobody wraps the Recorder made above on this thread; as_impl returns it.
+        let recorded = unsafe { windows::core::AsImpl::<Recorder>::as_impl(&nobody) };
+        let key = |p: &Path| arke_core::path::compare_key(p);
+        let refused: Vec<String> = failures(recorded.failed.take())
+            .iter()
+            .map(|f| key(&f.path))
+            .collect();
+        assert_eq!(refused, [key(&dest.join("a.txt")), key(&a)]);
+
+        let replacing = sink(vec![dest.join("a.txt")]);
+        // SAFETY: valid interfaces; no new name.
+        let chosen = unsafe { replacing.PreCopyItem(0, &a_item, &dest_item, PCWSTR::null()) };
+        assert_eq!(code(chosen), Ok(()), "the user chose to replace it");
+        progress.cancel.store(true, Ordering::Relaxed);
+        // SAFETY: valid interfaces; no new name.
+        let stopped = unsafe { replacing.PreCopyItem(0, &b_item, &dest_item, PCWSTR::null()) };
+        assert_eq!(
+            code(stopped),
+            Err(ERROR_CANCELLED.to_hresult()),
+            "cancelled"
+        );
     }
 
     fn failures_of(result: &Result<OpOutcome, PlatformError>) -> Vec<(String, FailReason)> {

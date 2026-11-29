@@ -25,9 +25,10 @@ pub(crate) use crate::platform::disc::DiscMedia;
 #[cfg(test)]
 pub(crate) use crate::platform::types::Holder;
 pub(crate) use crate::platform::types::{
-    Access, ClipboardFiles, CloudScan, DragImage, DragImageRequest, FileDetails, FileOp,
-    FolderVisit, ItemFailure, NetConnect, OpOutcome, OpProgress, OsError, PdfRender, PickRequest,
-    PutBack, RecycledItem, ShellMenu, ShellMenuEntry, Undo, VolumeInfo, WindowRef, tidy_separators,
+    Access, ClipboardFiles, CloudScan, DragImage, DragImageRequest, ElevatedOp, FileDetails,
+    FileOp, FolderVisit, ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, OsError,
+    PdfRender, PickRequest, PutBack, RecycledItem, ShellMenu, ShellMenuEntry, Undo, VolumeInfo,
+    WindowRef, tidy_separators,
 };
 
 /// The system window GPUI draws `window` in, where the platform has one.
@@ -385,6 +386,20 @@ fn failures_summary_text(summary: &FailureSummary) -> String {
     tn!("fail.many", summary.count, list = list).into_owned()
 }
 
+/// Adds `sentence` after `text`, a failure report: after the gap between sentences, or only a
+/// space where `text` already ends with a sentence of its own (a hint like "Close it there, then
+/// try again.").
+pub(crate) fn add_sentence(text: &mut String, sentence: &str) {
+    let ended = text.ends_with(['.', '!', '?', '\u{3002}', '\u{ff01}', '\u{ff1f}']);
+    let gap = if ended {
+        t!("confirm.gap")
+    } else {
+        t!("fail.sentence_gap")
+    };
+    text.push_str(&gap);
+    text.push_str(sentence);
+}
+
 /// "Stopped before the end. “x” was only partly deleted; … 1 item failed: …".
 fn stopped(partial: Option<&str>, failed: &[ItemFailure]) -> String {
     let mut parts = vec![t!("fail.stopped").into_owned()];
@@ -712,6 +727,28 @@ pub(crate) trait Shell: Send + Sync + 'static {
     ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
         let _ = progress;
         self.file_op_undoable(op, owner)
+    }
+    /// Whether an operation on `paths` that was refused for lack of permission could go through
+    /// as administrator (#586): Arke doesn't run as administrator already, and they are all on
+    /// this computer (a network share or server has permissions of its own, and programs run as
+    /// administrator don't see mapped drives). Reads no file, so it is fine on the UI thread.
+    fn can_elevate(&self, paths: &[PathBuf]) -> bool {
+        let _ = paths;
+        false
+    }
+    /// Runs `op` as administrator: the system asks for permission (UAC), and that is the only
+    /// window. Progress goes to `progress`, and setting `progress.cancel` stops it before the next
+    /// item. Arke has settled every name conflict (`op` says where each item lands); an item whose
+    /// name is taken after that stops the operation rather than replacing anything. Nothing is
+    /// returned to undo: putting items back would need the permission again. Background thread.
+    fn file_op_elevated(
+        &self,
+        op: &ElevatedOp,
+        owner: Option<WindowRef>,
+        progress: &std::sync::Arc<OpProgress>,
+    ) -> Result<OpOutcome, ShellError> {
+        let _ = (op, owner, progress);
+        Err(ShellError::Unsupported)
     }
     /// Drags files into another program via Windows drag and drop; returns on drop or cancel with how it ended.
     /// Call on the UI thread while the left button is down (the drag loop needs a thread with a window). No file system access.

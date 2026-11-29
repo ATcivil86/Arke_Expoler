@@ -20,7 +20,9 @@ use gpui::{
 
 use super::{AppEvent, Explorer, spawn_thread};
 use crate::shell::WindowRef;
-use crate::shell::{ClipboardFiles, FileOp, OpOutcome, OpProgress, ShellError, Undo};
+use crate::shell::{
+    ClipboardFiles, ElevatedOp, FileOp, Landing, OpOutcome, OpProgress, ShellError, Undo,
+};
 use crate::text_input::{InputEvent, TextInput};
 
 actions!(
@@ -279,6 +281,9 @@ pub(crate) struct OpFollowUp {
     /// Copied or moved into this folder under these names: once done, they are selected there,
     /// in this pane or in the other one (whichever shows the folder), like a paste.
     arrive: Option<(PathBuf, Vec<Arc<str>>)>,
+    /// It ran as administrator (#586): a failure offers neither Retry nor running it as
+    /// administrator again.
+    elevated: bool,
 }
 
 impl OpFollowUp {
@@ -501,6 +506,23 @@ impl JobEnv {
             result = Err(failed);
         }
         (result, undo, false)
+    }
+
+    /// Runs an operation as administrator after waiting for its turn on the drives it touches.
+    /// Background thread.
+    fn run_elevated(
+        &self,
+        op: &ElevatedOp,
+        progress: &Arc<OpProgress>,
+    ) -> Result<OpOutcome, ShellError> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _turn = match self.turn(&op_paths(&op.op), progress) {
+                Ok(turn) => turn,
+                Err(outcome) => return Ok(outcome),
+            };
+            self.shell.file_op_elevated(op, self.owner, progress)
+        }))
+        .unwrap_or_else(|_| Err(job_crashed()))
     }
 
     /// Runs an undo after waiting for its turn on the drives it touches. Background thread.
@@ -1923,7 +1945,8 @@ impl Explorer {
     }
 
     /// The error toast for a failed operation, with Retry (also in the operation center) when
-    /// trying again can help.
+    /// trying again can help, or "Continue as administrator" when items were refused for lack of
+    /// permission and that permission can be asked for (#586).
     fn show_op_failure(
         &mut self,
         verb: &'static str,
@@ -1950,7 +1973,7 @@ impl Explorer {
                 );
             }
         }
-        let text = match (error, op) {
+        let summary = match (error, op) {
             (
                 ShellError::Items { failed },
                 Some(
@@ -1961,8 +1984,22 @@ impl Explorer {
             ) => crate::shell::items_failed_in(failed, roots),
             _ => error.to_string(),
         };
-        self.error = Some(t!("ops.failed", op = t!(verb), error = text).into_owned());
-        self.error_action = retry.map(|op| super::ErrorAction::RetryOp(Box::new(op)));
+        let elevate = op
+            .and_then(|op| super::elevate::elevation_of(op, error))
+            .filter(|op| self.services.shell.can_elevate(&op_paths(op)));
+        let mut text = t!("ops.failed", op = t!(verb), error = summary).into_owned();
+        if let Some(elevate) = &elevate {
+            let needed = t!("elevate.needed");
+            crate::shell::add_sentence(&mut text, &needed);
+            if let Some(job) = job {
+                crate::op_center::OpCenter::set_elevate(cx, job, elevate.clone(), &needed);
+            }
+        }
+        self.error = Some(text);
+        self.error_action = match elevate {
+            Some(op) => Some(super::ErrorAction::Elevate(Box::new(op))),
+            None => retry.map(|op| super::ErrorAction::RetryOp(Box::new(op))),
+        };
     }
 
     /// Runs a failed operation again on the items that failed (the error toast's and the
@@ -1983,6 +2020,54 @@ impl Explorer {
             ..OpFollowUp::default()
         };
         self.run_op(op, follow, cx);
+    }
+
+    /// Runs an operation as administrator (#586), its name conflicts settled (`elevate.rs`): the
+    /// system's permission prompt is its only window, it is listed in the operation center like
+    /// a copy or delete (even a rename, so something shows while the system asks), and there is
+    /// nothing to undo (see `Shell::file_op_elevated`).
+    pub(super) fn run_elevated(&mut self, op: ElevatedOp, cx: &mut Context<Self>) {
+        let env = self.job_env(false, cx);
+        let tx = self.events_tx.clone();
+        self.running.start();
+        self.notice.text = None;
+        let verb = op.op.verb();
+        let (job, progress) = self.track_op(verb, op.op.subject(), true, cx);
+        let arrive = match &op.op {
+            FileOp::Copy { sources, dest } | FileOp::Move { sources, dest } => {
+                let names = sources
+                    .iter()
+                    .zip(&op.landings)
+                    .filter_map(|(source, landing)| match landing {
+                        Landing::Renamed(name) => Some(Arc::from(name.as_str())),
+                        Landing::Free | Landing::Replaces => source
+                            .file_name()
+                            .map(|n| Arc::from(n.to_string_lossy().as_ref())),
+                    })
+                    .collect();
+                Some((dest.clone(), names))
+            }
+            _ => None,
+        };
+        let follow = OpFollowUp {
+            dest: self.current_path().map(PathBuf::from),
+            arrive,
+            elevated: true,
+            ..OpFollowUp::default()
+        };
+        spawn_thread("file-op-elevated", move || {
+            let result = env.run_elevated(&op, &progress);
+            let _ = tx.send(AppEvent::OpFinished {
+                verb,
+                result,
+                follow: Box::new(OpFollowUp {
+                    job,
+                    op: Some(Box::new(op.op)),
+                    ..follow
+                }),
+            });
+        });
+        cx.notify();
     }
 
     pub(super) fn run_op(&mut self, op: FileOp, follow: OpFollowUp, cx: &mut Context<Self>) {
@@ -2098,6 +2183,8 @@ impl Explorer {
             follow.op.as_deref(),
             Some(FileOp::Delete { recycle: true, .. })
         );
+        // What a failure offers to try again: nothing after running as administrator.
+        let failed_op = follow.op.as_deref().filter(|_| !follow.elevated);
         match result {
             // Too big for the Recycle Bin: kept, and Arke asks about deleting them permanently
             // (instead of the error toast); other failures still show theirs.
@@ -2118,10 +2205,10 @@ impl Explorer {
                     self.scroll_to_cursor = None;
                 } else {
                     let rest = ShellError::Items { failed: rest };
-                    self.show_op_failure(verb, &rest, follow.op.as_deref(), follow.job, cx);
+                    self.show_op_failure(verb, &rest, failed_op, follow.job, cx);
                 }
             }
-            Err(e) => self.show_op_failure(verb, &e, follow.op.as_deref(), follow.job, cx),
+            Err(e) => self.show_op_failure(verb, &e, failed_op, follow.job, cx),
             Ok(OpOutcome::Cancelled) => {
                 self.scroll_to_cursor = None;
                 self.notice.text = Some(t!("ops.cancelled", op = t!(verb)).into_owned());

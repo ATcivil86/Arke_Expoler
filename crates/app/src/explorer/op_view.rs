@@ -110,6 +110,8 @@ struct Row {
     redo: Option<u64>,
     /// A failed job that can be tried again on the failed items.
     retry: bool,
+    /// A failed job whose refused items can run again as administrator.
+    elevate: bool,
     /// Waiting in the queue.
     queued: bool,
 }
@@ -201,6 +203,7 @@ impl Explorer {
                     .redo
                     .filter(|id| crate::explorer::RedoStack::has(cx, *id)),
                 retry: job.retry.is_some(),
+                elevate: job.elevate.is_some(),
                 queued: job.queued(),
             })
             .collect();
@@ -472,6 +475,8 @@ fn job_row(ix: usize, row: Row, cx: &mut Context<Explorer>) -> AnyElement {
     let failed = matches!(row.state, JobState::Failed(_));
     let trailing = match &row.state {
         JobState::Running if !row.stopping => Some(cancel_button(ix, &row, cx)),
+        // Refused for lack of permission: run those items again as administrator (#586).
+        JobState::Failed(_) if row.elevate => Some(elevate_button(ix, row.id, cx)),
         // Failed on some items: Retry those (what was done, if anything, stays undoable via
         // Ctrl+Z).
         JobState::Failed(_) if row.retry => Some(retry_button(ix, row.id, cx)),
@@ -688,6 +693,25 @@ fn retry_button(ix: usize, row: u64, cx: &mut Context<Explorer>) -> AnyElement {
         cx.listener(move |this, _: &ClickEvent, _, cx| {
             if let Some(op) = OpCenter::take_retry(cx, row) {
                 this.retry_op(op, cx);
+            }
+        }),
+    )
+    .into_any_element()
+}
+
+/// "Continue as administrator" on a failed row: runs the items refused for lack of permission
+/// again, with the system's permission prompt.
+fn elevate_button(ix: usize, row: u64, cx: &mut Context<Explorer>) -> AnyElement {
+    text_button(
+        div()
+            .id(("op-center-elevate", usize::try_from(row).unwrap_or(0)))
+            .debug_selector(move || format!("op-center-action-{ix}"))
+            .a11y_button(t!("elevate.continue")),
+        t!("elevate.continue").into_owned(),
+        true,
+        cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if let Some(op) = OpCenter::take_elevate(cx, row) {
+                this.continue_elevated(op, cx);
             }
         }),
     )
