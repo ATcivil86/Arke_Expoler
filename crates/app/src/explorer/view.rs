@@ -2356,6 +2356,7 @@ impl Explorer {
                     ErrorAction::Retry(_) | ErrorAction::RetryOp(_) => t!("toast.retry"),
                     ErrorAction::Login(_) => t!("toast.login"),
                     ErrorAction::OpenDefault(_) => t!("toast.open_default"),
+                    ErrorAction::Elevate(_) => t!("elevate.continue"),
                 };
                 let listener: Listener =
                     Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -3855,6 +3856,7 @@ impl Explorer {
         self.poll_pending_create(cx);
         self.poll_pending_rename(window, cx);
         self.poll_too_big_ask(window, cx);
+        self.poll_elevate_ask(window, cx);
         self.schedule_notice_dismiss(cx);
         self.sync_preview(cx);
         self.sync_parent_column();

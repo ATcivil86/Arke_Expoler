@@ -109,6 +109,9 @@ pub(crate) struct Job {
     pub(crate) redo: Option<u64>,
     /// For a failed job: the operation that tries the failed items again ("Retry").
     pub(crate) retry: Option<crate::shell::FileOp>,
+    /// For a failed job: the items refused for lack of permission, to run again as administrator
+    /// ("Continue as administrator", #586).
+    pub(crate) elevate: Option<crate::shell::FileOp>,
     /// Was waiting in the queue at the last poll; the clock restarts when it starts for real.
     was_queued: bool,
     /// Recent (time, items done, bytes done) samples for speed
@@ -447,6 +450,7 @@ impl OpCenter {
             undo: None,
             redo: None,
             retry: None,
+            elevate: None,
             was_queued: false,
             samples: VecDeque::new(),
         });
@@ -541,6 +545,36 @@ impl OpCenter {
                 job.retry = Some(op);
             }
         });
+    }
+
+    /// The failed job can run again as administrator with this operation; its failure says that
+    /// administrator permission is needed (`needed`).
+    pub(crate) fn set_elevate(cx: &mut App, id: u64, op: crate::shell::FileOp, needed: &str) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        cx.update_global::<Self, _>(|center, _| {
+            if let Some(job) = center.jobs.iter_mut().find(|job| job.id == id) {
+                if let JobState::Failed(why) = &mut job.state {
+                    crate::shell::add_sentence(why, needed);
+                }
+                job.elevate = Some(op);
+            }
+        });
+    }
+
+    /// Takes the job's operation to run as administrator (once: it runs as a new job).
+    pub(crate) fn take_elevate(cx: &mut App, id: u64) -> Option<crate::shell::FileOp> {
+        if !cx.has_global::<Self>() {
+            return None;
+        }
+        cx.update_global::<Self, _>(|center, _| {
+            center
+                .jobs
+                .iter_mut()
+                .find(|job| job.id == id)
+                .and_then(|job| job.elevate.take())
+        })
     }
 
     /// Takes the job's retry operation (once: the retry runs as a new job).
@@ -723,6 +757,7 @@ mod tests {
             undo: None,
             redo: None,
             retry: None,
+            elevate: None,
             was_queued: false,
             samples: VecDeque::new(),
         };
@@ -746,6 +781,7 @@ mod tests {
             undo: None,
             redo: None,
             retry: None,
+            elevate: None,
             was_queued: false,
             samples: VecDeque::new(),
         };
@@ -821,6 +857,7 @@ mod tests {
             undo: None,
             redo: None,
             retry: None,
+            elevate: None,
             was_queued: false,
             samples: VecDeque::new(),
         };
@@ -852,6 +889,7 @@ mod tests {
             undo: None,
             redo: None,
             retry: None,
+            elevate: None,
             was_queued: false,
             samples: VecDeque::new(),
         });
@@ -887,6 +925,7 @@ mod tests {
                 undo: None,
                 redo: None,
                 retry: None,
+                elevate: None,
                 was_queued: false,
                 samples: VecDeque::new(),
             });

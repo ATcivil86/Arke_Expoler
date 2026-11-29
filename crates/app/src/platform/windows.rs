@@ -731,6 +731,29 @@ impl Shell for WinShell {
         (result.map_err(ShellError::from), undo)
     }
 
+    fn can_elevate(&self, paths: &[PathBuf]) -> bool {
+        // An Arke already running as administrator (UAC off, the built-in Administrator) has
+        // nothing more to ask for.
+        static UNELEVATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *UNELEVATED.get_or_init(|| !elevation::is_elevated())
+            && !paths
+                .iter()
+                .any(|p| arke_core::remote::is_remote(p) || is_network_path(p))
+    }
+
+    fn file_op_elevated(
+        &self,
+        op: &crate::shell::ElevatedOp,
+        owner: Option<WindowRef>,
+        progress: &std::sync::Arc<crate::shell::OpProgress>,
+    ) -> Result<OpOutcome, ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "file_op_elevated must not run on the UI thread"
+        );
+        fileops::perform_elevated(op, owner, progress).map_err(ShellError::from)
+    }
+
     fn drag_out(
         &self,
         paths: &[PathBuf],

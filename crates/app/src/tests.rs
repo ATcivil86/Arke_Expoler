@@ -35,6 +35,7 @@ mod column_view;
 mod compress;
 mod dividers;
 mod drag_threshold;
+mod elevate;
 mod external_programs;
 mod extract_queue;
 mod favorites;
@@ -272,6 +273,13 @@ struct FakeShell {
     unblocked: Mutex<Vec<PathBuf>>,
     /// Windows' own Properties window was asked for these items.
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
+    /// Operations run as administrator ("Continue as administrator", #586).
+    elevated: Mutex<Vec<crate::shell::ElevatedOp>>,
+    /// Asking for administrator permission can help (`Shell::can_elevate`).
+    elevation: std::sync::atomic::AtomicBool,
+    /// While set, an operation run as administrator reports its first item done and waits for a
+    /// message on it, or for its cancel.
+    elevate_gate: Mutex<Option<flume::Receiver<()>>>,
 }
 
 impl FakeShell {
@@ -336,6 +344,49 @@ impl Shell for FakeShell {
                 .fetch_add(sources.len() as u64, Ordering::Relaxed);
         }
         out
+    }
+
+    fn can_elevate(&self, _: &[PathBuf]) -> bool {
+        self.elevation.load(Ordering::Relaxed)
+    }
+
+    fn file_op_elevated(
+        &self,
+        op: &crate::shell::ElevatedOp,
+        _owner: Option<WindowRef>,
+        progress: &Arc<crate::shell::OpProgress>,
+    ) -> Result<OpOutcome, ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "file_op_elevated called on the UI thread"
+        );
+        let items = match &op.op {
+            FileOp::Copy { sources, .. } | FileOp::Move { sources, .. } => sources.len(),
+            FileOp::Delete { paths, .. } => paths.len(),
+            _ => 1,
+        } as u64;
+        let gate = self.elevate_gate.lock().clone();
+        if gate.is_some() {
+            // What the copy engine's progress sink reports: its own units, and items as they
+            // finish.
+            progress.work_total.store(4, Ordering::Relaxed);
+            progress.work_done.store(1, Ordering::Relaxed);
+            progress.done.store(1, Ordering::Relaxed);
+        }
+        self.elevated.lock().push(op.clone());
+        if let Some(gate) = gate {
+            // The next item waits on the cancel, as the sink's does.
+            loop {
+                if progress.cancel.load(Ordering::Relaxed) {
+                    return Ok(OpOutcome::Cancelled);
+                }
+                if gate.recv_timeout(Duration::from_millis(5)).is_ok() {
+                    break;
+                }
+            }
+        }
+        progress.done.store(items, Ordering::Relaxed);
+        Ok(OpOutcome::Done)
     }
 
     fn file_op(&self, op: &FileOp, _owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {

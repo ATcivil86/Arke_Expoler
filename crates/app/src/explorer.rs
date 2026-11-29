@@ -38,6 +38,7 @@ mod compare;
 mod confirm;
 mod details;
 mod dnd;
+mod elevate;
 mod filters;
 mod fold;
 mod folder_view;
@@ -270,6 +271,9 @@ pub(crate) enum ErrorAction {
     /// Open this archive with the app Windows has for it: Arke can't read how it is compressed
     /// (#341).
     OpenDefault(PathBuf),
+    /// Run this file operation again as administrator: the items of a failed one that were
+    /// refused for lack of permission (#586).
+    Elevate(Box<crate::shell::FileOp>),
 }
 
 #[derive(Clone)]
@@ -304,6 +308,9 @@ pub(crate) enum AppEvent {
         /// Boxed: the follow-up is large and events stay small.
         follow: Box<ops::OpFollowUp>,
     },
+    /// What is in the destination of an operation to run as administrator has been read, so its
+    /// name conflicts can be settled (`elevate.rs`).
+    ElevateChecked(Box<elevate::Pending>),
     /// Status bar message (Ok) or error (Err), already as display text.
     Notice(Result<String, String>),
     /// Open this folder in Arke (e.g. a shortcut to a folder).
@@ -867,6 +874,9 @@ pub(crate) struct Explorer {
     /// Items a recycle left because they are too big for the Recycle Bin, waiting to be asked
     /// about (the dialog needs a Window; asked during render, once no other dialog is open).
     pub(crate) too_big_ask: Option<(Vec<PathBuf>, ops::OpFollowUp)>,
+    /// An operation to run as administrator whose names are taken in its destination, waiting
+    /// for the dialog that asks about them (`confirm.rs`, `poll_elevate_ask`).
+    elevate_ask: Option<Box<elevate::Pending>>,
     /// Subfolder sizes, computed in the background.
     folder_sizes: sizes::FolderSizes,
     /// The selection's totals, kept until the list or the selection changes
@@ -1156,6 +1166,7 @@ impl Explorer {
             quick_look: preview::QuickLook::default(),
             confirm_dialog: confirm::ConfirmDialog::new(),
             too_big_ask: None,
+            elevate_ask: None,
             folder_sizes: sizes::FolderSizes::default(),
             sel_totals: selection_totals::TotalsCache::default(),
             preview: None,
@@ -1464,6 +1475,7 @@ impl Explorer {
         match action {
             ErrorAction::Retry(path) => self.retry(path, cx),
             ErrorAction::RetryOp(op) => self.retry_op(*op, cx),
+            ErrorAction::Elevate(op) => self.continue_elevated(*op, cx),
             ErrorAction::OpenDefault(path) => self.open_file(path, cx),
             ErrorAction::Login(path) => {
                 // Arke's own dialog (opened by Workspace) asks for credentials and reopens this tab
@@ -2001,6 +2013,7 @@ impl Explorer {
                 result,
                 follow,
             } => self.handle_op_finished(verb, result, *follow, cx),
+            AppEvent::ElevateChecked(pending) => self.handle_elevate_checked(pending, cx),
             AppEvent::Notice(Ok(msg)) => {
                 self.notice.text = Some(msg);
                 cx.notify();
