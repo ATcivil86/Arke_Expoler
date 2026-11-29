@@ -1403,6 +1403,14 @@ impl Explorer {
         let Some(mut renaming) = self.renaming.take() else {
             return false;
         };
+        // A dialog opened over the rename took the focus, which is what ended it: the keyboard
+        // stays with the dialog (#565).
+        let list_focus = (!self.confirm_dialog.is_open()).then(|| self.list_focus.clone());
+        let focus_list = |window: &mut Window, cx: &mut Context<Self>| {
+            if let Some(list) = &list_focus {
+                window.focus(list, cx);
+            }
+        };
         let typed = renaming.input.read(cx).text().to_owned();
         let new_name = typed.trim().to_owned();
         if renaming.batch.len() <= 1
@@ -1412,7 +1420,7 @@ impl Explorer {
                     .and_then(|e| e.shown.clone())
             })
         {
-            window.focus(&self.list_focus, cx);
+            focus_list(window, cx);
             if !new_name.is_empty() && new_name != *shown {
                 self.rename_shown(Arc::clone(&renaming.name), new_name, cx);
             }
@@ -1421,7 +1429,7 @@ impl Explorer {
         }
         let old_leaf = arke_core::tree::leaf(&renaming.name);
         if new_name.is_empty() || new_name == old_leaf {
-            window.focus(&self.list_focus, cx);
+            focus_list(window, cx);
             cx.notify();
             return true;
         }
@@ -1435,7 +1443,7 @@ impl Explorer {
             cx.notify();
             return false;
         }
-        window.focus(&self.list_focus, cx);
+        focus_list(window, cx);
         let Some(dir) = self.current_path().map(PathBuf::from) else {
             return false;
         };

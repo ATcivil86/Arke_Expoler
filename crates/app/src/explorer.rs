@@ -3708,6 +3708,10 @@ impl Explorer {
         }
         // A key between the clicks and the rename: no rename (#89).
         self.press.rename_wait = None;
+        // A dialog over the list owns the keyboard (#565).
+        if self.confirm_dialog.is_open() {
+            return;
+        }
         let ks = &event.keystroke;
         if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
             return;

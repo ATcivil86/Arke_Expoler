@@ -1,7 +1,8 @@
 //! Confirmation dialogs: before recycling (when enabled) and on extension changes.
 //!
 //! Covers the whole window like Quick Look. Enter confirms on the press and Space on the release
-//! (like a button in Windows), Esc or clicking outside cancels.
+//! (like a button in Windows), Esc or clicking outside cancels. The dialog owns the keyboard while
+//! it is open: nothing reaches the list behind it.
 //! Permanent delete always asks here, so the Windows copy engine never shows its own prompt.
 
 use std::path::PathBuf;
@@ -78,6 +79,11 @@ impl ConfirmDialog {
             open: None,
             closing: None,
         }
+    }
+
+    /// A confirmation is open (not one fading out).
+    pub(super) const fn is_open(&self) -> bool {
+        self.open.is_some()
     }
 }
 
