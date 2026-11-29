@@ -34,6 +34,7 @@ mod blank_disc;
 mod click_parity;
 mod column_view;
 mod compress;
+mod conflicts;
 mod dialog_keys;
 mod dividers;
 mod drag_threshold;
@@ -281,7 +282,12 @@ struct FakeShell {
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
     /// Operations run as administrator ("Continue as administrator", #586).
-    elevated: Mutex<Vec<crate::shell::ElevatedOp>>,
+    elevated: Mutex<Vec<crate::shell::SettledOp>>,
+    /// Copies and moves run as settled with the user (`Shell::file_op_settled`).
+    settled: Mutex<Vec<crate::shell::SettledOp>>,
+    /// Copies and moves that reached `file_op_tracked` without being settled first: those are
+    /// what Windows could have asked about. Arke itself never sends one.
+    unsettled: Mutex<Vec<FileOp>>,
     /// Asking for administrator permission can help (`Shell::can_elevate`).
     elevation: std::sync::atomic::AtomicBool,
     /// While set, an operation run as administrator reports its first item done and waits for a
@@ -292,6 +298,24 @@ struct FakeShell {
 impl FakeShell {
     fn ops(&self) -> Vec<FileOp> {
         self.ops.lock().clone()
+    }
+
+    /// A tracked operation, settled or not.
+    fn tracked(
+        &self,
+        op: &FileOp,
+        owner: Option<WindowRef>,
+        progress: &Arc<crate::shell::OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<crate::shell::Undo>) {
+        let out = self.file_op_undoable(op, owner);
+        if self.counts_done.load(Ordering::Relaxed)
+            && let FileOp::Copy { sources, .. } | FileOp::Move { sources, .. } = op
+        {
+            progress
+                .done
+                .fetch_add(sources.len() as u64, Ordering::Relaxed);
+        }
+        out
     }
 
     fn clipboard(&self) -> Option<ClipboardFiles> {
@@ -342,15 +366,24 @@ impl Shell for FakeShell {
         owner: Option<WindowRef>,
         progress: &Arc<crate::shell::OpProgress>,
     ) -> (Result<OpOutcome, ShellError>, Option<crate::shell::Undo>) {
-        let out = self.file_op_undoable(op, owner);
-        if self.counts_done.load(Ordering::Relaxed)
-            && let FileOp::Copy { sources, .. } | FileOp::Move { sources, .. } = op
-        {
-            progress
-                .done
-                .fetch_add(sources.len() as u64, Ordering::Relaxed);
+        if matches!(op, FileOp::Copy { .. } | FileOp::Move { .. }) {
+            self.unsettled.lock().push(op.clone());
         }
-        out
+        self.tracked(op, owner, progress)
+    }
+
+    fn file_op_settled(
+        &self,
+        op: &crate::shell::SettledOp,
+        owner: Option<WindowRef>,
+        progress: &Arc<crate::shell::OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<crate::shell::Undo>) {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "file_op_settled called on the UI thread"
+        );
+        self.settled.lock().push(op.clone());
+        self.tracked(&op.op, owner, progress)
     }
 
     fn can_elevate(&self, _: &[PathBuf]) -> bool {
@@ -359,7 +392,7 @@ impl Shell for FakeShell {
 
     fn file_op_elevated(
         &self,
-        op: &crate::shell::ElevatedOp,
+        op: &crate::shell::SettledOp,
         _owner: Option<WindowRef>,
         progress: &Arc<crate::shell::OpProgress>,
     ) -> Result<OpOutcome, ShellError> {

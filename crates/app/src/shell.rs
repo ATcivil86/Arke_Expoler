@@ -25,10 +25,10 @@ pub(crate) use crate::platform::disc::DiscMedia;
 #[cfg(test)]
 pub(crate) use crate::platform::types::Holder;
 pub(crate) use crate::platform::types::{
-    Access, ClipboardFiles, CloudScan, DragImage, DragImageRequest, ElevatedOp, FileDetails,
-    FileOp, FolderVisit, ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, OsError,
-    PdfRender, PickRequest, PutBack, RecycledItem, ShellMenu, ShellMenuEntry, Undo, VolumeInfo,
-    WindowRef, tidy_separators,
+    Access, ClipboardFiles, CloudScan, DragImage, DragImageRequest, FileDetails, FileOp,
+    FolderVisit, Found, ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, OsError,
+    PdfRender, PickRequest, Placed, PutBack, RecycledItem, Seen, SettledOp, ShellMenu,
+    ShellMenuEntry, Undo, VolumeInfo, WindowRef, tidy_separators,
 };
 
 /// The system window GPUI draws `window` in, where the platform has one.
@@ -213,6 +213,7 @@ pub(crate) fn failure_text(failure: &ItemFailure) -> String {
         FailReason::BadNameInside => t!("fail.bad_name_inside", name = name),
         FailReason::DiskFull => t!("fail.disk_full", name = name),
         FailReason::Offline => t!("fail.offline", name = name),
+        FailReason::NameTaken => t!("fail.name_taken", name = name),
         FailReason::DriveGone => {
             t!("error.path", path = name, error = t!("fail.drive_gone"))
         }
@@ -369,6 +370,7 @@ fn failures_summary_text(summary: &FailureSummary) -> String {
         FailReason::BadName | FailReason::BadNameInside => t!("fail.why_bad_name").into_owned(),
         FailReason::DiskFull => t!("fail.why_disk_full").into_owned(),
         FailReason::Offline => t!("fail.why_offline").into_owned(),
+        FailReason::NameTaken => t!("fail.why_name_taken").into_owned(),
         FailReason::Gone => t!("fail.why_gone").into_owned(),
         FailReason::DriveGone => t!("fail.drive_gone").into_owned(),
         FailReason::Other if summary.detail.is_empty() => t!("fail.why_other").into_owned(),
@@ -718,7 +720,9 @@ pub(crate) trait Shell: Send + Sync + 'static {
         (self.file_op(op, owner), None)
     }
     /// Like `file_op_undoable` without the Windows progress window: progress goes to `progress` for Arke to draw,
-    /// and setting `progress.cancel` stops it. Windows still shows confirmation and conflict dialogs. Background thread.
+    /// and setting `progress.cancel` stops it. A copy or move goes under its items' own names: one whose name is
+    /// taken is refused, never replaced, and Windows shows no conflict dialog (`SettledOp::unchecked`). Background
+    /// thread.
     fn file_op_tracked(
         &self,
         op: &FileOp,
@@ -728,6 +732,16 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = progress;
         self.file_op_undoable(op, owner)
     }
+    /// Runs a copy or move whose name conflicts Arke has settled with the user (`explorer/conflicts.rs`): every
+    /// item lands where `op` says, nothing asks, and a target taken by anything the user didn't choose to replace
+    /// is refused and reported (`FailReason::NameTaken`), never written over. Otherwise as `file_op_tracked`.
+    /// Background thread.
+    fn file_op_settled(
+        &self,
+        op: &SettledOp,
+        owner: Option<WindowRef>,
+        progress: &std::sync::Arc<OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>);
     /// Whether an operation on `paths` that was refused for lack of permission could go through
     /// as administrator (#586): Arke doesn't run as administrator already, and they are all on
     /// this computer (a network share or server has permissions of its own, and programs run as
@@ -743,7 +757,7 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// returned to undo: putting items back would need the permission again. Background thread.
     fn file_op_elevated(
         &self,
-        op: &ElevatedOp,
+        op: &SettledOp,
         owner: Option<WindowRef>,
         progress: &std::sync::Arc<OpProgress>,
     ) -> Result<OpOutcome, ShellError> {

@@ -701,33 +701,23 @@ impl Shell for WinShell {
             !arke_core::fs::is_ui_thread(),
             "file_op must not run on the UI thread"
         );
-        // Copy or cross-drive move: total the size in the background (for speed) without blocking.
-        let sources = match op {
-            FileOp::Copy { sources, .. } => Some(sources.clone()),
-            FileOp::Move { sources, dest } => {
-                let drive = |p: &Path| {
-                    p.components()
-                        .next()
-                        .map(|c| c.as_os_str().to_ascii_lowercase())
-                };
-                sources
-                    .iter()
-                    .any(|s| drive(s) != drive(dest))
-                    .then(|| sources.clone())
-            }
-            _ => None,
-        };
-        if let Some(sources) = sources {
-            let progress = Arc::clone(progress);
-            crate::platform::spawn_thread("op-size", move || {
-                if let Some(total) = total_size(&sources) {
-                    progress
-                        .bytes_total
-                        .store(total, std::sync::atomic::Ordering::Relaxed);
-                }
-            });
-        }
+        count_size(op, progress);
         let (result, undo) = fileops::perform_tracked(op, owner, progress);
+        (result.map_err(ShellError::from), undo)
+    }
+
+    fn file_op_settled(
+        &self,
+        op: &crate::shell::SettledOp,
+        owner: Option<WindowRef>,
+        progress: &std::sync::Arc<crate::shell::OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<crate::shell::Undo>) {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "file_op must not run on the UI thread"
+        );
+        count_size(&op.op, progress);
+        let (result, undo) = fileops::perform_settled(op, owner, progress);
         (result.map_err(ShellError::from), undo)
     }
 
@@ -743,7 +733,7 @@ impl Shell for WinShell {
 
     fn file_op_elevated(
         &self,
-        op: &crate::shell::ElevatedOp,
+        op: &crate::shell::SettledOp,
         owner: Option<WindowRef>,
         progress: &std::sync::Arc<crate::shell::OpProgress>,
     ) -> Result<OpOutcome, ShellError> {
@@ -2153,6 +2143,36 @@ mod command_tests {
             split_command("powershell -NoExit -c ls"),
             ("powershell", "-NoExit -c ls")
         );
+    }
+}
+
+/// For a copy or a move to another drive: totals the size in the background (for the speed)
+/// without holding the operation up.
+fn count_size(op: &FileOp, progress: &Arc<crate::shell::OpProgress>) {
+    let sources = match op {
+        FileOp::Copy { sources, .. } => Some(sources.clone()),
+        FileOp::Move { sources, dest } => {
+            let drive = |p: &Path| {
+                p.components()
+                    .next()
+                    .map(|c| c.as_os_str().to_ascii_lowercase())
+            };
+            sources
+                .iter()
+                .any(|s| drive(s) != drive(dest))
+                .then(|| sources.clone())
+        }
+        _ => None,
+    };
+    if let Some(sources) = sources {
+        let progress = Arc::clone(progress);
+        crate::platform::spawn_thread("op-size", move || {
+            if let Some(total) = total_size(&sources) {
+                progress
+                    .bytes_total
+                    .store(total, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
     }
 }
 

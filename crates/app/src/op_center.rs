@@ -170,6 +170,8 @@ impl Job {
             || self.progress.cancel.load(Ordering::Relaxed)
             || self.progress.queued.load(Ordering::Relaxed)
             || self.progress.verifying.load(Ordering::Relaxed)
+            || self.progress.checking.load(Ordering::Relaxed)
+            || self.progress.asking.load(Ordering::Relaxed)
         {
             return None;
         }
@@ -219,6 +221,14 @@ impl Job {
                     t!("ops.state_queued")
                 }
                 .into_owned()
+            }
+            // Before a copy or move: reading the destination for names taken there, then waiting
+            // for the user's choices about them.
+            JobState::Running if self.progress.asking.load(Ordering::Relaxed) => {
+                t!("ops.state_asking").into_owned()
+            }
+            JobState::Running if self.progress.checking.load(Ordering::Relaxed) => {
+                t!("ops.state_checking").into_owned()
             }
             JobState::Running if self.progress.verifying.load(Ordering::Relaxed) => {
                 self.fraction().map_or_else(

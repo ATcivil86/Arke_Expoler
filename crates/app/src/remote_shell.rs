@@ -2,20 +2,23 @@
 //! and handles every call that involves a remote URL, so the explorer runs its usual file
 //! operations (copy, move, rename, new folder, delete, open, clipboard) on servers too.
 //!
-//! - Copying in uploads, copying out downloads, moves on one server are renames; nothing is
-//!   ever overwritten (a taken name gets " (2)").
+//! - Copying in uploads, copying out downloads, moves on one server are renames. Name conflicts
+//!   are settled with the user first, as for any copy or move (`explorer/conflicts.rs`); nothing
+//!   is written over but a file the user chose to replace, and a name taken after that is
+//!   refused.
 //! - Deleting on a server is permanent (the explorer confirms first); there is no undo.
 //! - Opening downloads to the cache under `%TEMP%` and opens that copy. Changes to it are not
 //!   uploaded back.
 //! - Shell-only features (context menu extensions, Explorer, terminals, shortcuts, icons read
 //!   from the file) answer "not available" for remote paths.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
+use arke_core::failure::FailReason;
 use arke_core::remote::RemoteUrl;
 use arke_core::{Entry, EntryKind};
 use arke_remote::{RemoteError, Remotes, TransferSink};
@@ -23,9 +26,9 @@ use parking_lot::Mutex;
 
 use crate::shell::WindowRef;
 use crate::shell::{
-    ClipboardFiles, CloudPin, CloudScan, DragImage, DragImageRequest, DragOutEnd, FileOp,
-    NetConnect, OpOutcome, OpProgress, PdfRender, PickRequest, Place, RecycledItem, Shell,
-    ShellError, ShellMenu, Undo,
+    ClipboardFiles, CloudPin, CloudScan, DragImage, DragImageRequest, DragOutEnd, FileOp, Found,
+    ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, PdfRender, PickRequest, Place, Placed,
+    RecycledItem, Seen, SettledOp, Shell, ShellError, ShellMenu, Undo,
 };
 
 /// Largest file opened from a server (it is downloaded first).
@@ -771,15 +774,19 @@ impl RemoteShell {
         &self,
         op: &FileOp,
         owner: Option<WindowRef>,
-        sink: &Sink<'_>,
+        progress: &Arc<OpProgress>,
     ) -> Result<(), ShellError> {
         let remotes = &*self.remotes;
+        let sink = Sink(&**progress);
         match op {
-            FileOp::Copy { sources, dest } => self.transfer(sources, dest, false, owner, sink),
-            FileOp::Move { sources, dest } => self.transfer(sources, dest, true, owner, sink),
+            // Not settled with the user: every item under its own name, and one whose name is
+            // taken is refused.
+            FileOp::Copy { .. } | FileOp::Move { .. } => {
+                self.transfer(&SettledOp::unchecked(op.clone()), owner, progress)
+            }
             FileOp::Delete { paths, .. } => {
                 for path in paths {
-                    remotes.delete(&Self::need(path)?, sink)?;
+                    remotes.delete(&Self::need(path)?, &sink)?;
                     sink.item_done();
                 }
                 Ok(())
@@ -806,28 +813,64 @@ impl RemoteShell {
         }
     }
 
-    /// Copy or move between any mix of local and remote locations.
+    /// The names in `folder`, local or on a server, lowercased.
+    fn names_in(&self, folder: &Path) -> HashSet<String> {
+        match remote(folder) {
+            Some(url) => self
+                .remotes
+                .list(&url)
+                .map_or_default(|entries| entries.iter().map(|e| e.name.to_lowercase()).collect()),
+            None => local_names(folder),
+        }
+    }
+
+    /// What is at `target` now, on a server or here.
+    fn found_at(&self, target: &Path) -> Option<Found> {
+        let found = |is_dir: bool, size: u64, modified: Option<SystemTime>| Found {
+            is_dir,
+            size,
+            modified,
+        };
+        match remote(target) {
+            Some(url) => match self.remotes.stat(&url) {
+                Ok(e) => Some(found(e.is_dir_like(), e.size, e.modified)),
+                Err(RemoteError::NotFound) => None,
+                Err(_) => Some(Found::UNKNOWN),
+            },
+            None => match std::fs::symlink_metadata(target) {
+                Ok(m) => Some(found(m.is_dir(), m.len(), m.modified().ok())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => Some(Found::UNKNOWN),
+            },
+        }
+    }
+
+    /// A settled copy or move between any mix of local and remote locations: each item lands
+    /// where it was settled (`explorer/conflicts.rs`), and one whose target is taken by
+    /// anything but a file the user chose to replace, still as they saw it, is refused and
+    /// reported. Items from here to here go through the Windows shell, settled the same way.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one item at a time, whichever way it goes: up, down, across or on one server"
+    )]
     fn transfer(
         &self,
-        sources: &[PathBuf],
-        dest: &Path,
-        is_move: bool,
+        op: &SettledOp,
         owner: Option<WindowRef>,
-        sink: &Sink<'_>,
+        progress: &Arc<OpProgress>,
     ) -> Result<(), ShellError> {
         let remotes = &*self.remotes;
-        let Some(to) = remote(dest) else {
-            return self.download_into(sources, dest, is_move, owner, sink);
-        };
-        let mut taken: HashSet<String> = remotes
-            .list(&to)?
+        let sink = Sink(&**progress);
+        let is_move = op.is_move();
+        let (local, items): (Vec<Placed>, Vec<Placed>) = op
+            .items
             .iter()
-            .map(|e| e.name.to_lowercase())
-            .collect();
+            .cloned()
+            .partition(|item| remote(&item.source).is_none() && remote(&item.folder).is_none());
         // Totals first, so the progress bar is right from the start.
-        for source in sources {
-            match remote(source) {
-                None => sink.add_total(local_size(source)),
+        for item in &items {
+            match remote(&item.source) {
+                None => sink.add_total(local_size(&item.source)),
                 Some(url) => {
                     if let Ok(e) = remotes.stat(&url)
                         && e.kind == EntryKind::File
@@ -837,28 +880,71 @@ impl RemoteShell {
                 }
             }
         }
+        let mut failed: Vec<ItemFailure> = Vec::new();
         let mut moved_local = Vec::new();
-        for source in sources {
-            match remote(source) {
-                None => {
-                    let name = source
-                        .file_name()
-                        .map_or_default(|n| n.to_string_lossy().into_owned());
-                    let is_dir = source.is_dir();
-                    let name = free_name(&name, is_dir, &taken);
+        // Names in the folders copies beside themselves go into, read once.
+        let mut names: HashMap<String, HashSet<String>> = HashMap::new();
+        for item in &items {
+            if sink.cancelled() {
+                return Err(RemoteError::Cancelled.into());
+            }
+            let entry = remote(&item.source)
+                .map(|url| remotes.stat(&url))
+                .transpose()?;
+            let to_server = remote(&item.folder);
+            let own = match &entry {
+                Some(e) if to_server.is_none() => arke_remote::hub::local_name(&e.name),
+                Some(e) => e.name.to_string(),
+                None => item
+                    .source
+                    .file_name()
+                    .map_or_default(|n| n.to_string_lossy().into_owned()),
+            };
+            let is_dir = entry
+                .as_ref()
+                .map_or_else(|| item.source.is_dir(), Entry::is_dir_like);
+            let name = match &item.landing {
+                Landing::Renamed(name) => name.clone(),
+                Landing::Duplicate => {
+                    let taken = names
+                        .entry(arke_core::path::compare_key(&item.folder))
+                        .or_insert_with(|| self.names_in(&item.folder));
+                    let name = free_name(&own, is_dir, taken);
                     taken.insert(name.to_lowercase());
-                    upload_tree(remotes, source, &to.join(&name), sink)?;
+                    name
+                }
+                Landing::Free | Landing::Replaces => own,
+            };
+            let target = item.folder.join(&name);
+            let found = self.found_at(&target);
+            let replacing = item.landing == Landing::Replaces;
+            let replaced: &[Seen] = if replacing { &op.replaced } else { &[] };
+            if !SettledOp::may_write(replaced, None, &target, found.as_ref()) {
+                failed.push(ItemFailure::new(
+                    target,
+                    FailReason::NameTaken,
+                    String::new(),
+                ));
+                continue;
+            }
+            match (remote(&item.source), to_server, entry) {
+                (None, Some(folder), _) => {
+                    let url = folder.join(&name);
+                    if replacing && found.is_some() {
+                        remotes.delete(&url, &sink)?;
+                    }
+                    upload_tree(remotes, &item.source, &url, &sink)?;
                     if is_move {
-                        moved_local.push(source.clone());
+                        moved_local.push(item.source.clone());
                     }
                 }
-                Some(from) => {
-                    let entry = remotes.stat(&from)?;
-                    let name = free_name(&entry.name, entry.is_dir_like(), &taken);
-                    taken.insert(name.to_lowercase());
-                    let target = to.join(&name);
-                    if is_move && from.same_origin(&to) {
-                        remotes.rename(&from, &target)?;
+                (Some(from), Some(folder), Some(entry)) => {
+                    let url = folder.join(&name);
+                    if replacing && found.is_some() {
+                        remotes.delete(&url, &sink)?;
+                    }
+                    if is_move && from.same_origin(&folder) {
+                        remotes.rename(&from, &url)?;
                         sink.item_done();
                         continue;
                     }
@@ -867,14 +953,35 @@ impl RemoteShell {
                     let stage = stage_dir(remotes)?;
                     let cleanup = StageGuard(Some(stage.clone()));
                     let local = stage.join(arke_remote::hub::local_name(&entry.name));
-                    let result = download_tree(remotes, &from, &entry, &local, sink)
-                        .and_then(|()| upload_tree(remotes, &local, &target, sink));
+                    let result = download_tree(remotes, &from, &entry, &local, &sink)
+                        .and_then(|()| upload_tree(remotes, &local, &url, &sink));
                     drop(cleanup);
                     result?;
                     if is_move {
-                        remotes.delete(&from, sink)?;
+                        remotes.delete(&from, &sink)?;
                     }
                 }
+                (Some(from), None, Some(entry)) => {
+                    // Replacing a file here writes over it (only once it is checked above).
+                    download_tree(remotes, &from, &entry, &target, &sink)?;
+                    if is_move {
+                        remotes.delete(&from, &sink)?;
+                    }
+                }
+                // From here to here goes through the shell (`local`); a remote item that
+                // couldn't be read has failed above.
+                _ => {}
+            }
+        }
+        if !local.is_empty() {
+            let (result, _) = self
+                .inner
+                .file_op_settled(&op.with_items(local), owner, progress);
+            match result {
+                Ok(OpOutcome::Done) => {}
+                Ok(OpOutcome::Cancelled) => return Err(RemoteError::Cancelled.into()),
+                Err(ShellError::Items { failed: more }) => failed.extend(more),
+                Err(e) => return Err(e),
             }
         }
         if !moved_local.is_empty() {
@@ -887,67 +994,18 @@ impl RemoteShell {
                 },
                 owner,
             )?;
-        }
-        Ok(())
-    }
-
-    /// Remote sources into a local folder (local sources go through the Windows shell).
-    fn download_into(
-        &self,
-        sources: &[PathBuf],
-        dest: &Path,
-        is_move: bool,
-        owner: Option<WindowRef>,
-        sink: &Sink<'_>,
-    ) -> Result<(), ShellError> {
-        let remotes = &*self.remotes;
-        let (remote_sources, local_sources): (Vec<&PathBuf>, Vec<&PathBuf>) =
-            sources.iter().partition(|p| remote(p).is_some());
-        if !local_sources.is_empty() {
-            let op = if is_move {
-                FileOp::Move {
-                    sources: local_sources.into_iter().cloned().collect(),
-                    dest: dest.to_path_buf(),
-                }
-            } else {
-                FileOp::Copy {
-                    sources: local_sources.into_iter().cloned().collect(),
-                    dest: dest.to_path_buf(),
-                }
-            };
-            self.inner.file_op(&op, owner)?;
-        }
-        let mut taken = local_names(dest);
-        let mut entries = Vec::new();
-        for source in remote_sources {
-            let url = Self::need(source)?;
-            let entry = remotes.stat(&url)?;
-            if entry.kind == EntryKind::File {
-                sink.add_total(entry.size);
-            }
-            entries.push((url, entry));
-        }
-        for (url, entry) in entries {
-            let name = free_name(
-                &arke_remote::hub::local_name(&entry.name),
-                entry.is_dir_like(),
-                &taken,
-            );
-            taken.insert(name.to_lowercase());
-            let local = dest.join(&name);
-            if let Err(e) = download_tree(remotes, &url, &entry, &local, sink) {
-                // Leave no half-copied file behind; a partly copied folder stays for the user to
-                // inspect (its files are complete).
-                if entry.kind == EntryKind::File {
-                    let _ = std::fs::remove_file(&local);
-                }
-                return Err(e.into());
-            }
-            if is_move {
-                remotes.delete(&url, sink)?;
+            // Folders here whose items were moved one by one into folders of the same names on
+            // the server; one that still holds anything stays. Folders on a server stay: a
+            // delete there takes everything in them.
+            for folder in op.emptied.iter().filter(|f| remote(f).is_none()) {
+                let _ = std::fs::remove_dir(folder);
             }
         }
-        Ok(())
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(ShellError::Items { failed })
+        }
     }
 }
 
@@ -998,8 +1056,8 @@ impl Shell for RemoteShell {
     }
     fn file_op(&self, op: &FileOp, owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
         if Self::touches_remote(op) {
-            let progress = OpProgress::default();
-            return outcome(self.remote_op(op, owner, &Sink(&progress)));
+            let progress = Arc::new(OpProgress::default());
+            return outcome(self.remote_op(op, owner, &progress));
         }
         self.inner.file_op(op, owner)
     }
@@ -1021,9 +1079,21 @@ impl Shell for RemoteShell {
     ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
         if Self::touches_remote(op) {
             // No undo on servers: there is no recycle bin to put things back from.
-            return (outcome(self.remote_op(op, owner, &Sink(progress))), None);
+            return (outcome(self.remote_op(op, owner, progress)), None);
         }
         self.inner.file_op_tracked(op, owner, progress)
+    }
+    fn file_op_settled(
+        &self,
+        op: &SettledOp,
+        owner: Option<WindowRef>,
+        progress: &Arc<OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        if Self::touches_remote(&op.op) {
+            // No undo on servers, as above.
+            return (outcome(self.transfer(op, owner, progress)), None);
+        }
+        self.inner.file_op_settled(op, owner, progress)
     }
     fn can_elevate(&self, paths: &[PathBuf]) -> bool {
         // Servers and phones have permissions of their own.
@@ -1031,7 +1101,7 @@ impl Shell for RemoteShell {
     }
     fn file_op_elevated(
         &self,
-        op: &crate::shell::ElevatedOp,
+        op: &SettledOp,
         owner: Option<WindowRef>,
         progress: &Arc<OpProgress>,
     ) -> Result<OpOutcome, ShellError> {

@@ -1,8 +1,10 @@
 //! Windows file operations and the file clipboard.
 //!
 //! - File operations go through `IFileOperation`, Explorer's copy engine, which handles
-//!   progress, conflicts, confirmations and the Recycle Bin. Each operation initializes
-//!   an STA on the caller's background thread.
+//!   progress, confirmations and the Recycle Bin. Each operation initializes an STA on the
+//!   caller's background thread. Name conflicts of copies and moves are Arke's: it settles them
+//!   with the user first ([`SettledOp`]), the engine asks about none, and the progress sink
+//!   refuses any target taken by something nobody chose to replace ([`guard`]).
 //! - The clipboard uses CF_HDROP + "Preferred DropEffect", the format Explorer reads and
 //!   writes, so copy/paste works between Arke and Explorer in both directions.
 //!
@@ -35,8 +37,8 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::UI::Shell::{
     DROPFILES, DragQueryFileW, FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NO_UI, FOF_NOCONFIRMATION,
-    FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE, FOFX_REQUIREELEVATION,
-    FileOperation, HDROP, IFileOperation, IFileOperationProgressSink,
+    FOF_NOCONFIRMMKDIR, FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE,
+    FOFX_REQUIREELEVATION, FileOperation, HDROP, IFileOperation, IFileOperationProgressSink,
     IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName, SIGDN,
     SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH,
 };
@@ -47,15 +49,19 @@ use windows::core::{HRESULT, PCWSTR, w};
 
 use crate::error::PlatformError;
 use crate::types::WindowRef;
-use crate::types::{ClipboardFiles, ElevatedOp, FileOp, ItemFailure, OpOutcome, PutBack, Undo};
+use crate::types::{
+    ClipboardFiles, FileOp, Found, ItemFailure, Landing, OpOutcome, Placed, PutBack, Seen,
+    SettledOp, Undo,
+};
 use crate::windows::{fast_copy, fast_move, fast_recycle, purge};
 
 pub mod lazy_clipboard;
 
 /// Cancel pressed in a copy engine dialog.
 const COPYENGINE_E_USER_CANCELLED: HRESULT = HRESULT(0x8027_0000_u32.cast_signed());
-/// `HRESULT_FROM_WIN32(ERROR_FILE_EXISTS)`: what an item of an operation run as administrator is
-/// stopped with when its name is taken by something nobody decided to replace ([`guard`]).
+/// `HRESULT_FROM_WIN32(ERROR_FILE_EXISTS)`: what an item of a copy or move (or of an operation
+/// run as administrator) is stopped with when its name is taken by something nobody decided to
+/// replace ([`guard`]).
 const NAME_TAKEN: HRESULT = HRESULT(0x8007_0050_u32.cast_signed());
 /// `DROPEFFECT_COPY`, as the drop effect format holds it.
 pub const DROPEFFECT_COPY: u32 = 1;
@@ -158,11 +164,11 @@ mod recorder {
         pub(super) failed: std::cell::RefCell<Vec<(Option<PathBuf>, String, HRESULT)>>,
         /// For a delete: only these items count as done (see [`super::TopItems`]).
         pub(super) top: Option<super::TopItems>,
-        /// For an operation run as administrator with no window of the engine's own, which would
-        /// replace whatever has the name an item gets: the items the user chose to replace.
-        /// Before each item, the engine stops if its name is taken by anything else (see
-        /// [`super::guard`]).
-        pub(super) guard: Option<Vec<PathBuf>>,
+        /// For a copy or move, an undo that puts items back, or an operation run as
+        /// administrator, where the engine asks nothing and would replace whatever has the name
+        /// an item gets: what may be written over. Before each item, the engine stops if its
+        /// name is taken by anything else (see [`super::guard`]).
+        pub(super) guard: Option<super::Guard>,
     }
 
     /// One completed item.
@@ -201,7 +207,7 @@ mod recorder {
             }
         }
 
-        /// [`Self::gate`], then, for an operation run as administrator, whether the item may be
+        /// [`Self::gate`], then, where the engine asks nothing, whether the item may be
         /// written at `folder` (the destination, or for a rename the item's own folder) under
         /// `name` (its own name when null). See [`super::guard`].
         fn gate_target(
@@ -211,7 +217,7 @@ mod recorder {
             name: &PCWSTR,
         ) -> windows::core::Result<()> {
             self.gate()?;
-            let Some(replaced) = &self.guard else {
+            let Some(guard) = &self.guard else {
                 return Ok(());
             };
             let source = item.and_then(item_path);
@@ -222,12 +228,16 @@ mod recorder {
                 // SAFETY: the engine passes a NUL-terminated string that lives for this call.
                 unsafe { name.to_string() }.ok()
             };
+            if guard.inside_made(source.as_deref(), folder.as_deref(), name.as_deref()) {
+                return Ok(());
+            }
             super::guard(
-                replaced,
+                &guard.replaced,
                 source.as_deref(),
                 folder.as_deref(),
                 name.as_deref(),
             )
+            .map(|free| guard.note_free(free))
             .map_err(|target| {
                 let hr = super::NAME_TAKEN;
                 let shown = target
@@ -656,13 +666,15 @@ pub fn perform(
     perform_undoable(op, owner, silent).0
 }
 
-/// Runs a file operation and records how to undo it.
+//// Runs a file operation and records how to undo it. A copy or move goes under the items' own
+/// names: one whose name is taken is refused ([`SettledOp::unchecked`]), never replaced, and
+/// Windows asks nothing about it.
 pub fn perform_undoable(
     op: &FileOp,
     owner: Option<WindowRef>,
     silent: bool,
 ) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
-    let (result, undo) = perform_recorded(op, owner, silent, None, None);
+    let (result, undo) = perform_recorded(op, owner, silent, None, None, false);
     (result, undo.recorded())
 }
 
@@ -672,12 +684,16 @@ thread_local! {
 }
 
 /// Runs a file operation with progress reported to `progress` instead of Windows'
-/// progress window. Confirmations and conflicts still use Windows' dialogs.
+/// progress window. A copy or move Arke hasn't settled goes under the items' own names, and one
+/// whose name is taken is refused ([`SettledOp::unchecked`]); Windows shows no conflict dialog.
 pub fn perform_tracked(
     op: &FileOp,
     owner: Option<WindowRef>,
     progress: &std::sync::Arc<crate::types::OpProgress>,
 ) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
+    if matches!(op, FileOp::Copy { .. } | FileOp::Move { .. }) {
+        return perform_settled(&SettledOp::unchecked(op.clone()), owner, progress);
+    }
     // Permanent deletes are done by Arke (no Windows error UI, links removed without touching
     // their targets; see windows/purge.rs). Nothing to undo.
     if let FileOp::Delete {
@@ -686,13 +702,6 @@ pub fn perform_tracked(
     } = op
     {
         return (purge::purge(paths, progress), None);
-    }
-    // Fast copy: what it can safely take Arke copies itself, several files at once
-    // (windows/fast_copy.rs); the rest goes through the engine.
-    if let FileOp::Copy { sources, dest } = op
-        && fast_copy::enabled()
-    {
-        return copy_tracked(sources, dest, owner, progress);
     }
     // Fast Recycle Bin: what it can take goes there directly, the rest through
     // the engine below (windows/fast_recycle.rs). Items too big for their drive's bin stay where they
@@ -755,30 +764,37 @@ pub fn perform_tracked(
             };
             &rest
         }
-        // Same-volume move: what is only a rename is renamed here (windows/fast_move.rs), the rest
-        // goes through the engine below, which asks about conflicts as it always did.
-        FileOp::Move { sources, dest } => {
-            let renamed = fast_move::rename(sources, dest, progress);
-            fast = renamed.put_back;
-            let undo = || (!fast.is_empty()).then(|| Undo::PutBack(fast.clone()));
-            if renamed.cancelled {
-                return (Ok(OpOutcome::Cancelled), undo());
-            }
-            if renamed.rest.is_empty() {
-                return (Ok(OpOutcome::Done), undo());
-            }
-            rest = FileOp::Move {
-                sources: renamed.rest,
-                dest: dest.clone(),
-            };
-            &rest
-        }
         other => other,
     };
     HIDE_PROGRESS.set(true);
-    let (result, undo) = perform_recorded(op, owner, false, Some(Arc::clone(progress)), None);
+    let (result, undo) =
+        perform_recorded(op, owner, false, Some(Arc::clone(progress)), None, false);
     HIDE_PROGRESS.set(false);
     (with_too_big(result, too_big), with_fast(undo, fast))
+}
+
+/// Runs a copy or move whose name conflicts Arke has settled with the user ([`SettledOp`]), with
+/// Arke's progress: every item lands where it says, the engine asks nothing, and a target taken
+/// by anything the user didn't choose to replace is refused ([`guard`]). Same-volume renames
+/// and fast copies take what they can of the items going under their own names, as before. A
+/// move removes the folders it emptied by moving their items one by one into folders of the same
+/// names. Any other operation runs as [`perform_tracked`] runs it.
+pub fn perform_settled(
+    op: &SettledOp,
+    owner: Option<WindowRef>,
+    progress: &std::sync::Arc<crate::types::OpProgress>,
+) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
+    match &op.op {
+        FileOp::Copy { dest, .. } if fast_copy::enabled() => {
+            copy_tracked(op, dest, owner, progress)
+        }
+        FileOp::Copy { .. } => {
+            let (result, undo) = engine_settled(op, owner, progress, false);
+            (result, undo.recorded())
+        }
+        FileOp::Move { .. } => move_tracked(op, owner, progress),
+        other => perform_tracked(other, owner, progress),
+    }
 }
 
 /// What undoes an operation that Arke did in part itself (`fast`) and in part through the
@@ -812,38 +828,128 @@ impl EngineUndo {
             Self::Unrecorded => None,
         }
     }
+
+    /// The undo of two parts of one operation run one after the other.
+    fn and(self, then: Self) -> Self {
+        match (self, then) {
+            (Self::Unrecorded, _) | (_, Self::Unrecorded) => Self::Unrecorded,
+            (Self::Recorded(None), other) | (other, Self::Recorded(None)) => other,
+            (Self::Recorded(Some(Undo::Remove(mut a))), Self::Recorded(Some(Undo::Remove(b)))) => {
+                a.extend(b);
+                Self::Recorded(Some(Undo::Remove(a)))
+            }
+            (
+                Self::Recorded(Some(Undo::PutBack(mut a))),
+                Self::Recorded(Some(Undo::PutBack(b))),
+            ) => {
+                a.extend(b);
+                Self::Recorded(Some(Undo::PutBack(a)))
+            }
+            // One part created items and the other moved them: no single undo does both.
+            (Self::Recorded(Some(_)), Self::Recorded(Some(_))) => Self::Unrecorded,
+        }
+    }
 }
 
-/// A copy with fast copy on (windows/fast_copy.rs): Arke copies what it can take, then the engine
-/// copies the rest, so its conflict dialog sees Arke's copies. Failures and undo are merged.
+/// The result of two parts of one operation run one after the other: failures of both, or the
+/// first that stopped it.
+fn and_then(
+    first: Result<OpOutcome, PlatformError>,
+    then: Result<OpOutcome, PlatformError>,
+) -> Result<OpOutcome, PlatformError> {
+    match first {
+        Ok(OpOutcome::Done) => then,
+        Err(PlatformError::Items { failed }) => with_failures(then, failed),
+        stopped => stopped,
+    }
+}
+
+/// Whether the second part of an operation should still run after `first`.
+fn goes_on(first: &Result<OpOutcome, PlatformError>) -> bool {
+    matches!(
+        first,
+        Ok(OpOutcome::Done) | Err(PlatformError::Items { .. })
+    )
+}
+
+/// Runs the items of a settled copy or move through the engine, with Arke's progress (and as
+/// administrator when `elevate`). The files to replace need the engine to write over them
+/// without asking (`FOF_NOCONFIRMATION`), everything else to get a new name rather than a
+/// question if its name is taken after all (see [`settled_flags`]): when both kinds are there,
+/// they run one after the other.
+fn engine_settled(
+    op: &SettledOp,
+    owner: Option<WindowRef>,
+    progress: &std::sync::Arc<crate::types::OpProgress>,
+    elevate: bool,
+) -> (Result<OpOutcome, PlatformError>, EngineUndo) {
+    if op.items.is_empty() {
+        return (Ok(OpOutcome::Done), EngineUndo::Recorded(None));
+    }
+    let replacing = |item: &Placed| item.landing == Landing::Replaces;
+    if op.items.iter().any(replacing) && !op.items.iter().all(replacing) {
+        let (replace, rest): (Vec<Placed>, Vec<Placed>) =
+            op.items.iter().cloned().partition(replacing);
+        let (first, first_undo) = engine_settled(&op.with_items(rest), owner, progress, elevate);
+        if !goes_on(&first) {
+            return (first, first_undo);
+        }
+        let (then, then_undo) = engine_settled(&op.with_items(replace), owner, progress, elevate);
+        return (and_then(first, then), first_undo.and(then_undo));
+    }
+    HIDE_PROGRESS.set(true);
+    let done = perform_recorded(
+        &op.op,
+        owner,
+        false,
+        Some(Arc::clone(progress)),
+        Some(op),
+        elevate,
+    );
+    HIDE_PROGRESS.set(false);
+    done
+}
+
+/// Whether `placed` goes under its own name straight into the folder `dest`: what the fast paths
+/// may take.
+fn free_in(placed: &Placed, dest: &Path) -> bool {
+    placed.landing == Landing::Free
+        && arke_core::path::compare_key(&placed.folder) == arke_core::path::compare_key(dest)
+}
+
+/// A settled copy with fast copy on (windows/fast_copy.rs): Arke copies what it can take of the
+/// items going under their own names into the destination, then the engine copies the rest, so
+/// whatever it renames sees Arke's copies. Failures and undo are merged.
 fn copy_tracked(
-    sources: &[PathBuf],
+    op: &SettledOp,
     dest: &Path,
     owner: Option<WindowRef>,
     progress: &std::sync::Arc<crate::types::OpProgress>,
 ) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
     use std::sync::atomic::Ordering;
-    let fast = fast_copy::copy(sources, dest, progress);
+    let (free, others): (Vec<&Placed>, Vec<&Placed>) =
+        op.items.iter().partition(|item| free_in(item, dest));
+    let sources: Vec<PathBuf> = free.iter().map(|item| item.source.clone()).collect();
+    let fast = fast_copy::copy(&sources, dest, progress);
     if fast.cancelled {
         // Like the engine: what is copied stays, and undo removes it.
         let undo = fast_copy::merged_undo(&fast, dest, None);
         return (Ok(OpOutcome::Cancelled), undo);
     }
-    let (result, engine_undo) = if fast.rest.is_empty() {
+    let left: Vec<Placed> = fast
+        .rest
+        .iter()
+        .filter_map(|(ix, _)| free.get(*ix).copied().cloned())
+        .chain(others.into_iter().cloned())
+        .collect();
+    let (result, engine_undo) = if left.is_empty() {
         (Ok(OpOutcome::Done), EngineUndo::Recorded(None))
     } else {
         // The engine reports its own work, starting from nothing.
         progress.work_done.store(0, Ordering::Relaxed);
         progress.work_total.store(0, Ordering::Relaxed);
         progress.work_in_bytes.store(false, Ordering::Relaxed);
-        let rest = FileOp::Copy {
-            sources: fast.rest.iter().map(|(_, path)| path.clone()).collect(),
-            dest: dest.to_path_buf(),
-        };
-        HIDE_PROGRESS.set(true);
-        let done = perform_recorded(&rest, owner, false, Some(Arc::clone(progress)), None);
-        HIDE_PROGRESS.set(false);
-        done
+        engine_settled(&op.with_items(left), owner, progress, false)
     };
     let undo = match engine_undo {
         EngineUndo::Recorded(engine) => fast_copy::merged_undo(&fast, dest, engine),
@@ -851,6 +957,68 @@ fn copy_tracked(
         EngineUndo::Unrecorded => None,
     };
     (with_failures(result, fast.failed), undo)
+}
+
+/// A settled move: what is only a rename on one volume is renamed here (windows/fast_move.rs),
+/// folder by folder, the rest goes through the engine. Then the folders whose items were moved
+/// one by one into folders of the same names are removed when nothing is left in them.
+fn move_tracked(
+    op: &SettledOp,
+    owner: Option<WindowRef>,
+    progress: &std::sync::Arc<crate::types::OpProgress>,
+) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
+    let mut fast = Vec::new();
+    let mut left: Vec<Placed> = Vec::new();
+    // The items going under their own names, by the folder they go into, in order.
+    let mut groups: Vec<(PathBuf, Vec<&Placed>)> = Vec::new();
+    for item in &op.items {
+        if item.landing != Landing::Free {
+            left.push(item.clone());
+            continue;
+        }
+        match groups.iter_mut().find(|(folder, _)| free_in(item, folder)) {
+            Some((_, group)) => group.push(item),
+            None => groups.push((item.folder.clone(), vec![item])),
+        }
+    }
+    for (folder, group) in groups {
+        let sources: Vec<PathBuf> = group.iter().map(|item| item.source.clone()).collect();
+        let renamed = fast_move::rename(&sources, &folder, progress);
+        fast.extend(renamed.put_back);
+        if renamed.cancelled {
+            let undo = (!fast.is_empty()).then_some(Undo::PutBack(fast));
+            remove_emptied(&op.emptied);
+            return (Ok(OpOutcome::Cancelled), undo);
+        }
+        let rest: std::collections::HashSet<String> = renamed
+            .rest
+            .iter()
+            .map(|p| arke_core::path::compare_key(p))
+            .collect();
+        left.extend(
+            group
+                .into_iter()
+                .filter(|item| rest.contains(&arke_core::path::compare_key(&item.source)))
+                .cloned(),
+        );
+    }
+    let (result, undo) = if left.is_empty() {
+        (Ok(OpOutcome::Done), EngineUndo::Recorded(None))
+    } else {
+        engine_settled(&op.with_items(left), owner, progress, false)
+    };
+    remove_emptied(&op.emptied);
+    (result, with_fast(undo, fast))
+}
+
+/// Removes each of `folders` (deepest first) that a move left empty. One that still holds
+/// anything (an item skipped or refused) stays as it is: only an empty folder can be removed.
+fn remove_emptied(folders: &[PathBuf]) {
+    for folder in folders {
+        if let Err(error) = std::fs::remove_dir(arke_core::path::verbatim(folder)) {
+            log::debug!("{} stays: {error}", folder.display());
+        }
+    }
 }
 
 /// `result` with the items kept back as too big for the Recycle Bin added to its failures. A
@@ -890,7 +1058,7 @@ fn with_failures(
 /// Runs `op` as administrator (#586), after it failed for lack of permission. The system asks
 /// for that permission (UAC) and the engine shows no window of its own (`FOF_NO_UI`): progress
 /// goes to `progress`, and setting `progress.cancel` stops it before the next item, as for any
-/// operation Arke tracks. Arke has settled every name conflict ([`ElevatedOp`]); a name taken
+/// operation Arke tracks. Arke has settled every name conflict ([`SettledOp`]); a name taken
 /// after that stops the operation instead of being replaced ([`guard`]). Items too big for the
 /// Recycle Bin stay where they are and are reported, as in [`perform_tracked`]. Nothing is
 /// recorded to undo: putting the items back would need the same permission.
@@ -898,7 +1066,7 @@ fn with_failures(
 /// The engine runs on a thread of its own, a single-threaded apartment ([`run_on_sta`]); this
 /// waits for it. Background thread.
 pub fn perform_elevated(
-    op: &ElevatedOp,
+    op: &SettledOp,
     owner: Option<WindowRef>,
     progress: &Arc<crate::types::OpProgress>,
 ) -> Result<OpOutcome, PlatformError> {
@@ -916,7 +1084,7 @@ pub fn perform_elevated(
             if rest.is_empty() {
                 return with_too_big(Ok(OpOutcome::Done), too_big);
             }
-            kept = ElevatedOp::plain(FileOp::Delete {
+            kept = SettledOp::plain(FileOp::Delete {
                 paths: rest,
                 recycle: true,
             });
@@ -925,23 +1093,87 @@ pub fn perform_elevated(
         _ => op,
     };
     let progress = Arc::clone(progress);
-    let result =
-        run_on_sta(move || perform_recorded(&op.op, owner, false, Some(progress), Some(op)).0)
-            .unwrap_or_else(|e| Err(e.into()));
+    let result = run_on_sta(move || {
+        if matches!(op.op, FileOp::Copy { .. } | FileOp::Move { .. }) {
+            let (result, _) = engine_settled(op, owner, &progress, true);
+            remove_emptied(&op.emptied);
+            result
+        } else {
+            perform_recorded(&op.op, owner, false, Some(progress), Some(op), true).0
+        }
+    })
+    .unwrap_or_else(|e| Err(e.into()));
     with_too_big(result, too_big)
 }
 
-/// Whether an item of an operation run as administrator may be written as `name` (its own when
-/// `None`) in `folder`: `Err` with where it would go when something the user didn't choose to
-/// replace (`replaced`) has that name now, or when where it goes can't be worked out. The engine
-/// would replace it without asking, so the operation stops instead (#586). Called by the
-/// [`Recorder`] before each item.
+/// What the progress sink checks before each item it is about to write ([`guard`]).
+struct Guard {
+    /// The files the user chose to replace, as they saw them.
+    replaced: Vec<Seen>,
+    /// Targets found free so far ([`arke_core::path::compare_key`]). The operation makes them,
+    /// so nothing but what it puts there can be inside one yet: items going into one need no
+    /// look (one per file in a folder tree copied whole, a network round trip on a share).
+    made: std::cell::RefCell<std::collections::HashSet<String>>,
+}
+
+impl Guard {
+    fn new(replaced: Vec<Seen>) -> Self {
+        Self {
+            replaced,
+            made: std::cell::RefCell::default(),
+        }
+    }
+
+    /// The target `name` (or the source's own name) in `folder`.
+    fn target(source: Option<&Path>, folder: &Path, name: Option<&str>) -> Option<PathBuf> {
+        let name = name
+            .map(std::ffi::OsStr::new)
+            .or_else(|| source.and_then(Path::file_name))?;
+        Some(folder.join(name))
+    }
+
+    /// Whether the item goes into a folder this operation made: then it is free too, and noted.
+    fn inside_made(
+        &self,
+        source: Option<&Path>,
+        folder: Option<&Path>,
+        name: Option<&str>,
+    ) -> bool {
+        use arke_core::path::compare_key;
+        let Some(folder) = folder else {
+            return false;
+        };
+        if !self.made.borrow().contains(&compare_key(folder)) {
+            return false;
+        }
+        if let Some(target) = Self::target(source, folder, name) {
+            self.made.borrow_mut().insert(compare_key(&target));
+        }
+        true
+    }
+
+    /// Notes a target found free (`free` from [`guard`]).
+    fn note_free(&self, free: Option<PathBuf>) {
+        if let Some(target) = free {
+            self.made
+                .borrow_mut()
+                .insert(arke_core::path::compare_key(&target));
+        }
+    }
+}
+
+/// Whether an item of a copy or move (or of an operation run as administrator) may be written as
+/// `name` (its own when `None`) in `folder`: `Err` with where it would go when something the
+/// user didn't choose to replace (`replaced`) has that name now, or when where it goes can't be
+/// worked out. The engine asks nothing and would replace it, so the item is refused instead.
+/// `Ok` with the target when nothing is there, `Ok(None)` when what is there may be written over.
+/// Called by the [`Recorder`] before each item.
 fn guard(
-    replaced: &[PathBuf],
+    replaced: &[Seen],
     source: Option<&Path>,
     folder: Option<&Path>,
     name: Option<&str>,
-) -> Result<(), PathBuf> {
+) -> Result<Option<PathBuf>, PathBuf> {
     let name = name
         .map(std::ffi::OsStr::new)
         .or_else(|| source.and_then(Path::file_name));
@@ -951,10 +1183,19 @@ fn guard(
     let target = folder.join(name);
     // Arke itself may not be allowed to look (a folder only administrators can read): then it
     // can't be told free either.
-    let exists = !std::fs::symlink_metadata(arke_core::path::verbatim(&target))
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-    if ElevatedOp::may_write(replaced, source, &target, exists) {
-        Ok(())
+    let found = match std::fs::symlink_metadata(arke_core::path::verbatim(&target)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some(Found::UNKNOWN),
+        Ok(meta) => Some(Found {
+            is_dir: meta.is_dir(),
+            size: meta.len(),
+            modified: meta.modified().ok(),
+        }),
+    };
+    if found.is_none() {
+        Ok(Some(target))
+    } else if SettledOp::may_write(replaced, source, &target, found.as_ref()) {
+        Ok(None)
     } else {
         Err(target)
     }
@@ -969,15 +1210,26 @@ fn put_back(from: &Path, now: &Path) -> Option<PutBack> {
     })
 }
 
-/// Runs `op` through the copy engine with the [`Recorder`] as its progress sink. `elevated`: it is
-/// that operation, run as administrator ([`perform_elevated`]).
+/// Runs `op` through the copy engine with the [`Recorder`] as its progress sink. `settled`: where
+/// the items of a copy or move land (a copy or move without it goes under the items' own names,
+/// [`SettledOp::unchecked`]), or for another operation run as administrator, that operation.
+/// `elevate`: run it as administrator ([`perform_elevated`]).
 fn perform_recorded(
     op: &FileOp,
     owner: Option<WindowRef>,
     silent: bool,
     progress: Option<std::sync::Arc<crate::types::OpProgress>>,
-    elevated: Option<&ElevatedOp>,
+    settled: Option<&SettledOp>,
+    elevate: bool,
 ) -> (Result<OpOutcome, PlatformError>, EngineUndo) {
+    let unchecked;
+    let settled = match settled {
+        None if matches!(op, FileOp::Copy { .. } | FileOp::Move { .. }) => {
+            unchecked = SettledOp::unchecked(op.clone());
+            Some(&unchecked)
+        }
+        other => other,
+    };
     let recycled = match op {
         FileOp::Delete {
             paths,
@@ -989,21 +1241,25 @@ fn perform_recorded(
     let top = match op {
         // A permanent delete run as administrator goes through the engine too (Arke's own walk
         // can't), which also reports what is inside each item.
-        FileOp::Delete { paths, .. } if recycled.is_some() || elevated.is_some() => {
+        FileOp::Delete { paths, .. } if recycled.is_some() || elevate => {
             Some(TopItems::new(paths, &shorts))
         }
         _ => None,
     };
+    // A copy or move always: the engine asks about nothing (`run`), so every target is checked.
+    // Run as administrator, an operation whose names the engine doesn't settle by renaming.
+    let guard = settled.and_then(|settled| match &settled.op {
+        FileOp::Copy { .. } | FileOp::Move { .. } => Some(Guard::new(settled.replaced.clone())),
+        _ if elevate && !settled.renames_on_collision() => Some(Guard::new(Vec::new())),
+        _ => None,
+    });
     let cancel = progress.clone();
     let recorder: IFileOperationProgressSink = Recorder {
         done: std::cell::RefCell::new(Vec::new()),
         progress,
         failed: std::cell::RefCell::new(Vec::new()),
         top,
-        // Where the engine settles conflicts by renaming, nothing can be replaced.
-        guard: elevated
-            .filter(|elevated| !elevated.renames_on_collision())
-            .map(ElevatedOp::replaced),
+        guard,
     }
     .into();
     let mut failed = Vec::new();
@@ -1015,7 +1271,8 @@ fn perform_recorded(
         Some(&recorder),
         &mut failed,
         &mut unrecorded,
-        elevated,
+        settled,
+        elevate,
     );
     // SAFETY: recorder wraps the Recorder created above on this thread; as_impl returns it.
     let sink = unsafe { windows::core::AsImpl::<Recorder>::as_impl(&recorder) };
@@ -1030,8 +1287,14 @@ fn perform_recorded(
     }
     explain(&mut failed);
     // With Arke's own progress there is no error UI (FOF_NOERRORUI); report failures at the end.
+    // An item refused because its name was taken stops the engine, which may then report the
+    // whole operation as failed: what was refused is what to report.
+    let refused = failed
+        .iter()
+        .any(|f| f.reason == arke_core::failure::FailReason::NameTaken);
     let result = match result {
         Ok(_) if !failed.is_empty() => Err(PlatformError::Items { failed }),
+        Err(_) if refused => Err(PlatformError::Items { failed }),
         other => other,
     };
     if unrecorded {
@@ -1214,13 +1477,28 @@ pub fn undo_tracked(
             Undo::Remove(paths) => Some(TopItems::new(paths, &[])),
             Undo::PutBack(_) => None,
         },
-        guard: None,
+        // Putting items back asks nothing (`undo_with`): one whose old name is taken now stays
+        // where it is, reported, and nothing there is replaced.
+        guard: match undo {
+            Undo::PutBack(_) => Some(Guard::new(Vec::new())),
+            Undo::Remove(_) => None,
+        },
     }
     .into();
     HIDE_PROGRESS.set(true);
     let result = undo_with(undo, owner, false, Some(&recorder));
     HIDE_PROGRESS.set(false);
-    result
+    // SAFETY: recorder wraps the Recorder created above on this thread; as_impl returns it.
+    let sink = unsafe { windows::core::AsImpl::<Recorder>::as_impl(&recorder) };
+    let refused: Vec<ItemFailure> = failures(sink.failed.take())
+        .into_iter()
+        .filter(|f| f.reason == arke_core::failure::FailReason::NameTaken)
+        .collect();
+    if refused.is_empty() {
+        result
+    } else {
+        Err(PlatformError::Items { failed: refused })
+    }
 }
 
 fn undo_with(
@@ -1243,6 +1521,7 @@ fn undo_with(
             // An undo isn't offered for undo itself: without the sink only its progress is lost.
             &mut false,
             None,
+            false,
         ),
         Undo::PutBack(items) => {
             let _com = Com::init()?;
@@ -1260,6 +1539,15 @@ fn undo_with(
                         name: item.name.clone(),
                     }
                 })?;
+                // A move that merged a folder into one of the same name moved its items one by
+                // one and removed the folder they were in: it comes back for them.
+                let parent = arke_core::path::verbatim(&item.parent);
+                if std::fs::symlink_metadata(&parent)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    && let Err(error) = std::fs::create_dir_all(&parent)
+                {
+                    log::warn!("undo: {} can't be made: {error}", item.parent.display());
+                }
                 let name = wide(&item.name);
                 // SAFETY: valid interfaces and a live wide string; no per-item sink.
                 unsafe {
@@ -1277,8 +1565,16 @@ fn undo_with(
                     .inspect_err(|e| log::warn!("copy engine didn't take the progress sink: {e}"))
                     .ok()
             });
+            // With Arke's sink, which refuses any old name that is taken now, a name taken in the
+            // moment after its look gets a new one instead of a question; without it, Windows
+            // asks as it always did.
+            let flags = if cookie.is_some() {
+                FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR
+            } else {
+                FILEOPERATION_FLAGS(0)
+            };
             // SAFETY: COM is initialized on this thread and fo was created on it.
-            let result = unsafe { finish(&fo, FILEOPERATION_FLAGS(0), owner, silent, false) };
+            let result = unsafe { finish(&fo, flags, owner, silent, false) };
             if let Some(cookie) = cookie {
                 // The operation is over and fo is released right after, sink and all: nothing to
                 // do if this fails.
@@ -1374,7 +1670,8 @@ fn forget_recycled<'a>(places: impl Iterator<Item = &'a str>) {
 /// Runs `op` through the copy engine. Items to delete that the engine can't even take (their
 /// names, say) go to `skipped` while the rest still run; items already gone are left out.
 /// `unrecorded` is set when the engine ran without taking `sink`, so the sink saw none of it.
-/// `elevated`: `op` is that operation, run as administrator, whose sources land where it says.
+/// `settled`: for a copy or move, where its items land (without it, under their own names into
+/// the destination); `elevate`: run as administrator.
 fn run(
     op: &FileOp,
     owner: Option<WindowRef>,
@@ -1382,7 +1679,8 @@ fn run(
     sink: Option<&IFileOperationProgressSink>,
     skipped: &mut Vec<ItemFailure>,
     unrecorded: &mut bool,
-    elevated: Option<&ElevatedOp>,
+    settled: Option<&SettledOp>,
+    elevate: bool,
 ) -> Result<OpOutcome, PlatformError> {
     let _com = Com::init()?;
     // SAFETY: COM is initialized on this thread.
@@ -1395,38 +1693,54 @@ fn run(
     // IFileOperation arguments below are valid interfaces or wide strings that outlive the
     // calls; per-item sinks are always None.
     match op {
-        FileOp::Copy { sources, dest } | FileOp::Move { sources, dest } => {
-            let dest_item = shell_item(dest)?;
+        FileOp::Copy { .. } | FileOp::Move { .. } => {
+            let unchecked;
+            let settled = match settled {
+                Some(settled) => settled,
+                None => {
+                    unchecked = SettledOp::unchecked(op.clone());
+                    &unchecked
+                }
+            };
             let is_copy = matches!(op, FileOp::Copy { .. });
-            // Copying into the same folder auto-renames to "... - Copy" like Explorer
-            // instead of asking to replace. Run as administrator, Arke has settled the names.
-            let rename = elevated.map_or_else(
-                || is_copy && sources.iter().any(|s| s.parent() == Some(dest.as_path())),
-                ElevatedOp::renames_on_collision,
-            );
-            if rename {
-                flags |= FOF_RENAMEONCOLLISION;
+            flags |= settled_flags(settled);
+            if settled.items.is_empty() {
+                return Ok(OpOutcome::Done);
             }
-            for (ix, src) in sources.iter().enumerate() {
-                let item = shell_item(src)?;
-                // "Keep both" (run as administrator): the free name Arke picked.
-                let new_name = elevated.and_then(|e| e.new_name(ix)).map(wide);
+            let mut folder: Option<(&Path, IShellItem)> = None;
+            for placed in &settled.items {
+                let item = shell_item(&placed.source)?;
+                // Most items go into the same folder as the one before.
+                let known = folder
+                    .as_ref()
+                    .filter(|(path, _)| *path == placed.folder.as_path())
+                    .map(|(_, into)| into.clone());
+                let into = match known {
+                    Some(into) => into,
+                    None => {
+                        let into = shell_item(&placed.folder)?;
+                        folder = Some((placed.folder.as_path(), into.clone()));
+                        into
+                    }
+                };
+                // "Keep both": the free name Arke picked.
+                let new_name = placed.new_name().map(wide);
                 let name = new_name
                     .as_ref()
                     .map_or_else(PCWSTR::null, |n| PCWSTR(n.as_ptr()));
                 if is_copy {
                     // SAFETY: valid interfaces, a null or live wide string; no per-item sink.
-                    unsafe { fo.CopyItem(&item, &dest_item, name, None) }
+                    unsafe { fo.CopyItem(&item, &into, name, None) }
                 } else {
                     // SAFETY: valid interfaces, a null or live wide string; no per-item sink.
-                    unsafe { fo.MoveItem(&item, &dest_item, name, None) }
+                    unsafe { fo.MoveItem(&item, &into, name, None) }
                 }?;
             }
         }
         FileOp::Delete { paths, recycle } => {
             if *recycle {
                 flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE;
-                if elevated.is_some() {
+                if elevate {
                     // With no window of the engine's own (FOF_NO_UI), an item that can't go to
                     // the Recycle Bin after all would be deleted for good without a word; this
                     // makes the engine warn first instead (#586).
@@ -1469,7 +1783,7 @@ fn run(
             }
         }
         FileOp::NewFolder { parent, name } => {
-            if elevated.is_some_and(ElevatedOp::renames_on_collision) {
+            if elevate && settled.is_some_and(SettledOp::renames_on_collision) {
                 flags |= FOF_RENAMEONCOLLISION;
             }
             let name = wide(name);
@@ -1485,7 +1799,7 @@ fn run(
             }?;
         }
         FileOp::NewFile { parent, name } => {
-            if elevated.is_some_and(ElevatedOp::renames_on_collision) {
+            if elevate && settled.is_some_and(SettledOp::renames_on_collision) {
                 flags |= FOF_RENAMEONCOLLISION;
             }
             let name = wide(name);
@@ -1512,7 +1826,7 @@ fn run(
             .ok()
     });
     // SAFETY: COM is initialized on this thread and fo was created on it.
-    let result = unsafe { finish(&fo, flags, owner, silent, elevated.is_some()) };
+    let result = unsafe { finish(&fo, flags, owner, silent, elevate) };
     if let Some(cookie) = cookie {
         // The operation is over and fo is released right after, sink and all: nothing to do if
         // this fails.
@@ -1520,6 +1834,30 @@ fn run(
         let _ = unsafe { fo.Unadvise(cookie) };
     }
     result
+}
+
+/// What a copy or move adds to the engine's flags, so that its conflict dialog never comes up.
+/// Arke has settled every name, and the sink refuses any target taken by anything else ([`guard`])
+/// before the engine gets to it; a folder of the same name never reaches the engine either (Arke
+/// hands over its items instead). Files the user chose to replace run on their own
+/// ([`engine_settled`]) and are written over without asking (`FOF_NOCONFIRMATION`). Everything
+/// else gets a new name should its name be taken after all, in the moment between the sink's look
+/// and the write (`FOF_RENAMEONCOLLISION`), which is also how the engine names a copy beside
+/// itself, as File Explorer does ("a - Copy.txt"); other confirmations (properties that can't be
+/// copied, say) stay as Windows asks them.
+fn settled_flags(settled: &SettledOp) -> FILEOPERATION_FLAGS {
+    if settled.renames_on_collision() {
+        FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR
+    } else {
+        debug_assert!(
+            settled
+                .items
+                .iter()
+                .all(|item| item.landing == Landing::Replaces),
+            "only files to replace run without a question"
+        );
+        FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR
+    }
 }
 
 /// Sets flags and owner window, performs the operations and maps the result. `elevate`: run them
@@ -2874,6 +3212,160 @@ mod tests {
             .expect("the operation did not finish: Windows may be showing a dialog")
     }
 
+    /// No copy or move lets the engine ask about a name: a run of files to replace writes over
+    /// them, and any other run renames what turns out to be taken (which also names a copy beside
+    /// itself); a run never mixes the two.
+    #[test]
+    fn copies_and_moves_never_let_windows_ask() {
+        let has =
+            |flags: FILEOPERATION_FLAGS, flag: FILEOPERATION_FLAGS| (flags.0 & flag.0) == flag.0;
+        let copy = FileOp::Copy {
+            sources: vec![PathBuf::from(r"C:\s\a.txt")],
+            dest: PathBuf::from(r"C:\d"),
+        };
+        let moved = FileOp::Move {
+            sources: vec![PathBuf::from(r"C:\s\a.txt")],
+            dest: PathBuf::from(r"C:\d"),
+        };
+        let beside = FileOp::Copy {
+            sources: vec![PathBuf::from(r"C:\s\a.txt")],
+            dest: PathBuf::from(r"C:\s"),
+        };
+        for op in [copy.clone(), moved, beside] {
+            let flags = settled_flags(&SettledOp::unchecked(op.clone()));
+            assert!(has(flags, FOF_RENAMEONCOLLISION), "{op:?}");
+            assert!(has(flags, FOF_NOCONFIRMMKDIR), "{op:?}");
+            assert!(!has(flags, FOF_NOCONFIRMATION), "{op:?}");
+        }
+        let mut replacing = SettledOp::unchecked(copy);
+        replacing.items[0].landing = Landing::Replaces;
+        let flags = settled_flags(&replacing);
+        assert!(has(flags, FOF_NOCONFIRMATION));
+        assert!(
+            !has(flags, FOF_RENAMEONCOLLISION),
+            "it would skip the replace"
+        );
+    }
+
+    /// Runs a settled operation the way the app does, failing the test instead of hanging if
+    /// Windows shows a dialog.
+    fn settled(op: SettledOp) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
+        let progress = Arc::new(crate::types::OpProgress::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(perform_settled(&op, None, &progress));
+        });
+        rx.recv_timeout(Duration::from_secs(30))
+            .expect("the operation did not finish: Windows may be showing a dialog")
+    }
+
+    fn placed(source: &Path, folder: &Path, landing: Landing) -> Placed {
+        Placed {
+            source: source.to_path_buf(),
+            folder: folder.to_path_buf(),
+            landing,
+        }
+    }
+
+    /// What the conflict dialog settles reaches the engine as it was decided, and Windows asks
+    /// nothing: a folder merges into the folder of its name, item by item; inside it, a file the
+    /// user chose to replace is replaced, one kept as both lands under its new name, and a
+    /// skipped one stays as it is. A name taken after Arke looked is refused, not written over.
+    /// A merging move removes the folder it emptied, and its undo brings it back.
+    #[test]
+    fn settled_operations_merge_replace_keep_both_and_refuse_late_names() {
+        let sb = Sandbox::new("settled");
+        let a = sb.file(r"src\Docs\a.txt", "new a");
+        let b = sb.file(r"src\Docs\b.txt", "new b");
+        sb.file(r"src\Docs\skip.txt", "new skip");
+        sb.file(r"src\Docs\sub\c.txt", "new c");
+        let old_a = sb.file(r"dest\Docs\a.txt", "old a");
+        sb.file(r"dest\Docs\b.txt", "old b");
+        let old_skip = sb.file(r"dest\Docs\skip.txt", "old skip");
+        let (docs, into) = (sb.0.join(r"src\Docs"), sb.0.join(r"dest\Docs"));
+        let meta = fs::metadata(&old_a).unwrap();
+        let copy = FileOp::Copy {
+            sources: vec![docs.clone()],
+            dest: sb.0.join("dest"),
+        };
+        let op = SettledOp {
+            items: vec![
+                placed(&a, &into, Landing::Replaces),
+                placed(&b, &into, Landing::Renamed("b (2).txt".into())),
+                placed(&docs.join("sub"), &into, Landing::Free),
+            ],
+            replaced: vec![Seen {
+                path: old_a.clone(),
+                size: meta.len(),
+                modified: meta.modified().ok(),
+            }],
+            ..SettledOp::plain(copy)
+        };
+        let (result, undo_step) = settled(op);
+        assert_eq!(result.map_err(|e| e.to_string()), Ok(OpOutcome::Done));
+        assert_eq!(
+            sb.names(r"dest\Docs"),
+            ["a.txt", "b (2).txt", "b.txt", "skip.txt", "sub"]
+        );
+        assert_eq!(fs::read_to_string(&old_a).unwrap(), "new a");
+        assert_eq!(fs::read_to_string(into.join("b.txt")).unwrap(), "old b");
+        assert_eq!(fs::read_to_string(into.join("b (2).txt")).unwrap(), "new b");
+        assert_eq!(fs::read_to_string(&old_skip).unwrap(), "old skip");
+        assert_eq!(
+            fs::read_to_string(into.join(r"sub\c.txt")).unwrap(),
+            "new c"
+        );
+        let Some(Undo::Remove(made)) = undo_step else {
+            panic!("a copy's undo removes what it made");
+        };
+        assert!(
+            !made
+                .iter()
+                .any(|p| arke_core::path::compare_key(p) == arke_core::path::compare_key(&into)),
+            "the folder merged into is not the copy's to remove: {made:?}"
+        );
+
+        // Taken after Arke looked: refused and reported, and what is there stays.
+        let late = sb.file(r"src\late.txt", "new late");
+        let there = sb.file(r"dest\late.txt", "old late");
+        let (result, _) = settled(SettledOp::unchecked(FileOp::Copy {
+            sources: vec![late],
+            dest: sb.0.join("dest"),
+        }));
+        let refused = failures_of(&result);
+        assert!(
+            !refused.is_empty()
+                && refused
+                    .iter()
+                    .all(|(name, reason)| name == "late.txt" && *reason == FailReason::NameTaken),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read_to_string(&there).unwrap(), "old late");
+
+        // A move that merges: the emptied folder goes, and undo brings it back with its item.
+        let x = sb.file(r"moving\Docs\x.txt", "x");
+        let moving = sb.0.join(r"moving\Docs");
+        let (result, undo_step) = settled(SettledOp {
+            items: vec![placed(&x, &into, Landing::Free)],
+            emptied: vec![moving.clone()],
+            ..SettledOp::plain(FileOp::Move {
+                sources: vec![moving.clone()],
+                dest: sb.0.join("dest"),
+            })
+        });
+        assert_eq!(result.map_err(|e| e.to_string()), Ok(OpOutcome::Done));
+        assert!(!moving.exists(), "the emptied folder is removed");
+        assert!(into.join("x.txt").exists());
+        let step = undo_step.expect("a move has an undo step");
+        assert_eq!(
+            undo_tracked(&step, None, &Arc::new(crate::types::OpProgress::default()))
+                .map_err(|e| e.to_string()),
+            Ok(OpOutcome::Done)
+        );
+        assert_eq!(fs::read_to_string(&x).unwrap(), "x");
+        assert!(!into.join("x.txt").exists());
+    }
+
     /// A same-volume move done by `perform_tracked` renames directly and records the same undo the
     /// engine does: put back, in the order of the sources, and the undo restores everything.
     #[test]
@@ -3038,14 +3530,14 @@ mod tests {
         assert_eq!(done(), 4);
     }
 
-    /// Run as administrator, the engine has no window of its own and replaces whatever has an
-    /// item's name, so before each item the progress sink stops the operation when the name was
-    /// taken after Arke settled the conflicts, and lets through only free names, the item itself
-    /// and what the user chose to replace (#586). A cancel stops it before the next item the
-    /// same way. The sink is called as the engine calls it, without running anything as
-    /// administrator.
+    /// The engine asks nothing about a copy or move (nor run as administrator) and replaces
+    /// whatever has an item's name, so before each item the progress sink stops the operation when
+    /// the name was taken after Arke settled the conflicts, and lets through only free names, the
+    /// item itself and a file the user chose to replace while it is still the one they saw. A
+    /// cancel stops it before the next item the same way. The sink is called as the engine calls
+    /// it.
     #[test]
-    fn the_elevated_sink_stops_before_overwriting_and_on_cancel() {
+    fn the_sink_stops_before_overwriting_and_on_cancel() {
         let _com = Com::init().unwrap();
         let sb = Sandbox::new("guard");
         let a = sb.file(r"src\a.txt", "new");
@@ -3053,13 +3545,13 @@ mod tests {
         sb.file(r"dest\a.txt", "old");
         let dest = sb.0.join("dest");
         let progress = Arc::new(crate::types::OpProgress::default());
-        let sink = |replaced: Vec<PathBuf>| -> IFileOperationProgressSink {
+        let sink = |replaced: Vec<Seen>| -> IFileOperationProgressSink {
             Recorder {
                 done: std::cell::RefCell::new(Vec::new()),
                 progress: Some(Arc::clone(&progress)),
                 failed: std::cell::RefCell::new(Vec::new()),
                 top: None,
-                guard: Some(replaced),
+                guard: Some(Guard::new(replaced)),
             }
             .into()
         };
@@ -3095,7 +3587,21 @@ mod tests {
             .collect();
         assert_eq!(refused, [key(&dest.join("a.txt")), key(&a)]);
 
-        let replacing = sink(vec![dest.join("a.txt")]);
+        let old = fs::metadata(dest.join("a.txt")).unwrap();
+        let seen = |size: u64| Seen {
+            path: dest.join("a.txt"),
+            size,
+            modified: old.modified().ok(),
+        };
+        let changed = sink(vec![seen(old.len() + 1)]);
+        // SAFETY: valid interfaces; no new name.
+        let other = unsafe { changed.PreCopyItem(0, &a_item, &dest_item, PCWSTR::null()) };
+        assert_eq!(
+            code(other),
+            Err(NAME_TAKEN),
+            "not the file the user chose to replace"
+        );
+        let replacing = sink(vec![seen(old.len())]);
         // SAFETY: valid interfaces; no new name.
         let chosen = unsafe { replacing.PreCopyItem(0, &a_item, &dest_item, PCWSTR::null()) };
         assert_eq!(code(chosen), Ok(()), "the user chose to replace it");
