@@ -19,8 +19,8 @@
 //!   (#563): its items stream to nucleo as its pass finds them, and only the folders it doesn't
 //!   enter are walked. Below a local folder the walk goes first for [`WALK_FIRST`], so a small
 //!   folder is done exactly as without an index, and the index only takes over the rest of a
-//!   folder that takes longer. On a file server the index goes first. A local content search
-//!   always walks: the index doesn't know which files are cloud placeholders.
+//!   folder that takes longer. On a file server the index goes first. Its items know which files
+//!   are cloud placeholders, so a content search reads the same files either way.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -637,16 +637,15 @@ fn walk_tree(
     };
     // An index that covers the folder stands in for the walk. On a file server it goes first:
     // listing the share folder by folder is what takes the time there. Elsewhere the walk goes
-    // first, and a content search doesn't use it: the index doesn't know which files are cloud
-    // placeholders, which the walk never reads (reading one downloads it).
-    let index = spec.index.as_ref().and_then(|hook| {
-        if network {
-            Some((&hook.source, Duration::ZERO))
-        } else if spec.query.content_needle().is_none() {
-            Some((&hook.source, hook.walk_first))
+    // first. A content search may use it too: its items know which files are cloud placeholders,
+    // which the walk never reads (reading one downloads it), and nothing else decides what's read.
+    let index = spec.index.as_ref().map(|hook| {
+        let walk_first = if network {
+            Duration::ZERO
         } else {
-            None
-        }
+            hook.walk_first
+        };
+        (&hook.source, walk_first)
     });
     let Some(matcher) = spec.query.content_needle().and_then(ContentMatcher::new) else {
         gather(
@@ -1337,9 +1336,8 @@ mod tests {
     }
 
     /// Below a folder an index covers, a search takes the items from the index: nothing is
-    /// listed. On a network folder that's at once, and a content search opens only the files that
-    /// qualify; on a local one once it has walked a while (no time here), and a content search
-    /// walks: the index doesn't know which files are cloud placeholders. Folders no index covers
+    /// listed, and a content search opens only the files that qualify. On a network folder that's
+    /// at once, on a local one once it has walked a while (no time here). Folders no index covers
     /// are walked.
     #[test]
     fn indexed_folders_are_not_walked() {
@@ -1394,12 +1392,12 @@ mod tests {
         );
         let r = settle(&rx, g);
         assert_eq!((rels(&r), r.read), (vec![r"docs\plan.txt".to_owned()], 1));
-        assert_eq!(fs.read_dir_calls(), 2, "a local content search walks");
-        assert_eq!(asked.load(Ordering::SeqCst), asked_before);
+        assert_eq!(fs.read_dir_calls(), 0, "nor for a content search");
+        assert!(asked.load(Ordering::SeqCst) > asked_before);
 
         let g = svc.start(PathBuf::from(r"C:\other"), false, "plan", Clock::default());
         assert_eq!(rels(&settle(&rx, g)), ["plan.txt"]);
-        assert_eq!(fs.read_dir_calls(), 3, "no index covers it: walked");
+        assert_eq!(fs.read_dir_calls(), 1, "no index covers it: walked");
     }
 
     /// A local folder walked before it's time to ask the index is done as without one: the index
@@ -1535,7 +1533,9 @@ mod tests {
 
     /// From a real index of the same tree, a search finds exactly what the walk finds: hidden
     /// items only when shown, links listed but not entered, snapshots and the recycle bin not
-    /// entered, build folders (not in the index) walked, and the same filters.
+    /// entered, build folders (not in the index) walked, and the same filters. Cloud placeholders
+    /// come as placeholders, with the same attribute letters, and a content search never reads
+    /// them: it reads the same files either way.
     #[test]
     fn the_index_finds_what_the_walk_finds() {
         let fs = FakeFs::new();
@@ -1564,6 +1564,9 @@ mod tests {
                 when(sized(file("plan-big.txt"), 5_000_000), 1_600_000_000),
                 when(sized(file("photo-plan.jpg"), 2_000), 1_750_000_000),
                 dir("plan-folder"),
+                // Online-only (OneDrive) and offline (moved to other storage).
+                attrs(sized(file("plan-cloud.txt"), 10), 0x40_0000),
+                attrs(sized(file("plan-offline.txt"), 10), 0x1000),
             ],
         );
         fs.insert_dir(r"C:\t\docs\plan-folder", vec![file("inner.md")]);
@@ -1572,7 +1575,35 @@ mod tests {
         fs.insert_dir(r"C:\t\#snapshot", vec![file("plan-old.txt")]);
         fs.insert_dir(r"C:\t\$RECYCLE.BIN", vec![file("plan-gone.txt")]);
         fs.insert_dir(r"C:\t\node_modules", vec![file("plan-lib.js")]);
+        for path in [
+            r"C:\t\plan.txt",
+            r"C:\t\hidden-plan.txt",
+            r"C:\t\docs\plan-cloud.txt",
+            r"C:\t\docs\plan-offline.txt",
+            r"C:\t\docs\plan-folder\inner.md",
+            r"C:\t\secret\plan-secret.txt",
+            r"C:\t\node_modules\plan-lib.js",
+        ] {
+            fs.set_content(path, b"the budget for this year".to_vec());
+        }
         let source = index_of(&fs, r"C:\t", true);
+        // What a hit shows: where, its attribute letters, whether it's a placeholder, the line.
+        let shown = |r: &SearchResults| {
+            let mut hits: Vec<(String, &str, bool, Option<String>)> = r
+                .hits
+                .iter()
+                .map(|h| {
+                    (
+                        h.rel.to_string(),
+                        h.entry.attribute_letters(),
+                        h.entry.is_cloud_placeholder(),
+                        h.snippet.as_deref().map(str::to_owned),
+                    )
+                })
+                .collect();
+            hits.sort();
+            hits
+        };
         let (sink, rx) = collect();
         let walk = SearchService::new(Arc::clone(&fs) as Arc<dyn Fs>, sink);
         let (sink, irx) = collect();
@@ -1590,19 +1621,33 @@ mod tests {
             "file:",
             "ext:md",
             r"docs\plan",
+            "content:budget",
+            "plan content:budget",
         ] {
             for show_hidden in [false, true] {
                 let g = walk.start(root(), show_hidden, query, Clock::default());
-                let walked = sorted(&settle(&rx, g));
+                let walked = settle(&rx, g);
                 let listed = fs.read_dir_calls();
                 let g = index.start(root(), show_hidden, query, Clock::default());
-                let from_index = sorted(&settle(&irx, g));
-                assert_eq!(from_index, walked, "{query:?}, hidden shown: {show_hidden}");
+                let from_index = settle(&irx, g);
+                let case = format!("{query:?}, hidden shown: {show_hidden}");
+                assert_eq!(shown(&from_index), shown(&walked), "{case}");
+                assert_eq!(from_index.read, walked.read, "files read: {case}");
                 assert_eq!(
                     fs.read_dir_calls() - listed,
                     1,
-                    "only node_modules is listed ({query:?})"
+                    "only node_modules is listed ({case})"
                 );
+                let placeholder = shown(&from_index)
+                    .into_iter()
+                    .find(|(rel, ..)| rel == r"docs\plan-cloud.txt");
+                if query == "plan" {
+                    assert!(placeholder.is_some_and(|(_, _, cloud, _)| cloud), "{case}");
+                }
+                if query.contains("content:") {
+                    assert!(placeholder.is_none(), "a placeholder was read ({case})");
+                    assert!(!from_index.hits.is_empty(), "{case}");
+                }
             }
         }
     }

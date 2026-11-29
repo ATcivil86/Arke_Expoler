@@ -2973,6 +2973,7 @@ mod tests {
         let seen = Seen {
             is_dir: false,
             hidden: false,
+            cloud: false,
             size: 1,
             modified: 0,
         };
@@ -3070,7 +3071,7 @@ mod tests {
         );
         save(&cache, &index).unwrap();
         let mut bytes = std::fs::read(&cache).unwrap();
-        bytes[..8].copy_from_slice(b"ARKEIDX6");
+        bytes[..8].copy_from_slice(b"ARKEIDX7");
         std::fs::write(&cache, &bytes).unwrap();
         let walked = fs.read_dir_calls();
 

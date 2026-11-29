@@ -49,6 +49,23 @@ const FLAG_LINK: u8 = 4;
 /// A real folder whose contents are not in the index (build folders, exclusions, hidden system
 /// folders, cloud placeholder folders).
 const FLAG_PRUNED: u8 = 8;
+/// On a file (never with [`FLAG_DIR`] or [`FLAG_LINK`]): a cloud placeholder whose contents aren't
+/// on this device ([`Entry::is_cloud_placeholder`]). The bit is [`FLAG_PRUNED`]'s, which only
+/// folders carry, so a node stays 8 bytes.
+const FLAG_CLOUD: u8 = FLAG_PRUNED;
+/// `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`: what an item of a cloud placeholder carries, so
+/// [`Entry::is_cloud_placeholder`] holds for it as for a listed one.
+const ATTR_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+
+/// Whether node flags mark a cloud placeholder file ([`FLAG_CLOUD`]).
+const fn is_cloud_file(flags: u8) -> bool {
+    flags & (FLAG_DIR | FLAG_LINK | FLAG_CLOUD) == FLAG_CLOUD
+}
+
+/// Whether a listed entry is a cloud placeholder file, as the index records it ([`FLAG_CLOUD`]).
+const fn cloud_file(entry: &Entry) -> bool {
+    matches!(entry.kind, EntryKind::File) && entry.is_cloud_placeholder()
+}
 /// Folders never entered: the system recycle bin, restore data and Windows Update staging, and on
 /// NAS shares their snapshots (each a full copy of the share), recycle bins and thumbnail caches
 /// (Synology, QNAP, NetApp, ZFS, snapper and others).
@@ -157,7 +174,9 @@ fn name_hash(name: &str) -> u64 {
 /// nodes with the flags in the parent's top bits, each distinct name once with its char mask and
 /// length, 4-byte sizes with the few of 4 GiB - 1 and more in a table of their own (see
 /// [`Index::write_to`]).
-const MAGIC: &[u8; 8] = b"ARKEIDX7";
+/// 8 (0.11): the pruned bit on a file marks a cloud placeholder ([`FLAG_CLOUD`]); an index of 7
+/// doesn't know them, so it is rebuilt.
+const MAGIC: &[u8; 8] = b"ARKEIDX8";
 /// Items taken per chunk when querying.
 const CHUNK: usize = 16 * 1024;
 /// Bits of a node's parent id; the flags take the 4 above.
@@ -371,12 +390,24 @@ pub struct IndexHit {
     /// Matched byte ranges in the name, for highlighting.
     pub highlights: Vec<std::ops::Range<usize>>,
     score: u32,
+    /// A cloud placeholder file whose contents aren't on this device.
+    cloud: bool,
 }
 
 impl IndexHit {
     /// Match score (higher is better), used to sort when merging results from several indexes.
     pub const fn score(&self) -> u32 {
         self.score
+    }
+
+    /// The attributes the index knows for an entry of this hit: whether it's a cloud placeholder
+    /// file ([`Entry::is_cloud_placeholder`]), so nothing reads it by accident.
+    pub const fn attributes(&self) -> u32 {
+        if self.cloud {
+            ATTR_RECALL_ON_DATA_ACCESS
+        } else {
+            0
+        }
     }
 
     /// A hit for an item found outside the index (see [`crate::rank::frecent_hits`]).
@@ -395,6 +426,7 @@ impl IndexHit {
             modified,
             highlights,
             score,
+            cloud: false,
         }
     }
 }
@@ -595,17 +627,23 @@ pub struct IndexedTree {
     pub unindexed: Vec<String>,
 }
 
-/// An item of [`Index::items_under`] as a listing gives it.
-fn indexed_entry(name: &str, kind: EntryKind, size: u64, mtime: u32, hidden: bool) -> Entry {
+/// An item of [`Index::items_under`] as a listing gives it: of the attributes, Hidden and (for a
+/// file) whether it's a cloud placeholder.
+fn indexed_entry(
+    name: &str,
+    kind: EntryKind,
+    size: u64,
+    mtime: u32,
+    hidden: bool,
+    cloud: bool,
+) -> Entry {
     /// `FILE_ATTRIBUTE_HIDDEN`.
     const HIDDEN: u32 = 0x2;
-    Entry::new(
-        name,
-        kind,
-        size,
-        to_system_time(mtime),
-        if hidden { HIDDEN } else { 0 },
-    )
+    let mut attributes = if hidden { HIDDEN } else { 0 };
+    if cloud && kind == EntryKind::File {
+        attributes |= ATTR_RECALL_ON_DATA_ACCESS;
+    }
+    Entry::new(name, kind, size, to_system_time(mtime), attributes)
 }
 
 /// One folder's listing during a walk.
@@ -1417,7 +1455,7 @@ impl Index {
             } else {
                 added.remove(&lower)
             };
-            let (size, mtime, hidden) = match changed {
+            let (size, mtime, hidden, cloud) = match changed {
                 Some((_, seen)) => {
                     // A file replaced by a folder of the same name, or the other way round.
                     if seen.is_dir != indexed_dir {
@@ -1431,12 +1469,14 @@ impl Index {
                         seen.size,
                         u32::try_from(seen.modified).unwrap_or(u32::MAX),
                         seen.hidden,
+                        seen.cloud,
                     )
                 }
                 None => (
                     self.size(i),
                     self.mtimes[i],
                     node.flags() & FLAG_HIDDEN != 0,
+                    is_cloud_file(node.flags()),
                 ),
             };
             if hidden && !show_hidden {
@@ -1456,7 +1496,8 @@ impl Index {
                     tree.unindexed.push(rel.clone());
                 }
             }
-            if found(&rel, indexed_entry(name, kind, size, mtime, hidden)).is_break() {
+            let entry = indexed_entry(name, kind, size, mtime, hidden, cloud);
+            if found(&rel, entry).is_break() {
                 return None;
             }
         }
@@ -1486,7 +1527,7 @@ impl Index {
                 EntryKind::File
             };
             let mtime = u32::try_from(seen.modified).unwrap_or(u32::MAX);
-            let entry = indexed_entry(&name, kind, seen.size, mtime, seen.hidden);
+            let entry = indexed_entry(&name, kind, seen.size, mtime, seen.hidden, seen.cloud);
             if found(&rel, entry).is_break() {
                 return None;
             }
@@ -1550,6 +1591,9 @@ impl Index {
             }
             if matches!(entry.kind, EntryKind::Link { .. }) {
                 flags |= FLAG_LINK;
+            }
+            if cloud_file(entry) {
+                flags |= FLAG_CLOUD;
             }
             let size = if flags & FLAG_DIR == 0 { entry.size } else { 0 };
             let mtime = entry
@@ -2460,6 +2504,7 @@ impl Index {
                 modified: to_system_time(self.mtimes[id as usize]),
                 path,
                 score,
+                cloud: is_cloud_file(node.flags()),
             });
         }
         hits
@@ -3556,6 +3601,8 @@ pub struct Seen {
     pub is_dir: bool,
     /// Has the Hidden attribute.
     pub hidden: bool,
+    /// A cloud placeholder file whose contents aren't on this device.
+    pub cloud: bool,
     /// Size in bytes (0 for folders).
     pub size: u64,
     /// Unix seconds, 0 if unknown.
@@ -3569,6 +3616,7 @@ impl Seen {
         Self {
             is_dir,
             hidden: entry.is_hidden(),
+            cloud: cloud_file(entry),
             size: if is_dir { 0 } else { entry.size },
             modified: entry.modified.map_or(0, unix_secs),
         }
@@ -3728,7 +3776,9 @@ impl Overlay {
                     .to_le_bytes(),
             )?;
             w.write_all(&bytes)?;
-            w.write_all(&[u8::from(seen.is_dir), u8::from(seen.hidden)])?;
+            // Hidden in the low bit, cloud placeholder in the next (older files only have 0 or 1).
+            let attrs = u8::from(seen.hidden) | (u8::from(seen.cloud) << 1);
+            w.write_all(&[u8::from(seen.is_dir), attrs])?;
             w.write_all(&seen.size.to_le_bytes())?;
             w.write_all(&seen.modified.to_le_bytes())?;
         }
@@ -3779,7 +3829,8 @@ impl Overlay {
             r.read_exact(&mut flags)?;
             let seen = Seen {
                 is_dir: flags[0] != 0,
-                hidden: flags[1] != 0,
+                hidden: flags[1] & 1 != 0,
+                cloud: flags[1] & 2 != 0,
                 size: u64_of(r)?,
                 modified: u64_of(r)?,
             };
@@ -3974,6 +4025,7 @@ impl Overlay {
                     modified: (info.modified != 0)
                         .then(|| UNIX_EPOCH + Duration::from_secs(info.modified)),
                     score,
+                    cloud: info.cloud,
                 },
             ));
         }
@@ -4106,11 +4158,17 @@ pub struct Merged {
     pub unplaced: Vec<PathBuf>,
 }
 
-/// Index flags for a stat result; link and pruned marks carry over from `old`.
+/// Index flags for a stat result; the link mark carries over from `old`, and so does the pruned
+/// mark of a folder that stays one. A file's cloud mark comes from the stat.
 const fn seen_flags(seen: &Seen, old: u8) -> u8 {
-    let mut flags = old & (FLAG_LINK | FLAG_PRUNED);
+    let mut flags = old & FLAG_LINK;
     if seen.is_dir {
         flags |= FLAG_DIR;
+        if old & FLAG_DIR != 0 {
+            flags |= old & FLAG_PRUNED;
+        }
+    } else if seen.cloud && old & FLAG_LINK == 0 {
+        flags |= FLAG_CLOUD;
     }
     if seen.hidden {
         flags |= FLAG_HIDDEN;
@@ -4752,6 +4810,7 @@ mod tests {
         let seen = Seen {
             is_dir: false,
             hidden: false,
+            cloud: false,
             size: 7,
             modified: 0,
         };
@@ -4862,6 +4921,103 @@ mod tests {
         assert!(collect_under(&index, Path::new(r"C:\"), &overlay, false, &cancel).is_none());
     }
 
+    /// A cloud placeholder file is marked in the index (the pruned bit, which otherwise only
+    /// folders carry) and stays marked through a save and load, a refresh (a folder taken over and
+    /// one listed again) and a merge of changes; a change seen since says what it is now, also
+    /// through a saved overlay.
+    #[test]
+    fn cloud_placeholders_survive_save_refresh_and_merge() {
+        const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+        let fs = FakeFs::new();
+        let then = Some(UNIX_EPOCH + Duration::from_secs(1_000));
+        let cloud = |name: &str| Entry {
+            attributes: RECALL_ON_DATA_ACCESS,
+            ..file(name)
+        };
+        fs.insert_dir(
+            r"C:\",
+            vec![
+                Entry {
+                    modified: then,
+                    ..dir("kept")
+                },
+                dir("listed"),
+                file("plain.txt"),
+            ],
+        );
+        fs.insert_dir(r"C:\kept", vec![cloud("a.txt"), file("b.txt")]);
+        fs.insert_dir(r"C:\listed", vec![cloud("c.txt")]);
+        let index = Index::build(
+            fs.as_ref(),
+            &[PathBuf::from(r"C:\")],
+            2,
+            &AtomicBool::new(false),
+            &BuildProgress::default(),
+            &|| {},
+            false,
+        );
+        let cancel = AtomicBool::new(false);
+        let clouds = |index: &Index, overlay: &Overlay| -> Vec<String> {
+            let (items, unindexed) =
+                collect_under(index, Path::new(r"C:\"), overlay, false, &cancel).unwrap();
+            assert!(unindexed.is_empty(), "a placeholder isn't a pruned folder");
+            let mut out: Vec<String> = items
+                .into_iter()
+                .filter(|(_, entry)| entry.is_cloud_placeholder())
+                .map(|(rel, _)| rel)
+                .collect();
+            out.sort();
+            out
+        };
+        let none = Overlay::default();
+        let before = [r"kept\a.txt", r"listed\c.txt"];
+        assert_eq!(clouds(&index, &none), before);
+
+        let mut bytes = Vec::new();
+        index.write_to(&mut bytes).unwrap();
+        let loaded = Index::read_from(&mut bytes.as_slice()).unwrap();
+        assert_eq!(clouds(&loaded, &none), before, "saved and loaded");
+
+        let progress = BuildProgress::default();
+        let refreshed = Index::refresh(
+            fs.as_ref(),
+            &loaded,
+            &[],
+            2,
+            &cancel,
+            &progress,
+            &|| {},
+            &BuildRules::default(),
+        );
+        assert_eq!(
+            progress.reused.load(Ordering::Relaxed),
+            1,
+            "kept was taken over"
+        );
+        assert_eq!(clouds(&refreshed, &none), before, "refreshed");
+
+        // Downloaded since, and another one freed up.
+        let mut overlay = Overlay::default();
+        overlay.record(
+            PathBuf::from(r"C:\kept\a.txt"),
+            Some(Seen::of(&file("a.txt"))),
+        );
+        overlay.record(
+            PathBuf::from(r"C:\kept\b.txt"),
+            Some(Seen::of(&cloud("b.txt"))),
+        );
+        let mut saved = Vec::new();
+        overlay.write_to(&mut saved).unwrap();
+        let overlay = Overlay::read_from(&mut saved.as_slice()).unwrap();
+        let after = [r"kept\b.txt", r"listed\c.txt"];
+        assert_eq!(clouds(&refreshed, &overlay), after, "with the changes");
+        let merged = refreshed
+            .merged(&overlay, &BuildRules::default(), &cancel)
+            .unwrap()
+            .index;
+        assert_eq!(clouds(&merged, &none), after, "changes merged");
+    }
+
     /// Changes go where they belong: an item inside a hidden folder stays hidden with it, a file
     /// replaced by a folder is a folder, and a folder gone since the build has nothing to list.
     /// Folders the index doesn't enter (build folders here) are handed back to be walked;
@@ -4899,6 +5055,7 @@ mod tests {
         let seen = |is_dir: bool| Seen {
             is_dir,
             hidden: false,
+            cloud: false,
             size: 0,
             modified: 0,
         };
@@ -5154,6 +5311,7 @@ mod tests {
         let seen = Seen {
             is_dir: false,
             hidden: false,
+            cloud: false,
             size: 1,
             modified: 0,
         };
@@ -5448,17 +5606,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The file format version changed (7: smaller nodes, length-prefixed names): a file of the
-    /// previous one is refused, so the service rebuilds it.
+    /// The file format version changed (8: cloud placeholders marked): a file of the previous one
+    /// is refused, so the service rebuilds it.
     #[test]
     fn files_of_the_previous_format_are_refused() {
         let mut bytes = Vec::new();
         sample().write_to(&mut bytes).unwrap();
         assert_eq!(&bytes[..8], MAGIC);
-        bytes[..8].copy_from_slice(b"ARKEIDX6");
+        bytes[..8].copy_from_slice(b"ARKEIDX7");
         let err = Index::read_from(&mut bytes.as_slice()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        let dir = std::env::temp_dir().join(format!("arke-index-v6-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("arke-index-v7-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("index.bin");
         std::fs::write(&path, &bytes).unwrap();
@@ -5678,6 +5836,7 @@ mod tests {
         let seen = |size| Seen {
             is_dir: false,
             hidden: false,
+            cloud: false,
             size,
             modified: 0,
         };
@@ -5868,6 +6027,7 @@ mod tests {
         let seen = Some(Seen {
             is_dir: false,
             hidden: false,
+            cloud: false,
             size: 1,
             modified: 0,
         });
@@ -5918,6 +6078,7 @@ mod tests {
         let file = Some(Seen {
             is_dir: false,
             hidden: false,
+            cloud: false,
             size: 5,
             modified: 0,
         });
@@ -5948,6 +6109,7 @@ mod tests {
         let file = Some(Seen {
             is_dir: false,
             hidden: false,
+            cloud: false,
             size: 5,
             modified: 0,
         });
@@ -6469,6 +6631,7 @@ mod tests {
         let seen = |size| Seen {
             is_dir: false,
             hidden: false,
+            cloud: false,
             size,
             modified: 0,
         };
@@ -6551,6 +6714,7 @@ mod tests {
             Some(Seen {
                 is_dir: false,
                 hidden: false,
+                cloud: false,
                 size,
                 modified: 0,
             })
@@ -7056,6 +7220,7 @@ mod tests {
         let seen = Seen {
             is_dir: false,
             hidden: false,
+            cloud: false,
             size: 7,
             modified: 0,
         };
