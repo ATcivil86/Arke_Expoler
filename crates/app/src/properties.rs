@@ -88,7 +88,10 @@ const EST_GAP: f32 = 14.;
 const OWN_RESIZE: Duration = Duration::from_millis(500);
 
 pub(crate) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("escape", CloseProperties, Some(CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("escape", CloseProperties, Some(CONTEXT)),
+        KeyBinding::new("ctrl-w", CloseProperties, Some(CONTEXT)),
+    ]);
 }
 
 /// The item a window shows.
