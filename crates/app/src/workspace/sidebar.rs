@@ -4885,13 +4885,11 @@ impl Workspace {
         let row = row
             .a11y(gpui::Role::Tab, drag_title.clone())
             .aria_selected(active)
-            // The sidebar's tab titles are only the folder's name: the full path is on hover.
-            .when_some(
-                (!horizontal)
-                    .then(|| Self::tip_of(tab, &pages, cx))
-                    .flatten(),
-                |d, tip| d.aria_description(tip.clone()).tooltip(tooltip_text(tip)),
-            );
+            // A tab's title is only the folder's name (cut off in a narrow tab): the full path is
+            // on hover, in the sidebar and on the strip alike.
+            .when_some(Self::tip_of(tab, &pages, cx), |d, tip| {
+                d.aria_description(tip.clone()).tooltip(tooltip_text(tip))
+            });
         let row = row.on_drag(
             DraggedTab {
                 ix,
