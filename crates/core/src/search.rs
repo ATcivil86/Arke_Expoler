@@ -16,14 +16,12 @@
 //!   [`NameMatch::Similar`] matches fuzzily and lists the exact matches first, the others after
 //!   them ([`SearchResults::similar`]). Switching between them only reparses, no rewalk.
 //! - Where an index covers the root and is current ([`TreeSource`]), it stands in for the walk
-//!   (#563): its items stream to nucleo as its pass finds them, and only the folders it doesn't
-//!   enter are walked. Below a local folder the walk goes first for [`WALK_FIRST`], so a small
-//!   folder is done exactly as without an index, and the index only takes over the rest of a
-//!   folder that takes longer. On a file server the index goes first. Its items know which files
-//!   are cloud placeholders, so a content search reads the same files either way.
+//!   (#563): it goes over just the root's subtree and its items stream to nucleo as they are
+//!   found; only the folders it doesn't enter are walked. Its items know which files are cloud
+//!   placeholders, so a content search reads the same files either way. An index that can't
+//!   stand in (not current, its children table not built yet) leaves the search to the walk.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
 use std::io;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -53,11 +51,6 @@ const CONTENT_THREADS: usize = 4;
 /// Folders listed, and files read for a content search, at once on a file server: each waits on
 /// a round trip, not on a disk here. Enough to hide the latency without crowding the server.
 const NET_THREADS: usize = 8;
-/// How long a search below a local folder walks before it asks an index for the rest. A folder
-/// walked in less is done exactly as without an index; the index's pass goes over the whole
-/// index however small the folder is (a few milliseconds per million items), so it only pays
-/// for folders that take longer than this.
-pub const WALK_FIRST: Duration = Duration::from_millis(100);
 
 /// One fuzzy search match.
 #[derive(Debug)]
@@ -135,16 +128,8 @@ pub struct SearchService {
 struct Unstarted {
     fs: Arc<dyn Fs>,
     sink: SearchSink,
-    index: Option<IndexHook>,
+    index: Option<TreeSource>,
     rx: flume::Receiver<Cmd>,
-}
-
-/// An index a search may take items from.
-#[derive(Clone)]
-struct IndexHook {
-    source: TreeSource,
-    /// How long a search below a local folder walks before asking it ([`WALK_FIRST`]).
-    walk_first: Duration,
 }
 
 impl SearchService {
@@ -154,8 +139,7 @@ impl SearchService {
     }
 
     /// Like [`Self::new`], but a search below a folder that `index` covers takes the folder's
-    /// items from it instead of walking all of it: at once on a file server, after
-    /// [`WALK_FIRST`] of walking elsewhere.
+    /// items from it instead of walking all of it.
     pub fn with_index(fs: Arc<dyn Fs>, sink: SearchSink, index: Option<TreeSource>) -> Self {
         let (cmd, rx) = flume::unbounded();
         Self {
@@ -164,27 +148,10 @@ impl SearchService {
             unstarted: parking_lot::Mutex::new(Some(Unstarted {
                 fs,
                 sink,
-                index: index.map(|source| IndexHook {
-                    source,
-                    walk_first: WALK_FIRST,
-                }),
+                index,
                 rx,
             })),
         }
-    }
-
-    /// Sets how long a local search walks before asking the index (before the first search).
-    #[cfg(test)]
-    pub(crate) fn walking_first(self, walk_first: Duration) -> Self {
-        if let Some(hook) = self
-            .unstarted
-            .lock()
-            .as_mut()
-            .and_then(|u| u.index.as_mut())
-        {
-            hook.walk_first = walk_first;
-        }
-        self
     }
 
     /// Starts the coordinator thread, the first time. Commands sent before wait in its channel.
@@ -296,7 +263,7 @@ type Notify = Arc<dyn Fn() + Send + Sync>;
 /// Coordinator thread state.
 struct Coordinator {
     fs: Arc<dyn Fs>,
-    index: Option<IndexHook>,
+    index: Option<TreeSource>,
     notify: Notify,
     wake_pending: Arc<AtomicBool>,
     nucleo: Option<Nucleo<Arc<SearchHit>>>,
@@ -310,7 +277,7 @@ struct Coordinator {
 
 fn coordinator(
     fs: &Arc<dyn Fs>,
-    index: Option<IndexHook>,
+    index: Option<TreeSource>,
     sink: &SearchSink,
     rx: &flume::Receiver<Cmd>,
     wake_tx: &flume::WeakSender<Cmd>,
@@ -579,7 +546,7 @@ struct WalkSpec {
     show_hidden: bool,
     query: Query,
     /// Takes the place of the walk where it covers the root.
-    index: Option<IndexHook>,
+    index: Option<TreeSource>,
 }
 
 fn spawn_walk(
@@ -635,18 +602,10 @@ fn walk_tree(
     } else {
         (1, CONTENT_THREADS)
     };
-    // An index that covers the folder stands in for the walk. On a file server it goes first:
-    // listing the share folder by folder is what takes the time there. Elsewhere the walk goes
-    // first. A content search may use it too: its items know which files are cloud placeholders,
-    // which the walk never reads (reading one downloads it), and nothing else decides what's read.
-    let index = spec.index.as_ref().map(|hook| {
-        let walk_first = if network {
-            Duration::ZERO
-        } else {
-            hook.walk_first
-        };
-        (&hook.source, walk_first)
-    });
+    // An index that covers the folder stands in for the walk, for a content search too: its items
+    // know which files are cloud placeholders, which the walk never reads (reading one downloads
+    // it), and nothing else decides what's read.
+    let index = spec.index.as_ref();
     let Some(matcher) = spec.query.content_needle().and_then(ContentMatcher::new) else {
         gather(
             fs,
@@ -716,118 +675,37 @@ fn walk_tree(
     });
 }
 
-/// Hands every item below the root to `found`. With `index` (its source, and how long to walk
-/// before asking it): walks for that long, then takes the rest from the index where it covers the
-/// root (plus a walk of the folders it doesn't enter), and otherwise walks on. Without, walks.
+/// Hands every item below the root to `found`: from `index` (its items, plus a walk of the folders
+/// it doesn't enter) where it covers the root, otherwise by walking.
 fn gather(
     fs: &Arc<dyn Fs>,
     spec: &WalkSpec,
-    index: Option<(&TreeSource, Duration)>,
+    index: Option<&TreeSource>,
     threads: usize,
     cancel: &Arc<AtomicBool>,
     progress: &Progress,
     found: &mut dyn FnMut(SearchHit),
 ) {
     let root = vec![PathBuf::new()];
-    let Some((source, walk_first)) = index else {
-        walk_items(fs, spec, root, threads, None, cancel, progress, found);
+    let Some(source) = index else {
+        walk_items(fs, spec, root, threads, cancel, progress, found);
         return;
     };
-    // A folder walked within `walk_first` is done here, as without an index.
-    let walked = if walk_first.is_zero() {
-        Walked::nothing()
-    } else {
-        let until = Instant::now() + walk_first;
-        match walk_items(
-            fs,
-            spec,
-            root,
-            threads,
-            Some(until),
-            cancel,
-            progress,
-            found,
-        ) {
-            Some(walked) => walked,
-            // Done, cancelled or at the cap.
-            None => return,
-        }
-    };
-    match from_index(source, spec, &walked, cancel, progress, found) {
+    match from_index(source, spec, cancel, progress, found) {
         FromIndex::Covered(tree) => {
-            let rest = walked.rest(tree.unindexed);
+            let rest: Vec<PathBuf> = tree
+                .unindexed
+                .iter()
+                .map(String::as_str)
+                .map(rel_path)
+                .collect();
             if !rest.is_empty() {
-                walk_items(fs, spec, rest, threads, None, cancel, progress, found);
+                walk_items(fs, spec, rest, threads, cancel, progress, found);
             }
         }
         FromIndex::Stopped => {}
-        FromIndex::Uncovered => {
-            walk_items(
-                fs,
-                spec,
-                walked.pending,
-                threads,
-                None,
-                cancel,
-                progress,
-                found,
-            );
-        }
+        FromIndex::Uncovered => walk_items(fs, spec, root, threads, cancel, progress, found),
     }
-}
-
-/// Where a walk stopped to ask the index (see [`walk_items`]).
-struct Walked {
-    /// Folders whose contents were handed over, relative to the root as the index writes them
-    /// (`a\b`; the root is empty).
-    listed: HashSet<String>,
-    /// Folders found but not listed yet, relative to the root.
-    pending: Vec<PathBuf>,
-}
-
-impl Walked {
-    /// Nothing walked yet: everything is still to come, from the root.
-    fn nothing() -> Self {
-        Self {
-            listed: HashSet::new(),
-            pending: vec![PathBuf::new()],
-        }
-    }
-
-    /// What is left to walk once the index handed over its items: the folders it doesn't enter
-    /// (`unindexed`) that weren't listed yet, and inside the ones that were, the folders still
-    /// pending (the index has nothing below them).
-    fn rest(self, unindexed: Vec<String>) -> Vec<PathBuf> {
-        let mut rest = Vec::new();
-        let mut listed = Vec::new();
-        for folder in unindexed {
-            if self.listed.contains(&folder) {
-                listed.push(rel_path(&folder));
-            } else {
-                rest.push(rel_path(&folder));
-            }
-        }
-        if !listed.is_empty() {
-            rest.extend(
-                self.pending
-                    .into_iter()
-                    .filter(|p| listed.iter().any(|folder| p.starts_with(folder))),
-            );
-        }
-        rest
-    }
-}
-
-/// A path relative to the root as an index writes it (`a\b`), whatever the separator here.
-fn rel_key(rel: &Path) -> String {
-    let mut key = String::new();
-    for part in rel.components() {
-        if !key.is_empty() {
-            key.push('\\');
-        }
-        key.push_str(&part.as_os_str().to_string_lossy());
-    }
-    key
 }
 
 /// An index's relative `a\b` as a path relative to the root.
@@ -839,19 +717,17 @@ fn rel_path(key: &str) -> PathBuf {
 enum FromIndex {
     /// It handed over what it has there; it doesn't enter these folders.
     Covered(IndexedTree),
-    /// It doesn't cover the root (or isn't current): nothing was handed over.
+    /// It doesn't cover the root (or can't stand in for a walk): nothing was handed over.
     Uncovered,
     /// Cancelled, or at the [`MAX_ITEMS`] cap, partway.
     Stopped,
 }
 
-/// Hands the index's items below the root to `found`, as its pass finds them, filtered like a
-/// walk filters them. Items in folders `walked` listed already are left out: the walk handed
-/// those over.
+/// Hands the index's items below the root to `found`, as they are found, filtered like a walk
+/// filters them.
 fn from_index(
     source: &TreeSource,
     spec: &WalkSpec,
-    walked: &Walked,
     cancel: &AtomicBool,
     progress: &Progress,
     found: &mut dyn FnMut(SearchHit),
@@ -859,28 +735,11 @@ fn from_index(
     let filtered = spec.query.has_filters() || spec.query.content.is_some();
     let mut handed = false;
     let mut stopped = false;
-    // The last item's folder and whether the walk listed it: an index hands over a folder's
-    // items one after another, so this is looked up about once per folder.
-    let mut last: Option<(String, bool)> = None;
     let tree = source(&spec.root, spec.show_hidden, cancel, &mut |rel, entry| {
         handed = true;
         if cancel.load(Ordering::Relaxed) {
             stopped = true;
             return ControlFlow::Break(());
-        }
-        if !walked.listed.is_empty() {
-            let folder = rel.rfind('\\').map_or("", |at| &rel[..at]);
-            let listed = match &last {
-                Some((at, listed)) if at == folder => *listed,
-                _ => {
-                    let listed = walked.listed.contains(folder);
-                    last = Some((folder.to_owned(), listed));
-                    listed
-                }
-            };
-            if listed {
-                return ControlFlow::Continue(());
-            }
         }
         if !filtered || entry_accepted(&spec.query, &entry) {
             found(SearchHit {
@@ -911,70 +770,39 @@ const CANCEL_POLL: Duration = Duration::from_millis(50);
 /// their contents in turn and calls `found`. The listers aren't waited for: once cancelled or
 /// done, this returns even while one is stuck on a folder that never answers (a dead share);
 /// it ends when that listing does.
-///
-/// With `until`, stops there between two folders and returns where it got to (`None`: done,
-/// cancelled or at the cap first).
 fn walk_items(
     fs: &Arc<dyn Fs>,
     spec: &WalkSpec,
     start: Vec<PathBuf>,
     threads: usize,
-    until: Option<Instant>,
     cancel: &Arc<AtomicBool>,
     progress: &Progress,
     found: &mut dyn FnMut(SearchHit),
-) -> Option<Walked> {
+) {
     let filtered = spec.query.has_filters() || spec.query.content.is_some();
     // A NAS's snapshots and recycle bin aren't entered, unless the search is inside one.
     let skip_snapshots = !spec
         .root
         .components()
         .any(|c| crate::index::is_skipped_dir(&c.as_os_str().to_string_lossy().to_lowercase()));
-    // Set when this walk ends (cap reached, cancelled, paused): queued folders aren't listed.
+    // Set when this walk ends (cap reached, cancelled): queued folders aren't listed.
     let stop = Arc::new(AtomicBool::new(false));
     let (work_tx, done_rx) = spawn_listers(fs, &spec.root, threads, &stop, cancel);
-    // Only kept when the walk may pause: what it listed and what it still has to.
-    let mut walked = until.map(|_| Walked {
-        listed: HashSet::new(),
-        pending: Vec::new(),
-    });
-    let mut queued: HashSet<PathBuf> = HashSet::new();
     let mut pending = start.len();
     for dir in start {
-        if walked.is_some() {
-            queued.insert(dir.clone());
-        }
         let _ = work_tx.send(dir);
     }
     'walk: while pending > 0 {
-        let wait = match until {
-            Some(until) => {
-                let left = until.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    stop.store(true, Ordering::Relaxed);
-                    return walked.map(|walked| Walked {
-                        pending: queued.into_iter().collect(),
-                        ..walked
-                    });
-                }
-                left.min(CANCEL_POLL)
-            }
-            None => CANCEL_POLL,
-        };
-        let (rel_dir, listed) = match done_rx.recv_timeout(wait) {
+        let (rel_dir, listed) = match done_rx.recv_timeout(CANCEL_POLL) {
             Ok(done) => done,
             Err(flume::RecvTimeoutError::Timeout) if !cancel.load(Ordering::Relaxed) => continue,
             Err(_) => break,
         };
         pending -= 1;
-        if walked.is_some() {
-            queued.remove(&rel_dir);
-        }
         if cancel.load(Ordering::Relaxed) {
             break;
         }
         let Some(listed) = listed else {
-            // Not counted as listed: an index may have what's inside.
             progress.errors.fetch_add(1, Ordering::Relaxed);
             continue;
         };
@@ -996,9 +824,6 @@ fn walk_items(
                 && !(skip_snapshots && crate::index::is_skipped_dir(&entry.sort_key))
             {
                 pending += 1;
-                if walked.is_some() {
-                    queued.insert(rel_path.clone());
-                }
                 let _ = work_tx.send(rel_path.clone());
             }
             if !filtered || entry_accepted(&spec.query, &entry) {
@@ -1014,12 +839,8 @@ fn walk_items(
                 break 'walk;
             }
         }
-        if let Some(walked) = walked.as_mut() {
-            walked.listed.insert(rel_key(&rel_dir));
-        }
     }
     stop.store(true, Ordering::Relaxed);
-    None
 }
 
 /// What [`spawn_listers`] gives: where folders to list go, and where their listings come back.
@@ -1117,9 +938,10 @@ mod tests {
         )
     }
 
-    /// A real index of what `fs` holds below `root` (no changes since), as a search source.
+    /// A real index of what `fs` holds below `root` (no changes since, children table built as
+    /// the index service builds it), as a search source.
     fn index_of(fs: &FakeFs, root: &str, skip_build_dirs: bool) -> TreeSource {
-        let index = crate::index::Index::build(
+        let mut index = crate::index::Index::build(
             fs,
             &[PathBuf::from(root)],
             2,
@@ -1128,6 +950,7 @@ mod tests {
             &|| {},
             skip_build_dirs,
         );
+        index.index_children();
         let overlay = crate::index::Overlay::default();
         Arc::new(
             move |dir: &Path, show_hidden: bool, cancel: &AtomicBool, found: &mut ItemSink<'_>| {
@@ -1336,9 +1159,8 @@ mod tests {
     }
 
     /// Below a folder an index covers, a search takes the items from the index: nothing is
-    /// listed, and a content search opens only the files that qualify. On a network folder that's
-    /// at once, on a local one once it has walked a while (no time here). Folders no index covers
-    /// are walked.
+    /// listed, and a content search opens only the files that qualify, on a network folder as on
+    /// a local one. Folders no index covers are walked.
     #[test]
     fn indexed_folders_are_not_walked() {
         let fs = FakeFs::new();
@@ -1366,8 +1188,7 @@ mod tests {
             },
         );
         let (sink, rx) = collect();
-        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source))
-            .walking_first(Duration::ZERO);
+        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source));
         let g = svc.start(PathBuf::from(r"\\nas\s"), false, "plan", Clock::default());
         assert_eq!(rels(&settle(&rx, g)), [r"docs\plan.txt"]);
         let g = svc.start(
@@ -1400,109 +1221,22 @@ mod tests {
         assert_eq!(fs.read_dir_calls(), 1, "no index covers it: walked");
     }
 
-    /// A local folder walked before it's time to ask the index is done as without one: the index
-    /// isn't asked.
+    /// An index that can't stand in (not current, its children table not built, not covering the
+    /// folder) answers `None` without handing anything over, and the search walks it all.
     #[test]
-    fn a_quick_walk_never_asks_the_index() {
+    fn without_a_current_index_the_folder_is_walked() {
         let fs = FakeFs::new();
-        fs.insert_dir(r"C:\small", vec![dir("sub"), file("plan.txt")]);
-        fs.insert_dir(r"C:\small\sub", vec![file("plan-b.txt")]);
-        let asked = Arc::new(AtomicU32::new(0));
-        let source = indexed(r"C:\small", vec![], &[], &asked);
-        let (sink, rx) = collect();
-        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source))
-            .walking_first(Duration::from_secs(10));
-        let g = svc.start(PathBuf::from(r"C:\small"), false, "plan", Clock::default());
-        assert_eq!(sorted(&settle(&rx, g)), ["plan.txt", r"sub\plan-b.txt"]);
-        assert_eq!(asked.load(Ordering::SeqCst), 0);
-    }
-
-    /// A local walk that takes longer hands over to the index: what the walk listed stays, the
-    /// index adds the rest without repeating any of it, and inside a folder the index doesn't
-    /// enter (listed by the walk already) the walk goes on where it was.
-    #[test]
-    fn a_slow_walk_hands_over_to_the_index() {
-        let fs = FakeFs::new();
-        fs.insert_dir(
-            r"C:\big",
-            vec![dir("node_modules"), dir("slow"), file("plan.txt")],
-        );
-        fs.insert_dir(
-            r"C:\big\node_modules",
-            vec![dir("sub"), file("plan-lib.js")],
-        );
-        fs.insert_dir(r"C:\big\node_modules\sub", vec![file("plan-deep.js")]);
-        fs.insert_dir(r"C:\big\slow", vec![file("plan-late.txt")]);
-        fs.hang(r"C:\big\slow");
-        let asked = Arc::new(AtomicU32::new(0));
-        let source = indexed(
-            r"C:\big",
-            vec![
-                ("node_modules", dir("node_modules")),
-                ("slow", dir("slow")),
-                ("plan.txt", file("plan.txt")),
-                (r"slow\plan-late.txt", file("plan-late.txt")),
-            ],
-            &["node_modules"],
-            &asked,
-        );
-        let (sink, rx) = collect();
-        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source))
-            .walking_first(Duration::from_millis(50));
-        let g = svc.start(PathBuf::from(r"C:\big"), false, "plan", Clock::default());
-        let r = settle(&rx, g);
-        fs.release_all();
-        assert_eq!(
-            sorted(&r),
-            [
-                r"node_modules\plan-lib.js",
-                r"node_modules\sub\plan-deep.js",
-                "plan.txt",
-                r"slow\plan-late.txt",
-            ]
-        );
-        assert_eq!(asked.load(Ordering::SeqCst), 1);
-        assert_eq!(r.scanned, 7, "every item once");
-    }
-
-    /// An index that can't stand in (not current, not covering the folder) answers `None`, and
-    /// the search walks on from where it was: nothing is missing, nothing comes twice.
-    #[test]
-    fn without_a_current_index_the_walk_goes_on() {
-        let fs = FakeFs::new();
-        fs.insert_dir(r"C:\big", vec![dir("a"), dir("slow"), file("plan.txt")]);
+        fs.insert_dir(r"C:\big", vec![dir("a"), file("plan.txt")]);
         fs.insert_dir(r"C:\big\a", vec![file("plan-a.txt")]);
-        fs.insert_dir(r"C:\big\slow", vec![file("plan-late.txt")]);
         let asked = Arc::new(AtomicU32::new(0));
         let source = indexed(r"C:\elsewhere", vec![], &[], &asked);
         let (sink, rx) = collect();
-        // Asked first: walks it all.
-        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source))
-            .walking_first(Duration::ZERO);
+        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source));
         let g = svc.start(PathBuf::from(r"C:\big"), false, "plan", Clock::default());
-        let all = [r"a\plan-a.txt", "plan.txt", r"slow\plan-late.txt"];
-        assert_eq!(sorted(&settle(&rx, g)), all);
-        assert_eq!(asked.load(Ordering::SeqCst), 1);
-
-        // Asked after walking a while: walks on.
-        let (sink, rx) = collect();
-        let svc = SearchService::with_index(
-            Arc::clone(&fs) as Arc<dyn Fs>,
-            sink,
-            Some(indexed(r"C:\elsewhere", vec![], &[], &asked)),
-        )
-        .walking_first(Duration::from_millis(30));
-        fs.hang(r"C:\big\slow");
-        let g = svc.start(PathBuf::from(r"C:\big"), false, "plan", Clock::default());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while asked.load(Ordering::SeqCst) < 2 {
-            assert!(Instant::now() < deadline, "the index was never asked");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        fs.release_all();
         let r = settle(&rx, g);
-        assert_eq!(sorted(&r), all);
-        assert_eq!(r.scanned, 5, "every item once");
+        assert_eq!(sorted(&r), [r"a\plan-a.txt", "plan.txt"]);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!((fs.read_dir_calls(), r.scanned), (2, 3));
     }
 
     /// Folders the index doesn't enter (build folders, exclusions) are walked on top of what the
@@ -1521,8 +1255,7 @@ mod tests {
             &Arc::new(AtomicU32::new(0)),
         );
         let (sink, rx) = collect();
-        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source))
-            .walking_first(Duration::ZERO);
+        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source));
         let g = svc.start(PathBuf::from(r"\\nas\s"), false, "plan", Clock::default());
         assert_eq!(
             sorted(&settle(&rx, g)),
@@ -1533,9 +1266,9 @@ mod tests {
 
     /// From a real index of the same tree, a search finds exactly what the walk finds: hidden
     /// items only when shown, links listed but not entered, snapshots and the recycle bin not
-    /// entered, build folders (not in the index) walked, and the same filters. Cloud placeholders
-    /// come as placeholders, with the same attribute letters, and a content search never reads
-    /// them: it reads the same files either way.
+    /// entered, build folders (not in the index) walked, and the same filters. Every hit shows the
+    /// attribute letters a walk shows; cloud placeholders come as placeholders, and a content
+    /// search never reads them: it reads the same files either way.
     #[test]
     fn the_index_finds_what_the_walk_finds() {
         let fs = FakeFs::new();
@@ -1565,8 +1298,12 @@ mod tests {
                 when(sized(file("photo-plan.jpg"), 2_000), 1_750_000_000),
                 dir("plan-folder"),
                 // Online-only (OneDrive) and offline (moved to other storage).
-                attrs(sized(file("plan-cloud.txt"), 10), 0x40_0000),
+                attrs(sized(file("plan-cloud.txt"), 10), 0x40_0000 | 0x20),
                 attrs(sized(file("plan-offline.txt"), 10), 0x1000),
+                // Read-only, system, archive, compressed (not shown).
+                attrs(file("plan-ro.txt"), 0x1 | 0x20),
+                attrs(file("plan-sys.dll"), 0x4 | 0x20 | 0x800),
+                attrs(file("plan-all.txt"), 0x1 | 0x2 | 0x4 | 0x20),
             ],
         );
         fs.insert_dir(r"C:\t\docs\plan-folder", vec![file("inner.md")]);
@@ -1607,8 +1344,7 @@ mod tests {
         let (sink, rx) = collect();
         let walk = SearchService::new(Arc::clone(&fs) as Arc<dyn Fs>, sink);
         let (sink, irx) = collect();
-        let index = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source))
-            .walking_first(Duration::ZERO);
+        let index = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source));
         let root = || PathBuf::from(r"C:\t");
         for query in [
             "plan",
@@ -1677,8 +1413,7 @@ mod tests {
             },
         );
         let (sink, rx) = collect();
-        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source))
-            .walking_first(Duration::ZERO);
+        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source));
         let _endless = svc.start(PathBuf::from(r"C:\endless"), false, "f1", Clock::default());
         std::thread::sleep(Duration::from_millis(50));
         let g = svc.start(PathBuf::from(r"C:\next"), false, "plan", Clock::default());
@@ -1732,7 +1467,6 @@ mod tests {
                     &spec,
                     vec![PathBuf::new()],
                     NET_THREADS,
-                    None,
                     &cancel,
                     &Progress::default(),
                     &mut |_| {},

@@ -878,7 +878,8 @@ impl IndexService {
     /// these instead of walking it. `None` when the index can't stand in for a walk, before
     /// anything is handed over: not known to be current (only the saved index so far, the watcher
     /// broke or lost events, a rewalk to catch up still running), cut off at the item limit, no
-    /// index yet, or `dir` not covered. Also `None` when cancelled or when `found` breaks.
+    /// index yet, or `dir` not covered. Also `None` when cancelled or when `found` breaks. Visits
+    /// just `dir`'s subtree (the index's children table), so a small folder costs little.
     pub fn items_under(
         &self,
         dir: &Path,
@@ -891,8 +892,9 @@ impl IndexService {
             return None;
         }
         let index = shared.index.read().clone()?;
-        // Folders past the limit were never listed: they'd look empty.
-        if shared.rules.max_items.is_some_and(|max| index.len() >= max) {
+        // Folders past the limit were never listed: they'd look empty. Without its children
+        // table, going over the whole index could take longer than walking a small folder.
+        if shared.rules.max_items.is_some_and(|max| index.len() >= max) || !index.has_children() {
             return None;
         }
         let overlay = shared.overlay.lock().under(dir);
@@ -1070,7 +1072,11 @@ impl Shared {
         self.set_index(index);
     }
 
-    fn set_index(&self, index: Index) {
+    /// Installs a loaded, built, refreshed or merged index, with the table of each folder's
+    /// children that lets a search visit just a subtree (built here, on the service's thread, so
+    /// no search waits for it).
+    fn set_index(&self, mut index: Index) {
+        index.index_children();
         *self.index.write() = Some(Arc::new(index));
         (self.on_change)();
     }
@@ -2490,8 +2496,7 @@ mod tests {
                 let _ = tx.send(r);
             }),
             Some(source),
-        )
-        .walking_first(Duration::ZERO);
+        );
         let find = |what: &str| {
             let g = search.start(PathBuf::from(r"C:\work"), false, what, Clock::default());
             let r = loop {
@@ -2974,6 +2979,7 @@ mod tests {
             is_dir: false,
             hidden: false,
             cloud: false,
+            attrs: 0,
             size: 1,
             modified: 0,
         };

@@ -66,6 +66,130 @@ const fn is_cloud_file(flags: u8) -> bool {
 const fn cloud_file(entry: &Entry) -> bool {
     matches!(entry.kind, EntryKind::File) && entry.is_cloud_placeholder()
 }
+
+/// `FILE_ATTRIBUTE_READONLY`.
+const ATTR_READONLY: u32 = 0x1;
+/// `FILE_ATTRIBUTE_HIDDEN`.
+const ATTR_HIDDEN: u32 = 0x2;
+/// `FILE_ATTRIBUTE_SYSTEM`.
+const ATTR_SYSTEM: u32 = 0x4;
+/// `FILE_ATTRIBUTE_ARCHIVE`.
+const ATTR_ARCHIVE: u32 = 0x20;
+/// The attributes an index keeps per item, a bit each in its attribute byte: the ones the
+/// Attributes column shows ([`crate::entry::attribute_letters`]).
+const KEPT_ATTRS: [u32; 4] = [ATTR_READONLY, ATTR_HIDDEN, ATTR_SYSTEM, ATTR_ARCHIVE];
+
+/// The attribute byte an index keeps for `attributes` (see [`KEPT_ATTRS`]).
+const fn attr_byte(attributes: u32) -> u8 {
+    let mut byte = 0;
+    let mut bit = 0;
+    while bit < KEPT_ATTRS.len() {
+        if attributes & KEPT_ATTRS[bit] != 0 {
+            byte |= 1 << bit;
+        }
+        bit += 1;
+    }
+    byte
+}
+
+/// The attributes an attribute byte stands for ([`attr_byte`] back).
+const fn attrs_of(byte: u8) -> u32 {
+    let mut attributes = 0;
+    let mut bit = 0;
+    while bit < KEPT_ATTRS.len() {
+        if byte & (1 << bit) != 0 {
+            attributes |= KEPT_ATTRS[bit];
+        }
+        bit += 1;
+    }
+    attributes
+}
+
+/// Each folder's children, so a search visits just a folder's subtree instead of going over the
+/// whole index (#563). Kept beside an installed index ([`Index::index_children`]), never saved:
+/// a `u32` per item, a `u32` per folder that has children, and a bit and a half per item for
+/// finding a folder's place.
+#[derive(Debug, Default)]
+struct Children {
+    /// A bit per node id: the node has children.
+    parents: Vec<u64>,
+    /// Folders with children among the ids before each 64 (where `parents` ranks them).
+    rank: Vec<u32>,
+    /// Where each folder with children has them in `kids`, in id order; one more at the end.
+    starts: Vec<u32>,
+    /// Every child, folder by folder, each folder's in id order (the order they were listed).
+    kids: Vec<u32>,
+    /// The roots' nodes.
+    roots: Vec<u32>,
+}
+
+impl Children {
+    /// The table for `nodes` (parents before children): three passes over them.
+    fn of(nodes: &[Node]) -> Self {
+        let words = nodes.len().div_ceil(64);
+        let mut parents = vec![0u64; words];
+        let mut roots = Vec::new();
+        for (i, node) in nodes.iter().enumerate() {
+            let parent = node.parent() as usize;
+            if node.parent() == NO_PARENT {
+                roots.push(u32::try_from(i).unwrap_or(NO_PARENT));
+            } else if let Some(word) = parents.get_mut(parent / 64) {
+                *word |= 1 << (parent % 64);
+            }
+        }
+        let mut rank = Vec::with_capacity(words);
+        let mut total = 0u32;
+        for word in &parents {
+            rank.push(total);
+            total += word.count_ones();
+        }
+        let mut table = Self {
+            parents,
+            rank,
+            starts: Vec::new(),
+            kids: Vec::new(),
+            roots,
+        };
+        let folders = total as usize;
+        let mut starts = vec![0u32; folders + 1];
+        for node in nodes {
+            if let Some(slot) = table.slot(node.parent()) {
+                starts[slot + 1] += 1;
+            }
+        }
+        for slot in 0..folders {
+            starts[slot + 1] += starts[slot];
+        }
+        let mut next = starts.clone();
+        let mut kids = vec![0u32; starts[folders] as usize];
+        for (i, node) in nodes.iter().enumerate() {
+            if let Some(slot) = table.slot(node.parent()) {
+                kids[next[slot] as usize] = u32::try_from(i).unwrap_or(NO_PARENT);
+                next[slot] += 1;
+            }
+        }
+        table.starts = starts;
+        table.kids = kids;
+        table
+    }
+
+    /// Where folder `id` is among the folders with children, if it has any.
+    fn slot(&self, id: u32) -> Option<usize> {
+        let id = id as usize;
+        let word = *self.parents.get(id / 64)?;
+        let bit = 1u64 << (id % 64);
+        (word & bit != 0)
+            .then(|| self.rank[id / 64] as usize + (word & (bit - 1)).count_ones() as usize)
+    }
+
+    /// The children of node `id` (none for a file or an empty folder).
+    fn of_folder(&self, id: u32) -> &[u32] {
+        let Some(slot) = self.slot(id) else {
+            return &[];
+        };
+        &self.kids[self.starts[slot] as usize..self.starts[slot + 1] as usize]
+    }
+}
 /// Folders never entered: the system recycle bin, restore data and Windows Update staging, and on
 /// NAS shares their snapshots (each a full copy of the share), recycle bins and thumbnail caches
 /// (Synology, QNAP, NetApp, ZFS, snapper and others).
@@ -392,6 +516,8 @@ pub struct IndexHit {
     score: u32,
     /// A cloud placeholder file whose contents aren't on this device.
     cloud: bool,
+    /// The attributes the Attributes column shows ([`attr_byte`]).
+    attrs: u8,
 }
 
 impl IndexHit {
@@ -400,13 +526,15 @@ impl IndexHit {
         self.score
     }
 
-    /// The attributes the index knows for an entry of this hit: whether it's a cloud placeholder
-    /// file ([`Entry::is_cloud_placeholder`]), so nothing reads it by accident.
+    /// The attributes the index knows for an entry of this hit: the ones the Attributes column
+    /// shows, and whether it's a cloud placeholder file ([`Entry::is_cloud_placeholder`]), so
+    /// nothing reads it by accident.
     pub const fn attributes(&self) -> u32 {
+        let attributes = attrs_of(self.attrs);
         if self.cloud {
-            ATTR_RECALL_ON_DATA_ACCESS
+            attributes | ATTR_RECALL_ON_DATA_ACCESS
         } else {
-            0
+            attributes
         }
     }
 
@@ -427,6 +555,7 @@ impl IndexHit {
             highlights,
             score,
             cloud: false,
+            attrs: 0,
         }
     }
 }
@@ -572,6 +701,8 @@ pub struct Index {
     big_sizes: Column<u64>,
     /// Modified time in Unix seconds, 0 if unknown.
     mtimes: Column<u32>,
+    /// The attributes the Attributes column shows, a bit each ([`attr_byte`]).
+    attrs: Column<u8>,
     names: Names,
     /// Where every [`NAME_CHUNK`]-th entry of `names` starts: a query's first pass splits the
     /// pool there ([`Index::match_names`]).
@@ -591,6 +722,8 @@ pub struct Index {
     /// stored once in the pool. Holds just the node id (4 bytes a name; a map keyed by the hash
     /// would take 16). Dropped after the build.
     dedup: Option<hashbrown::HashTable<u32>>,
+    /// Each folder's children, once the index is installed ([`Index::index_children`]).
+    children: Option<Children>,
 }
 
 /// Build progress: items listed so far.
@@ -627,8 +760,8 @@ pub struct IndexedTree {
     pub unindexed: Vec<String>,
 }
 
-/// An item of [`Index::items_under`] as a listing gives it: of the attributes, Hidden and (for a
-/// file) whether it's a cloud placeholder.
+/// An item of [`Index::items_under`] as a listing gives it: the attributes the Attributes column
+/// shows (`attrs`, with Hidden as `hidden` says) and, for a file, whether it's a cloud placeholder.
 fn indexed_entry(
     name: &str,
     kind: EntryKind,
@@ -636,14 +769,207 @@ fn indexed_entry(
     mtime: u32,
     hidden: bool,
     cloud: bool,
+    attrs: u8,
 ) -> Entry {
-    /// `FILE_ATTRIBUTE_HIDDEN`.
-    const HIDDEN: u32 = 0x2;
-    let mut attributes = if hidden { HIDDEN } else { 0 };
+    let mut attributes = attrs_of(attrs) & !ATTR_HIDDEN;
+    if hidden {
+        attributes |= ATTR_HIDDEN;
+    }
     if cloud && kind == EntryKind::File {
         attributes |= ATTR_RECALL_ON_DATA_ACCESS;
     }
     Entry::new(name, kind, size, to_system_time(mtime), attributes)
+}
+
+/// What [`Index::items_under`] keeps while it goes over the nodes below a folder.
+struct Below {
+    /// Changes since the build below the folder, by relative path (lowercase).
+    added: HashMap<String, (String, Seen)>,
+    removed: HashSet<String>,
+    /// Hidden folders left out (lowercase relative paths), so changes recorded inside them are
+    /// left out too.
+    hidden_folders: HashSet<String>,
+    show_hidden: bool,
+    track_hidden: bool,
+    tree: IndexedTree,
+}
+
+/// What [`Below::visit`] made of a node.
+enum Visited {
+    /// Handed over, or left out.
+    Item,
+    /// Handed over, and a folder the index has the contents of: its contents come next.
+    Folder,
+    /// `found` broke.
+    Stop,
+}
+
+impl Below {
+    fn new(dir: &Path, overlay: &Overlay, show_hidden: bool) -> Self {
+        let mut added: HashMap<String, (String, Seen)> = HashMap::new();
+        let mut removed: HashSet<String> = HashSet::new();
+        for (path, (seen, _)) in &overlay.added {
+            if let Some(rel) = rel_components(path, dir).filter(|r| !r.is_empty()) {
+                let rel = rel.join("\\");
+                added.insert(rel.to_lowercase(), (rel, *seen));
+            }
+        }
+        for path in overlay.removed.keys() {
+            if let Some(rel) = rel_components(path, dir) {
+                removed.insert(rel.join("\\").to_lowercase());
+            }
+        }
+        let track_hidden = !show_hidden && !added.is_empty();
+        Self {
+            added,
+            removed,
+            hidden_folders: HashSet::new(),
+            show_hidden,
+            track_hidden,
+            tree: IndexedTree::default(),
+        }
+    }
+
+    /// Hands node `i` of `index`, inside the folder at `parent_rel`, to `found` with the changes
+    /// since the build applied (or leaves it out: removed, or hidden). Leaves its relative path in
+    /// `rel`.
+    fn visit(
+        &mut self,
+        index: &Index,
+        i: usize,
+        parent_rel: &str,
+        rel: &mut String,
+        found: &mut ItemSink<'_>,
+    ) -> Visited {
+        let node = index.nodes[i];
+        let name = index.name(&node);
+        rel.clear();
+        if !parent_rel.is_empty() {
+            rel.push_str(parent_rel);
+            rel.push('\\');
+        }
+        rel.push_str(name);
+        // Lowercase only when there are changes to look up (a path per item otherwise).
+        let lower = if self.added.is_empty() && self.removed.is_empty() {
+            String::new()
+        } else {
+            rel.to_lowercase()
+        };
+        if self.removed.contains(&lower) {
+            return Visited::Item;
+        }
+        let indexed_dir = node.flags() & FLAG_DIR != 0;
+        let mut kind = if node.flags() & FLAG_LINK != 0 {
+            EntryKind::Link {
+                is_dir: indexed_dir,
+            }
+        } else if indexed_dir {
+            EntryKind::Dir
+        } else {
+            EntryKind::File
+        };
+        let changed = if self.added.is_empty() {
+            None
+        } else {
+            self.added.remove(&lower)
+        };
+        let (size, mtime, hidden, cloud, attrs) = match changed {
+            Some((_, seen)) => {
+                // A file replaced by a folder of the same name, or the other way round.
+                if seen.is_dir != indexed_dir {
+                    kind = if seen.is_dir {
+                        EntryKind::Dir
+                    } else {
+                        EntryKind::File
+                    };
+                }
+                (
+                    seen.size,
+                    u32::try_from(seen.modified).unwrap_or(u32::MAX),
+                    seen.hidden,
+                    seen.cloud,
+                    seen.attrs,
+                )
+            }
+            None => (
+                index.size(i),
+                index.mtimes[i],
+                node.flags() & FLAG_HIDDEN != 0,
+                is_cloud_file(node.flags()),
+                index.attrs[i],
+            ),
+        };
+        if hidden && !self.show_hidden {
+            if self.track_hidden && kind != EntryKind::File {
+                self.hidden_folders.insert(rel.to_lowercase());
+            }
+            return Visited::Item;
+        }
+        let mut folder = false;
+        if kind == EntryKind::Dir {
+            if node.flags() & (FLAG_DIR | FLAG_LINK | FLAG_PRUNED) == FLAG_DIR {
+                folder = true;
+            } else if node.flags() & FLAG_PRUNED != 0 && !is_skipped_dir(&name.to_lowercase()) {
+                // Not entered by the index (build folders, exclusions, hidden system folders),
+                // but a walk would find what's inside.
+                self.tree.unindexed.push(rel.clone());
+            }
+        }
+        let entry = indexed_entry(name, kind, size, mtime, hidden, cloud, attrs);
+        if found(rel.as_str(), entry).is_break() {
+            Visited::Stop
+        } else if folder {
+            Visited::Folder
+        } else {
+            Visited::Item
+        }
+    }
+
+    /// Hands over what was recorded since the build and isn't in the index (new items), and
+    /// returns the folders the index doesn't enter.
+    fn fresh(mut self, cancel: &AtomicBool, found: &mut ItemSink<'_>) -> Option<IndexedTree> {
+        let key = |rel: &str| rel.to_lowercase();
+        let mut fresh: Vec<(String, Seen)> =
+            std::mem::take(&mut self.added).into_values().collect();
+        fresh.sort_by(|a, b| a.0.cmp(&b.0));
+        for (rel, seen) in fresh {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let gone_or_hidden = Path::new(&rel).ancestors().skip(1).any(|a| {
+                let a = key(&a.to_string_lossy());
+                self.removed.contains(&a) || self.hidden_folders.contains(&a)
+            });
+            if (seen.hidden && !self.show_hidden) || gone_or_hidden {
+                if seen.is_dir && seen.hidden && self.track_hidden {
+                    self.hidden_folders.insert(key(&rel));
+                }
+                continue;
+            }
+            let name = Path::new(&rel)
+                .file_name()
+                .map_or_default(|n| n.to_string_lossy().into_owned());
+            let kind = if seen.is_dir {
+                EntryKind::Dir
+            } else {
+                EntryKind::File
+            };
+            let mtime = u32::try_from(seen.modified).unwrap_or(u32::MAX);
+            let entry = indexed_entry(
+                &name,
+                kind,
+                seen.size,
+                mtime,
+                seen.hidden,
+                seen.cloud,
+                seen.attrs,
+            );
+            if found(&rel, entry).is_break() {
+                return None;
+            }
+        }
+        Some(self.tree)
+    }
 }
 
 /// One folder's listing during a walk.
@@ -805,12 +1131,13 @@ impl<'a> Reuse<'a> {
             for &c in self.children(was) {
                 let node = old.nodes[c as usize];
                 let i = c as usize;
-                let Some(new) = index.push(
+                let Some(new) = index.push_item(
                     id,
                     old.name(&node),
                     node.flags(),
                     old.size(i),
                     old.mtimes[i],
+                    old.attrs[i],
                 ) else {
                     continue;
                 };
@@ -830,12 +1157,13 @@ impl<'a> Reuse<'a> {
         for &c in kids {
             let c = c as usize;
             let node = old.nodes[c];
-            index.push(
+            index.push_item(
                 id,
                 old.name(&node),
                 node.flags(),
                 old.size(c),
                 old.mtimes[c],
+                old.attrs[c],
             );
         }
         kids.len()
@@ -955,6 +1283,7 @@ impl Index {
             + self.big_ids.heap_capacity() * 4
             + self.big_sizes.heap_capacity() * 8
             + self.mtimes.heap_capacity() * 4
+            + self.attrs.heap_capacity()
             + self.name_marks.heap_capacity() * 4
     }
 
@@ -988,7 +1317,26 @@ impl Index {
         }
     }
 
+    /// [`Self::push_item`] with no attributes but Hidden (from `flags`).
     fn push(&mut self, parent: u32, name: &str, flags: u8, size: u64, mtime: u32) -> Option<u32> {
+        let attrs = if flags & FLAG_HIDDEN != 0 {
+            attr_byte(ATTR_HIDDEN)
+        } else {
+            0
+        };
+        self.push_item(parent, name, flags, size, mtime, attrs)
+    }
+
+    /// Adds an item: its node, size, time and attribute byte ([`attr_byte`]).
+    fn push_item(
+        &mut self,
+        parent: u32,
+        name: &str,
+        flags: u8,
+        size: u64,
+        mtime: u32,
+        attrs: u8,
+    ) -> Option<u32> {
         if self.nodes.len() >= MAX_ITEMS || name.len() > NAME_MAX {
             return None;
         }
@@ -1029,6 +1377,7 @@ impl Index {
         self.nodes.push(Node::new(parent, name_start, flags));
         self.push_size(id, size);
         self.mtimes.push(mtime);
+        self.attrs.push(attrs);
         Some(id)
     }
 
@@ -1341,6 +1690,7 @@ impl Index {
             big_ids: Column::Owned(self.big_ids.to_vec()),
             big_sizes: Column::Owned(self.big_sizes.to_vec()),
             mtimes: Column::Owned(self.mtimes.to_vec()),
+            attrs: Column::Owned(self.attrs.to_vec()),
             name_marks: Column::Owned(self.name_marks.to_vec()),
             name_count: self.name_count,
             names: Names::Owned(self.names.to_string()),
@@ -1349,21 +1699,35 @@ impl Index {
             skipped_build_dirs: self.skipped_build_dirs,
             excluded_hash: self.excluded_hash,
             dedup: None,
+            children: None,
         }
     }
 
+    /// Builds the table of each folder's children, so [`Self::items_under`] visits just a folder's
+    /// subtree and finds the folder without a pass over the whole index. Call it once the index is
+    /// complete and before sharing it, on a background thread (the index service does when it
+    /// installs one): three passes over the nodes.
+    pub fn index_children(&mut self) {
+        self.children = Some(Children::of(&self.nodes));
+    }
+
+    /// Whether [`Self::index_children`] ran.
+    pub const fn has_children(&self) -> bool {
+        self.children.is_some()
+    }
+
     /// Everything the index has below `dir`, at any depth, with `overlay`'s changes applied, handed
-    /// to `found` one item at a time as the pass finds them (nothing is collected first): each
-    /// item's path relative to `dir` and an entry like a listing gives (attributes: only Hidden).
-    /// Without `show_hidden`, hidden items and everything inside hidden folders are left out, as
-    /// a walk leaves them. Folders below that the index doesn't enter are listed in
+    /// to `found` one item at a time as they are found (nothing is collected first): each item's
+    /// path relative to `dir` and an entry like a listing gives (attributes: the ones the
+    /// Attributes column shows, and whether a file is a cloud placeholder). Without
+    /// `show_hidden`, hidden items and everything inside hidden folders are left out, as a walk
+    /// leaves them. Folders below that the index doesn't enter are listed in
     /// [`IndexedTree::unindexed`]. `None` when the index doesn't have `dir`'s contents (not under
     /// a root, a folder it doesn't enter, gone since the build), before anything is handed over;
     /// also when cancelled or when `found` breaks.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one pass over the index, then the changes it lacks"
-    )]
+    ///
+    /// With the children table ([`Self::index_children`]) only `dir`'s subtree is visited, folder
+    /// by folder; without it, one pass goes over every node after `dir`'s.
     pub fn items_under(
         &self,
         dir: &Path,
@@ -1377,162 +1741,64 @@ impl Index {
             return None;
         }
         let top = self.resolve(dir, cancel)?;
-        let key = |rel: &str| rel.to_lowercase();
-        // Changes since the build below `dir`, by relative path (lowercase).
-        let mut added: HashMap<String, (String, Seen)> = HashMap::new();
-        let mut removed: HashSet<String> = HashSet::new();
-        for (path, (seen, _)) in &overlay.added {
-            if let Some(rel) = rel_components(path, dir).filter(|r| !r.is_empty()) {
-                let rel = rel.join("\\");
-                added.insert(key(&rel), (rel, *seen));
-            }
-        }
-        for path in overlay.removed.keys() {
-            if let Some(rel) = rel_components(path, dir) {
-                removed.insert(key(&rel.join("\\")));
-            }
-        }
-        // Hidden folders left out (lowercase relative paths), so changes recorded inside them
-        // are left out too.
-        let mut hidden_folders: HashSet<String> = HashSet::new();
-        let track_hidden = !show_hidden && !added.is_empty();
-        // Folders inside `dir` that are walked into, with their relative path, and a bit per
-        // node id for the cheap "not one of them" (almost every node when `dir` is small).
-        let mut folders: HashMap<u32, String> = HashMap::from([(top, String::new())]);
-        let mut entered = vec![0u64; self.nodes.len().div_ceil(64)];
-        let enter = |entered: &mut [u64], id: u32| {
-            let id = id as usize;
-            if let Some(word) = entered.get_mut(id / 64) {
-                *word |= 1 << (id % 64);
-            }
-        };
-        enter(&mut entered, top);
-        let mut tree = IndexedTree::default();
+        let mut below = Below::new(dir, overlay, show_hidden);
         // The current item's relative path, reused so an item costs no allocation of its own.
         let mut rel = String::new();
-        for (i, node) in self.nodes.iter().enumerate().skip(top as usize + 1) {
-            if i % (64 * 1024) == 0 && cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            let parent = node.parent() as usize;
-            if entered
-                .get(parent / 64)
-                .is_none_or(|word| word & (1 << (parent % 64)) == 0)
-            {
-                continue;
-            }
-            let Some(parent_rel) = folders.get(&node.parent()) else {
-                continue;
-            };
-            let name = self.name(node);
-            rel.clear();
-            if !parent_rel.is_empty() {
-                rel.push_str(parent_rel);
-                rel.push('\\');
-            }
-            rel.push_str(name);
-            // Lowercase only when there are changes to look up (a path per item otherwise).
-            let lower = if added.is_empty() && removed.is_empty() {
-                String::new()
-            } else {
-                key(&rel)
-            };
-            if removed.contains(&lower) {
-                continue;
-            }
-            let indexed_dir = node.flags() & FLAG_DIR != 0;
-            let mut kind = if node.flags() & FLAG_LINK != 0 {
-                EntryKind::Link {
-                    is_dir: indexed_dir,
-                }
-            } else if indexed_dir {
-                EntryKind::Dir
-            } else {
-                EntryKind::File
-            };
-            let changed = if added.is_empty() {
-                None
-            } else {
-                added.remove(&lower)
-            };
-            let (size, mtime, hidden, cloud) = match changed {
-                Some((_, seen)) => {
-                    // A file replaced by a folder of the same name, or the other way round.
-                    if seen.is_dir != indexed_dir {
-                        kind = if seen.is_dir {
-                            EntryKind::Dir
-                        } else {
-                            EntryKind::File
-                        };
+        if let Some(children) = &self.children {
+            // Folders still to go into, with their relative path.
+            let mut folders = vec![(top, String::new())];
+            let mut visited = 0usize;
+            while let Some((folder, folder_rel)) = folders.pop() {
+                for &child in children.of_folder(folder) {
+                    visited += 1;
+                    if visited % (64 * 1024) == 0 && cancel.load(Ordering::Relaxed) {
+                        return None;
                     }
-                    (
-                        seen.size,
-                        u32::try_from(seen.modified).unwrap_or(u32::MAX),
-                        seen.hidden,
-                        seen.cloud,
-                    )
+                    match below.visit(self, child as usize, &folder_rel, &mut rel, found) {
+                        Visited::Stop => return None,
+                        Visited::Folder => folders.push((child, rel.clone())),
+                        Visited::Item => {}
+                    }
                 }
-                None => (
-                    self.size(i),
-                    self.mtimes[i],
-                    node.flags() & FLAG_HIDDEN != 0,
-                    is_cloud_file(node.flags()),
-                ),
+            }
+        } else {
+            // Folders inside `dir` that are gone into, with their relative path, and a bit per
+            // node id for the cheap "not one of them" (almost every node when `dir` is small).
+            let mut folders: HashMap<u32, String> = HashMap::from([(top, String::new())]);
+            let mut entered = vec![0u64; self.nodes.len().div_ceil(64)];
+            let enter = |entered: &mut [u64], id: u32| {
+                let id = id as usize;
+                if let Some(word) = entered.get_mut(id / 64) {
+                    *word |= 1 << (id % 64);
+                }
             };
-            if hidden && !show_hidden {
-                if track_hidden && kind != EntryKind::File {
-                    hidden_folders.insert(key(&rel));
+            enter(&mut entered, top);
+            for (i, node) in self.nodes.iter().enumerate().skip(top as usize + 1) {
+                if i % (64 * 1024) == 0 && cancel.load(Ordering::Relaxed) {
+                    return None;
                 }
-                continue;
-            }
-            let id = u32::try_from(i).ok()?;
-            if kind == EntryKind::Dir {
-                if node.flags() & (FLAG_DIR | FLAG_LINK | FLAG_PRUNED) == FLAG_DIR {
-                    folders.insert(id, rel.clone());
-                    enter(&mut entered, id);
-                } else if node.flags() & FLAG_PRUNED != 0 && !is_skipped_dir(&name.to_lowercase()) {
-                    // Not entered by the index (build folders, exclusions, hidden system
-                    // folders), but a walk would find what's inside.
-                    tree.unindexed.push(rel.clone());
+                let parent = node.parent() as usize;
+                if entered
+                    .get(parent / 64)
+                    .is_none_or(|word| word & (1 << (parent % 64)) == 0)
+                {
+                    continue;
                 }
-            }
-            let entry = indexed_entry(name, kind, size, mtime, hidden, cloud);
-            if found(&rel, entry).is_break() {
-                return None;
+                let Some(parent_rel) = folders.get(&node.parent()) else {
+                    continue;
+                };
+                match below.visit(self, i, parent_rel, &mut rel, found) {
+                    Visited::Stop => return None,
+                    Visited::Folder => {
+                        let id = u32::try_from(i).ok()?;
+                        folders.insert(id, rel.clone());
+                        enter(&mut entered, id);
+                    }
+                    Visited::Item => {}
+                }
             }
         }
-        // Recorded since the build and not in the index: new items.
-        let mut fresh: Vec<(String, Seen)> = added.into_values().collect();
-        fresh.sort_by(|a, b| a.0.cmp(&b.0));
-        for (rel, seen) in fresh {
-            if cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            let gone_or_hidden = Path::new(&rel).ancestors().skip(1).any(|a| {
-                let a = key(&a.to_string_lossy());
-                removed.contains(&a) || hidden_folders.contains(&a)
-            });
-            if (seen.hidden && !show_hidden) || gone_or_hidden {
-                if seen.is_dir && seen.hidden && track_hidden {
-                    hidden_folders.insert(key(&rel));
-                }
-                continue;
-            }
-            let name = Path::new(&rel)
-                .file_name()
-                .map_or_default(|n| n.to_string_lossy().into_owned());
-            let kind = if seen.is_dir {
-                EntryKind::Dir
-            } else {
-                EntryKind::File
-            };
-            let mtime = u32::try_from(seen.modified).unwrap_or(u32::MAX);
-            let entry = indexed_entry(&name, kind, seen.size, mtime, seen.hidden, seen.cloud);
-            if found(&rel, entry).is_break() {
-                return None;
-            }
-        }
-        Some(tree)
+        below.fresh(cancel, found)
     }
 
     /// Sets aside memory for `items` items with `name_bytes` of names (a little over, so a
@@ -1542,6 +1808,7 @@ impl Index {
         self.nodes.owned().reserve_exact(items);
         self.sizes.owned().reserve_exact(items);
         self.mtimes.owned().reserve_exact(items);
+        self.attrs.owned().reserve_exact(items);
         self.names.reserve_exact(name_bytes);
         // About a third of the names on a disk are distinct.
         self.dedup = Some(hashbrown::HashTable::with_capacity(items / 3));
@@ -1556,6 +1823,7 @@ impl Index {
         self.big_ids.shrink_to_fit();
         self.big_sizes.shrink_to_fit();
         self.mtimes.shrink_to_fit();
+        self.attrs.shrink_to_fit();
         self.name_marks.shrink_to_fit();
     }
 
@@ -1599,7 +1867,8 @@ impl Index {
             let mtime = entry
                 .modified
                 .map_or(0, |t| u32::try_from(unix_secs(t)).unwrap_or(u32::MAX));
-            let id = match self.push(parent, &entry.name, flags, size, mtime) {
+            let attrs = attr_byte(entry.attributes);
+            let id = match self.push_item(parent, &entry.name, flags, size, mtime, attrs) {
                 Some(id) if descends_into(entry) && !build_dir && descend(id, entry) => id,
                 Some(id) => {
                     if entry.kind == EntryKind::Dir {
@@ -1687,6 +1956,7 @@ impl Index {
         self.big_ids.owned().truncate(keep);
         self.big_sizes.owned().truncate(keep);
         self.mtimes.owned().truncate(nodes);
+        self.attrs.owned().truncate(nodes);
         self.names.truncate(names);
         self.recount_names();
         // Dedup entries for the removed nodes are no longer valid.
@@ -1717,13 +1987,30 @@ impl Index {
         self.name_count = count;
     }
 
-    /// Node of `dir` (any letter case), if the index has its contents.
+    /// Node of `dir` (any letter case), if the index has its contents. With the children table it
+    /// goes down from the root by name; without, one pass over the nodes up to `dir`'s.
     fn resolve(&self, dir: &Path, cancel: &AtomicBool) -> Option<u32> {
         let (root, rel) = self
             .roots
             .iter()
             .find_map(|r| rel_components(dir, r).map(|rel| (r, rel)))?;
         let root_name = root.to_string_lossy();
+        let entered = |node: &Node| node.flags() & (FLAG_PRUNED | FLAG_LINK) == 0;
+        if let Some(children) = &self.children {
+            let name_of = |id: u32| self.name(&self.nodes[id as usize]);
+            let mut cur = *children
+                .roots
+                .iter()
+                .find(|&&id| name_of(id) == root_name)?;
+            for part in &rel {
+                // The first of that name, as the pass below finds it.
+                cur = *children
+                    .of_folder(cur)
+                    .iter()
+                    .find(|&&id| eq_ignore_case(name_of(id), part))?;
+            }
+            return entered(&self.nodes[cur as usize]).then_some(cur);
+        }
         let mut cur = NO_PARENT;
         let mut depth = 0;
         for (i, node) in self.nodes.iter().enumerate() {
@@ -1748,7 +2035,7 @@ impl Index {
             }
         }
         let node = self.nodes.get(cur as usize)?;
-        (depth == rel.len() && node.flags() & (FLAG_PRUNED | FLAG_LINK) == 0).then_some(cur)
+        (depth == rel.len() && entered(node)).then_some(cur)
     }
 
     /// What the index holds directly inside each folder of `dirs`: (name, is a folder) per entry,
@@ -2016,6 +2303,7 @@ impl Index {
         out.nodes.owned().reserve(self.nodes.len() + added);
         out.sizes.owned().reserve(self.nodes.len() + added);
         out.mtimes.owned().reserve(self.nodes.len() + added);
+        out.attrs.owned().reserve(self.nodes.len() + added);
         // Old id -> new id (NO_PARENT: dropped).
         let mut new_id = vec![NO_PARENT; self.nodes.len()];
         // Old ids on an overlay path -> (root, trie node).
@@ -2050,6 +2338,7 @@ impl Index {
                 (parent, here)
             };
             let (mut flags, mut size, mut mtime) = (node.flags(), self.size(i), self.mtimes[i]);
+            let mut attrs = self.attrs[i];
             let mut name_start = node.name;
             let mut drop_children = false;
             if let Some((r, c)) = here.filter(|&(_, c)| c != 0) {
@@ -2062,6 +2351,7 @@ impl Index {
                         flags = seen_flags(seen, flags);
                         size = seen.size;
                         mtime = u32::try_from(seen.modified).unwrap_or(u32::MAX);
+                        attrs = seen.attrs;
                         drop_children = was_dir && !seen.is_dir;
                         if t.name != name {
                             // Renamed in letter case only.
@@ -2083,6 +2373,7 @@ impl Index {
             out.nodes.push(Node::new(parent, name_start, flags));
             out.push_size(new, size);
             out.mtimes.push(mtime);
+            out.attrs.push(attrs);
             new_id[i] = new;
             if drop_children {
                 barren.insert(id);
@@ -2125,7 +2416,8 @@ impl Index {
                     flags |= FLAG_PRUNED;
                 }
                 let mtime = u32::try_from(seen.modified).unwrap_or(u32::MAX);
-                let Some(new) = out.push(parent, &t.name, flags, seen.size, mtime) else {
+                let Some(new) = out.push_item(parent, &t.name, flags, seen.size, mtime, seen.attrs)
+                else {
                     unplaced.push(t.path.clone());
                     continue;
                 };
@@ -2505,6 +2797,7 @@ impl Index {
                 path,
                 score,
                 cloud: is_cloud_file(node.flags()),
+                attrs: self.attrs[id as usize],
             });
         }
         hits
@@ -2600,7 +2893,9 @@ impl Index {
             buf.extend_from_slice(&v.to_le_bytes());
             flush(&mut buf, &mut w, false)?;
         }
-        flush(&mut buf, &mut w, true)
+        flush(&mut buf, &mut w, true)?;
+        w.align()?;
+        w.put(&self.attrs)
     }
 
     /// Reads from `r` into memory (a copy; used by tests and when mapping fails).
@@ -2623,6 +2918,7 @@ impl Index {
         let mut nodes = Vec::with_capacity(count);
         let mut sizes = Vec::with_capacity(count);
         let mut mtimes = Vec::with_capacity(count);
+        let attrs = bytes[layout.attrs..layout.attrs + count].to_vec();
         for i in 0..count {
             let at = layout.nodes + i * 8;
             nodes.push(Node {
@@ -2650,6 +2946,7 @@ impl Index {
             big_ids: Column::Owned(big_ids),
             big_sizes: Column::Owned(big_sizes),
             mtimes: Column::Owned(mtimes),
+            attrs: Column::Owned(attrs),
             names: Names::Owned(names),
             name_marks: Column::Owned(name_marks),
             name_count: layout.name_count,
@@ -2658,6 +2955,7 @@ impl Index {
             skipped_build_dirs: layout.skipped_build_dirs,
             excluded_hash: layout.excluded_hash,
             dedup: None,
+            children: None,
         })
     }
 
@@ -2714,6 +3012,12 @@ impl Index {
             offset: o,
             len: n,
         };
+        let (m, o, n) = column(layout.attrs);
+        let attrs: Column<u8> = Column::Mapped {
+            map: m,
+            offset: o,
+            len: n,
+        };
         let name_marks: Column<u32> = Column::Mapped {
             map: Arc::clone(&map),
             offset: layout.name_marks,
@@ -2730,6 +3034,7 @@ impl Index {
             big_ids,
             big_sizes,
             mtimes,
+            attrs,
             names,
             name_marks,
             name_count: layout.name_count,
@@ -2738,6 +3043,7 @@ impl Index {
             skipped_build_dirs: layout.skipped_build_dirs,
             excluded_hash: layout.excluded_hash,
             dedup: None,
+            children: None,
         })
     }
 
@@ -3035,6 +3341,7 @@ struct Layout {
     big_ids: usize,
     big_sizes: usize,
     name_marks: usize,
+    attrs: usize,
 }
 
 impl Layout {
@@ -3081,7 +3388,7 @@ impl Layout {
         let name_count = usize::try_from(u64_at(take(8)?)).map_err(|_too_big| bad_format())?;
         let mark_count = usize::try_from(u64_at(take(8)?)).map_err(|_too_big| bad_format())?;
         let align = |pos: &mut usize| *pos = pos.div_ceil(8) * 8;
-        let mut sections = [0usize; 7];
+        let mut sections = [0usize; 8];
         let sizes_of = [
             Some(names_len),
             count.checked_mul(8),
@@ -3090,6 +3397,7 @@ impl Layout {
             big_count.checked_mul(4),
             big_count.checked_mul(8),
             mark_count.checked_mul(4),
+            Some(count),
         ];
         let mut cur = pos;
         for (slot, len) in sections.iter_mut().zip(sizes_of) {
@@ -3122,6 +3430,7 @@ impl Layout {
             big_ids: sections[4],
             big_sizes: sections[5],
             name_marks: sections[6],
+            attrs: sections[7],
         })
     }
 }
@@ -3603,6 +3912,8 @@ pub struct Seen {
     pub hidden: bool,
     /// A cloud placeholder file whose contents aren't on this device.
     pub cloud: bool,
+    /// The attributes the Attributes column shows, as the index keeps them ([`attr_byte`]).
+    pub attrs: u8,
     /// Size in bytes (0 for folders).
     pub size: u64,
     /// Unix seconds, 0 if unknown.
@@ -3617,6 +3928,7 @@ impl Seen {
             is_dir,
             hidden: entry.is_hidden(),
             cloud: cloud_file(entry),
+            attrs: attr_byte(entry.attributes),
             size: if is_dir { 0 } else { entry.size },
             modified: entry.modified.map_or(0, unix_secs),
         }
@@ -3776,8 +4088,8 @@ impl Overlay {
                     .to_le_bytes(),
             )?;
             w.write_all(&bytes)?;
-            // Hidden in the low bit, cloud placeholder in the next (older files only have 0 or 1).
-            let attrs = u8::from(seen.hidden) | (u8::from(seen.cloud) << 1);
+            // Hidden in the low bit, cloud placeholder in the next, the attribute byte above.
+            let attrs = u8::from(seen.hidden) | (u8::from(seen.cloud) << 1) | (seen.attrs << 2);
             w.write_all(&[u8::from(seen.is_dir), attrs])?;
             w.write_all(&seen.size.to_le_bytes())?;
             w.write_all(&seen.modified.to_le_bytes())?;
@@ -3831,6 +4143,7 @@ impl Overlay {
                 is_dir: flags[0] != 0,
                 hidden: flags[1] & 1 != 0,
                 cloud: flags[1] & 2 != 0,
+                attrs: flags[1] >> 2,
                 size: u64_of(r)?,
                 modified: u64_of(r)?,
             };
@@ -4026,6 +4339,7 @@ impl Overlay {
                         .then(|| UNIX_EPOCH + Duration::from_secs(info.modified)),
                     score,
                     cloud: info.cloud,
+                    attrs: info.attrs,
                 },
             ));
         }
@@ -4811,6 +5125,7 @@ mod tests {
             is_dir: false,
             hidden: false,
             cloud: false,
+            attrs: 0,
             size: 7,
             modified: 0,
         };
@@ -5018,6 +5333,261 @@ mod tests {
         assert_eq!(clouds(&merged, &none), after, "changes merged");
     }
 
+    /// What [`Index::items_under`] hands over below `dir`, sorted: each item's relative path with
+    /// what its entry says, and the folders the index doesn't enter.
+    fn under_sorted(
+        index: &Index,
+        dir: &str,
+        overlay: &Overlay,
+        show_hidden: bool,
+    ) -> Option<(Vec<(String, String)>, Vec<String>)> {
+        let mut items = Vec::new();
+        let tree = index.items_under(
+            Path::new(dir),
+            overlay,
+            show_hidden,
+            &AtomicBool::new(false),
+            &mut |rel, e| {
+                let shown = format!(
+                    "{} {:?} {} {:?} {:#x}",
+                    e.name, e.kind, e.size, e.modified, e.attributes
+                );
+                items.push((rel.to_owned(), shown));
+                std::ops::ControlFlow::Continue(())
+            },
+        )?;
+        items.sort();
+        let mut unindexed = tree.unindexed;
+        unindexed.sort();
+        Some((items, unindexed))
+    }
+
+    /// Two copies of `index` (through a save), the second with its children table.
+    fn with_and_without_table(index: &Index) -> (Index, Index) {
+        let mut bytes = Vec::new();
+        index.write_to(&mut bytes).unwrap();
+        let plain = Index::read_from(&mut bytes.as_slice()).unwrap();
+        let mut table = Index::read_from(&mut bytes.as_slice()).unwrap();
+        table.index_children();
+        assert!(table.has_children() && !plain.has_children());
+        (plain, table)
+    }
+
+    /// The children table changes the cost, nothing else: below every folder of generated trees
+    /// (deep and shallow, hidden folders, links, build folders, snapshots), with and without
+    /// changes since the build, in any letter case, and after the changes are merged in, the
+    /// items and the folders not entered are the same through the table as through the full
+    /// pass.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "generates the trees and the changes, then compares every folder"
+    )]
+    fn items_under_through_the_table_equals_the_full_pass() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % u64::try_from(n).unwrap()).unwrap()
+        };
+        let hidden = |e: Entry| Entry {
+            attributes: e.attributes | 0x2,
+            ..e
+        };
+        for round in 0..12 {
+            let fs = FakeFs::new();
+            let root = format!(r"C:\r{round}");
+            let mut queue = vec![root.clone()];
+            let mut dirs = vec![root.clone()];
+            let mut files = Vec::new();
+            while let Some(folder) = queue.pop() {
+                let depth = folder.matches('\\').count();
+                let mut entries = Vec::new();
+                for k in 0..next(7) {
+                    let entry = match next(9) {
+                        0..=2 if depth < 6 => dir(&format!("d{k}")),
+                        3 if depth < 6 => hidden(dir(&format!("h{k}"))),
+                        4 => Entry::new(
+                            &*format!("l{k}"),
+                            EntryKind::Link { is_dir: true },
+                            0,
+                            None,
+                            0,
+                        ),
+                        5 if k == 0 => dir("node_modules"),
+                        5 if k == 1 => dir("#snapshot"),
+                        6 => hidden(file(&format!("f{k}.txt"))),
+                        _ => Entry {
+                            size: u64::try_from(next(1000)).unwrap(),
+                            attributes: [0, 0x1, 0x20, 0x4 | 0x20][next(4)],
+                            ..file(&format!("F{k}.Txt"))
+                        },
+                    };
+                    let path = format!(r"{folder}\{}", entry.name);
+                    if entry.kind == EntryKind::Dir {
+                        queue.push(path.clone());
+                        dirs.push(path);
+                    } else {
+                        files.push(path);
+                    }
+                    entries.push(entry);
+                }
+                fs.insert_dir(&folder, entries);
+            }
+            let built = Index::build(
+                fs.as_ref(),
+                &[PathBuf::from(&root)],
+                2,
+                &AtomicBool::new(false),
+                &BuildProgress::default(),
+                &|| {},
+                true,
+            );
+            let (plain, table) = with_and_without_table(&built);
+            // Changes since: new items (some in new folders, some hidden), changed and removed ones.
+            let mut overlay = Overlay::default();
+            let seen = |is_dir: bool, hidden: bool, size: u64| Seen {
+                is_dir,
+                hidden,
+                cloud: false,
+                attrs: if hidden { 2 } else { 8 },
+                size,
+                modified: 7,
+            };
+            for k in 0..next(8) {
+                let d = &dirs[next(dirs.len())];
+                match next(5) {
+                    0 => overlay.record(
+                        PathBuf::from(format!(r"{d}\new{k}.txt")),
+                        Some(seen(false, false, 3)),
+                    ),
+                    1 => {
+                        overlay.record(
+                            PathBuf::from(format!(r"{d}\nd{k}")),
+                            Some(seen(true, k % 2 == 0, 0)),
+                        );
+                        overlay.record(
+                            PathBuf::from(format!(r"{d}\nd{k}\in.txt")),
+                            Some(seen(false, false, 1)),
+                        );
+                    }
+                    2 if !files.is_empty() => {
+                        let f = &files[next(files.len())];
+                        overlay.record(PathBuf::from(f), Some(seen(false, false, 99)));
+                    }
+                    3 if !files.is_empty() => {
+                        let f = &files[next(files.len())];
+                        overlay.record(PathBuf::from(f), None);
+                    }
+                    _ if dirs.len() > 1 => {
+                        let gone = &dirs[1 + next(dirs.len() - 1)];
+                        overlay.record(PathBuf::from(gone), None);
+                    }
+                    _ => {}
+                }
+            }
+            let none = Overlay::default();
+            let mut asked = dirs.clone();
+            asked.extend(dirs.iter().map(|d| d.to_uppercase()));
+            asked.push(format!(r"{root}\missing"));
+            asked.push(format!(r"{root}\node_modules"));
+            for d in &asked {
+                for show_hidden in [false, true] {
+                    for changes in [&none, &overlay] {
+                        assert_eq!(
+                            under_sorted(&table, d, changes, show_hidden),
+                            under_sorted(&plain, d, changes, show_hidden),
+                            "round {round}, {d}, hidden shown: {show_hidden}"
+                        );
+                    }
+                }
+            }
+            // Built again after merging the changes in.
+            let rules = BuildRules {
+                skip_build_dirs: true,
+                ..BuildRules::default()
+            };
+            let cancel = AtomicBool::new(false);
+            let merged = plain.merged(&overlay, &rules, &cancel).unwrap().index;
+            let (merged_plain, merged_table) = with_and_without_table(&merged);
+            for d in &dirs {
+                for show_hidden in [false, true] {
+                    assert_eq!(
+                        under_sorted(&merged_table, d, &none, show_hidden),
+                        under_sorted(&merged_plain, d, &none, show_hidden),
+                        "merged, round {round}, {d}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Through the table a folder is found by going down from its root by name, under any of the
+    /// index's roots, and only its subtree is visited: the full pass would stop at its first
+    /// check of a cancel set before it starts, the table never gets that far for a small folder.
+    #[test]
+    fn a_folder_is_found_through_the_table() {
+        let fs = FakeFs::new();
+        fs.insert_dir(r"C:\a", vec![dir("deep"), file("top.txt")]);
+        fs.insert_dir(r"C:\a\deep", vec![dir("deeper")]);
+        fs.insert_dir(r"C:\a\deep\deeper", vec![file("x.txt"), file("y.txt")]);
+        fs.insert_dir(r"D:\b", vec![dir("Shallow")]);
+        fs.insert_dir(r"D:\b\Shallow", vec![file("z.txt")]);
+        let built = Index::build(
+            fs.as_ref(),
+            &[PathBuf::from(r"C:\a"), PathBuf::from(r"D:\b")],
+            2,
+            &AtomicBool::new(false),
+            &BuildProgress::default(),
+            &|| {},
+            false,
+        );
+        let (plain, table) = with_and_without_table(&built);
+        let cancelled = AtomicBool::new(true);
+        let names = |index: &Index, dir: &str| {
+            let mut rels = Vec::new();
+            index
+                .items_under(
+                    Path::new(dir),
+                    &Overlay::default(),
+                    false,
+                    &cancelled,
+                    &mut |rel, _| {
+                        rels.push(rel.to_owned());
+                        std::ops::ControlFlow::Continue(())
+                    },
+                )
+                .map(|_| {
+                    rels.sort();
+                    rels
+                })
+        };
+        assert_eq!(
+            names(&table, r"C:\A\DEEP"),
+            Some(vec![
+                "deeper".to_owned(),
+                r"deeper\x.txt".to_owned(),
+                r"deeper\y.txt".to_owned()
+            ])
+        );
+        assert_eq!(
+            names(&table, r"d:\b\shallow"),
+            Some(vec!["z.txt".to_owned()])
+        );
+        assert_eq!(
+            names(&table, r"C:\a\top.txt"),
+            Some(Vec::new()),
+            "a file has no children"
+        );
+        assert_eq!(names(&table, r"C:\a\gone"), None);
+        assert_eq!(
+            names(&plain, r"C:\a\deep"),
+            None,
+            "the pass checks the cancel first"
+        );
+    }
+
     /// Changes go where they belong: an item inside a hidden folder stays hidden with it, a file
     /// replaced by a folder is a folder, and a folder gone since the build has nothing to list.
     /// Folders the index doesn't enter (build folders here) are handed back to be walked;
@@ -5056,6 +5626,7 @@ mod tests {
             is_dir,
             hidden: false,
             cloud: false,
+            attrs: 0,
             size: 0,
             modified: 0,
         };
@@ -5312,6 +5883,7 @@ mod tests {
             is_dir: false,
             hidden: false,
             cloud: false,
+            attrs: 0,
             size: 1,
             modified: 0,
         };
@@ -5837,6 +6409,7 @@ mod tests {
             is_dir: false,
             hidden: false,
             cloud: false,
+            attrs: 0,
             size,
             modified: 0,
         };
@@ -6028,6 +6601,7 @@ mod tests {
             is_dir: false,
             hidden: false,
             cloud: false,
+            attrs: 0,
             size: 1,
             modified: 0,
         });
@@ -6079,6 +6653,7 @@ mod tests {
             is_dir: false,
             hidden: false,
             cloud: false,
+            attrs: 0,
             size: 5,
             modified: 0,
         });
@@ -6110,6 +6685,7 @@ mod tests {
             is_dir: false,
             hidden: false,
             cloud: false,
+            attrs: 0,
             size: 5,
             modified: 0,
         });
@@ -6632,6 +7208,7 @@ mod tests {
             is_dir: false,
             hidden: false,
             cloud: false,
+            attrs: 0,
             size,
             modified: 0,
         };
@@ -6715,6 +7292,7 @@ mod tests {
                 is_dir: false,
                 hidden: false,
                 cloud: false,
+                attrs: 0,
                 size,
                 modified: 0,
             })
@@ -7070,6 +7648,7 @@ mod tests {
             // index_speed's sizes are all small.
             sizes: Column::Owned(index.sizes[..40_000].to_vec()),
             mtimes: Column::Owned(index.mtimes[..40_000].to_vec()),
+            attrs: Column::Owned(index.attrs[..40_000].to_vec()),
             names: Names::Owned(index.names.to_string()),
             name_marks: Column::Owned(index.name_marks.to_vec()),
             name_count: index.name_count,
@@ -7221,6 +7800,7 @@ mod tests {
             is_dir: false,
             hidden: false,
             cloud: false,
+            attrs: 0,
             size: 7,
             modified: 0,
         };
