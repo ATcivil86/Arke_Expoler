@@ -15,6 +15,16 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
 
 - `Cargo.toml` `image` features: only `bmp`, `gif`, `jpeg`, `png`, `rayon`, `tiff` and `webp`,
   as in gpui-pre below.
+- Right-to-left text (`src/direct_write.rs` `DrawGlyphRun`, `StringIndexConverter`,
+  `glyph_utf16_start_indices`): zed-industries/zed#67281 (which supersedes #57237), still open
+  upstream. DirectWrite has already reordered and shaped the run; upstream dropped its
+  `bidiLevel` and `baselineOriginX`, so Arabic, Hebrew and Persian came out reversed. A
+  right-to-left run is now laid out leftwards from its baseline origin, glyphs are sorted left
+  to right, the run width ignores glyph offsets, and UTF-16 positions map to UTF-8 through a
+  table (none for ASCII) because such runs report their clusters in descending order. The
+  PR's tab-advance hunk is left out: 0.3.11 predates the code it changes. Our copy keeps
+  `slice_from_nullable` around DirectWrite's arrays. Drop this once upstream has it; see
+  `LineLayout::split_at` under gpui-pre for the other half. (#277)
 - `src/platform.rs` `Platform::drag_threshold`: reports `SM_CXDRAG` and `SM_CYDRAG` (at 96 DPI, so
   logical pixels) for the drag threshold of gpui-pre (see there). Usually 4 px; GPUI's own was 2 px,
   twice as sensitive as File Explorer.
@@ -192,6 +202,10 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
 
 Zed's GPUI (Apache-2.0), unchanged except for:
 
+- `src/text_system/line_layout.rs` `LineLayout::split_at` (and a test in `line.rs`): from
+  zed-industries/zed#67281, with the right-to-left glyph runs in gpui-pre-windows. It assumed
+  glyph byte indices ascend, but a right-to-left run is in visual order, so splitting such a
+  line could overflow; it now tests each glyph's index. (#277)
 - `Cargo.toml` `image` features: only `bmp`, `gif`, `jpeg`, `png`, `rayon`, `tiff` and `webp`.
   Upstream also enables `dds`, `exr`, `ff`, `hdr`, `ico`, `pnm`, `qoi` and `tga`, which compiled
   decoders (`exr` and `qoi` with their own crates) that Arke never reaches: its thumbnails,
