@@ -50,8 +50,6 @@ fn tree_indent() -> gpui::Pixels {
 fn usage_bar_h() -> gpui::Pixels {
     crate::theme::scaled_px(3.)
 }
-/// Used share above which the usage bar turns red.
-const USAGE_DANGER: f32 = 0.9;
 
 /// Free space shown on a drive row: the text on the right and the used share for the bar.
 struct DriveSpace {
@@ -4887,13 +4885,11 @@ impl Workspace {
         let row = row
             .a11y(gpui::Role::Tab, drag_title.clone())
             .aria_selected(active)
-            // The sidebar's tab titles are only the folder's name: the full path is on hover.
-            .when_some(
-                (!horizontal)
-                    .then(|| Self::tip_of(tab, &pages, cx))
-                    .flatten(),
-                |d, tip| d.aria_description(tip.clone()).tooltip(tooltip_text(tip)),
-            );
+            // A tab's title is only the folder's name (cut off in a narrow tab): the full path is
+            // on hover, in the sidebar and on the strip alike.
+            .when_some(Self::tip_of(tab, &pages, cx), |d, tip| {
+                d.aria_description(tip.clone()).tooltip(tooltip_text(tip))
+            });
         let row = row.on_drag(
             DraggedTab {
                 ix,
@@ -5220,11 +5216,7 @@ fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
                         .h_full()
                         .w(relative(space.used))
                         .rounded(theme::R_FULL)
-                        .bg(if space.used > USAGE_DANGER {
-                            theme::danger()
-                        } else {
-                            theme::text_subtle()
-                        }),
+                        .bg(theme::usage_fill(space.used)),
                 ),
         )
 }

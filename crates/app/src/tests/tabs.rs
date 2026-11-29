@@ -3580,6 +3580,60 @@ fn a_new_home_tab_leaves_the_home_tab_it_came_from(cx: &mut TestAppContext) {
     });
 }
 
+/// #581: clicking Home in the sidebar while a Home tab shows closes nothing, and "+" goes on
+/// appending at the end of the tabs.
+#[gpui::test]
+fn the_sidebar_home_row_closes_no_home_tab(cx: &mut TestAppContext) {
+    use crate::settings::NewTabAction;
+    let (ws, cx) = setup_workspace(cx, folders(&[r"C:\a"]), r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    change(cx, |s| s.new_tab = NewTabAction::Home);
+    let home = t!("home.title").into_owned();
+    ws.update_in(cx, Workspace::open_start_home_for_test);
+    cx.run_until_parked();
+    for _ in 0..2 {
+        cx.simulate_keystrokes("ctrl-t");
+        cx.run_until_parked();
+    }
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    let all_home = vec![home.clone(); 3];
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.active, 2);
+        assert_eq!(ws.tab_titles_for_test(cx), all_home);
+    });
+
+    // On the last Home tab, then on the first: the row shows Home and closes nothing.
+    for tab in [2, 0] {
+        ws.update_in(cx, |ws, window, cx| ws.activate(tab, window, cx));
+        cx.run_until_parked();
+        let row = cx.debug_bounds("open-home").expect("the Home row is drawn");
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        ws.update(cx, |ws, cx| {
+            assert_eq!(ws.active, tab, "the tab stays");
+            assert_eq!(ws.tab_titles_for_test(cx), all_home, "no tab closed");
+            assert_eq!(ws.shown_page_for_test(), Some(home.clone()));
+        });
+    }
+
+    // "+" from the last tab appends at the end.
+    ws.update_in(cx, |ws, window, cx| ws.activate(2, window, cx));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("open-home").expect("the Home row is drawn");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.active, 3, "the new tab is the last one");
+        assert_eq!(ws.tab_titles_for_test(cx), vec![home.clone(); 4]);
+    });
+}
+
 /// #530: each Home tab has its own history. Back in one tab leaves the other on Home.
 #[gpui::test]
 fn back_on_one_home_tab_does_not_touch_the_other(cx: &mut TestAppContext) {

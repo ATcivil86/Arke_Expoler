@@ -424,11 +424,9 @@ impl Workspace {
             .child(crate::assets::tinted(Icon::KfHome, theme::icon(), theme::text()))
             .child(t!("home.title").into_owned())
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                if open {
-                    this.close_home(window, cx);
-                } else {
-                    this.open_home(e.modifiers().control, window, cx);
-                }
+                // Home while it is shown stays: closing it would close the tab that was
+                // opened for it (#581), and File Explorer's Home doesn't toggle either.
+                this.open_home(e.modifiers().control, window, cx);
             }))
             // Middle click opens it in a new tab.
             .on_mouse_down(
