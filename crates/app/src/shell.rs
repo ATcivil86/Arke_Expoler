@@ -18,6 +18,9 @@ pub(crate) use menu_handler::{
 // What platform calls fail with (`platform/error.rs`); [`ShellError`] has the text for it.
 pub(crate) use crate::platform::error::{EjectError, NetError, PlatformError};
 
+// What a drive's disc is (`platform/disc.rs`).
+pub(crate) use crate::platform::disc::DiscMedia;
+
 // The data the platform layer works with (`platform/types.rs`).
 #[cfg(test)]
 pub(crate) use crate::platform::types::Holder;
@@ -219,24 +222,25 @@ pub(crate) fn failure_text(failure: &ItemFailure) -> String {
     .into_owned()
 }
 
-/// The failure report: one item's reason, or "3 items failed: …" with the first few, then what
-/// to do about it.
+/// The failure report: one item's reason, or a summary of several (see [`failures_summary`]),
+/// then what to do about it.
 pub(crate) fn items_failed(failed: &[ItemFailure]) -> String {
-    const SHOWN: usize = 3;
+    items_failed_in(failed, &[])
+}
+
+/// [`items_failed`] for an operation on `roots` (the items the user picked): a failure inside a
+/// picked folder is reported under that folder's name, not the name of the file deep inside it.
+pub(crate) fn items_failed_in(failed: &[ItemFailure], roots: &[PathBuf]) -> String {
     let mut text = match failed {
-        [one] => failure_text(one),
-        many => {
-            let mut list = many
-                .iter()
-                .take(SHOWN)
-                .map(failure_text)
-                .collect::<Vec<_>>()
-                .join(&t!("fail.list_separator"));
-            if many.len() > SHOWN {
-                list.push('…');
-            }
-            tn!("fail.many", many.len(), list = list).into_owned()
+        [one]
+            if !is_internal_name(&one.name())
+                && !roots
+                    .iter()
+                    .any(|r| r != &one.path && arke_core::path::is_same_or_inside(&one.path, r)) =>
+        {
+            failure_text(one)
         }
+        many => failures_summary_text(&failures_summary(many, roots)),
     };
     let any = |reasons: &[FailReason]| failed.iter().any(|f| reasons.contains(&f.reason));
     let hint = if any(&[FailReason::InUse]) {
@@ -256,6 +260,129 @@ pub(crate) fn items_failed(failed: &[ItemFailure]) -> String {
         text.push_str(&hint);
     }
     text
+}
+
+/// Most names a failure summary lists before "and N more".
+const SUMMARY_NAMES: usize = 3;
+
+/// What a batch of failures comes down to, for one readable line.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct FailureSummary {
+    /// How many items failed (every one, including those whose names aren't shown).
+    pub(crate) count: usize,
+    /// The reason most of them share (the first one to appear on a tie).
+    pub(crate) reason: FailReason,
+    /// The system's text for the first failure with that reason.
+    pub(crate) detail: String,
+    /// Names the user knows, at most [`SUMMARY_NAMES`], without repeats.
+    pub(crate) names: Vec<String>,
+    /// Known names left out of `names`.
+    pub(crate) more: usize,
+}
+
+/// Whether `name` is one the user never gave the item: a Recycle Bin storage name (`$R...`,
+/// `$I...`), a temporary file, or a hash (a long run of hex digits, as caches name their files).
+/// These say nothing to the user, so reports leave them out; the log has them.
+pub(crate) fn is_internal_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.len() > 2 && bytes[0] == b'$' && matches!(bytes[1], b'R' | b'I' | b'r' | b'i') {
+        return true;
+    }
+    if name.starts_with("~$")
+        || name.ends_with('~')
+        || name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("tmp"))
+    {
+        return true;
+    }
+    let stem = name.split('.').next().unwrap_or(name);
+    stem.len() >= 12
+        && stem
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() || c == b'-' || c == b'_')
+        && stem.bytes().any(|c| c.is_ascii_digit())
+        && stem.bytes().any(|c| c.is_ascii_alphabetic())
+}
+
+/// Counts `failed`, finds their most common reason and picks the names worth showing. A failure
+/// inside one of `roots` counts under that root's name.
+pub(crate) fn failures_summary(failed: &[ItemFailure], roots: &[PathBuf]) -> FailureSummary {
+    let mut reasons: Vec<(FailReason, usize)> = Vec::new();
+    for f in failed {
+        match reasons.iter_mut().find(|(r, _)| *r == f.reason) {
+            Some((_, n)) => *n += 1,
+            None => reasons.push((f.reason, 1)),
+        }
+    }
+    // The first of the most common: `max_by_key` would take the last on a tie.
+    let reason = reasons
+        .iter()
+        .fold(None::<(FailReason, usize)>, |best, &(r, n)| match best {
+            Some((_, m)) if m >= n => best,
+            _ => Some((r, n)),
+        })
+        .map_or(FailReason::Other, |(r, _)| r);
+    let detail = failed
+        .iter()
+        .find(|f| f.reason == reason && !f.detail.is_empty())
+        .map(|f| f.detail.clone())
+        .unwrap_or_default();
+    let mut known: Vec<String> = Vec::new();
+    for f in failed {
+        let name = roots
+            .iter()
+            .find(|r| arke_core::path::is_same_or_inside(&f.path, r))
+            .map_or_else(
+                || f.name(),
+                |r| {
+                    r.file_name().map_or_else(
+                        || r.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    )
+                },
+            );
+        if !name.is_empty() && !is_internal_name(&name) && !known.contains(&name) {
+            known.push(name);
+        }
+    }
+    let more = known.len().saturating_sub(SUMMARY_NAMES);
+    known.truncate(SUMMARY_NAMES);
+    FailureSummary {
+        count: failed.len(),
+        reason,
+        detail,
+        names: known,
+        more,
+    }
+}
+
+/// "3 items failed: no permission (a.txt, b.txt and 1 more)".
+fn failures_summary_text(summary: &FailureSummary) -> String {
+    let why = match summary.reason {
+        FailReason::InUse => t!("fail.why_in_use").into_owned(),
+        FailReason::AccessDenied => t!("fail.why_denied").into_owned(),
+        FailReason::ReadOnly => t!("fail.why_read_only").into_owned(),
+        FailReason::PathTooLong => t!("fail.why_too_long").into_owned(),
+        FailReason::NoRecycleBin | FailReason::TooBigForBin => t!("fail.why_no_bin").into_owned(),
+        FailReason::BadName | FailReason::BadNameInside => t!("fail.why_bad_name").into_owned(),
+        FailReason::DiskFull => t!("fail.why_disk_full").into_owned(),
+        FailReason::Offline => t!("fail.why_offline").into_owned(),
+        FailReason::Gone => t!("fail.why_gone").into_owned(),
+        FailReason::DriveGone => t!("fail.drive_gone").into_owned(),
+        FailReason::Other if summary.detail.is_empty() => t!("fail.why_other").into_owned(),
+        FailReason::Other => summary.detail.trim_end_matches('.').to_owned(),
+    };
+    let list = if summary.names.is_empty() {
+        why
+    } else {
+        let mut names = summary.names.join(&t!("ops.list_separator"));
+        if summary.more > 0 {
+            names.push_str(&t!("fail.more_items", count = summary.more));
+        }
+        t!("fail.why_names", why = why, names = names).into_owned()
+    };
+    tn!("fail.many", summary.count, list = list).into_owned()
 }
 
 /// "Stopped before the end. “x” was only partly deleted; … 1 item failed: …".
@@ -876,6 +1003,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn is_ejectable(&self, root: &Path) -> bool {
         let _ = root;
         false
+    }
+    /// Whether the drive at `root` is an optical drive holding a blank disc (or no disc, or a
+    /// readable one): a few cheap system calls, asked before opening a drive so a blank disc isn't
+    /// listed for many seconds (#470). Background thread.
+    fn disc_media(&self, root: &Path) -> DiscMedia {
+        let _ = root;
+        DiscMedia::NotOptical
     }
     /// Windows' Format dialog for the drive at `root`, owned by `owner`. Background thread (the
     /// dialog is modal).

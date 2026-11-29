@@ -30,6 +30,7 @@ use crate::workspace::{CloseTab, NewTab, Workspace};
 
 mod a11y_tree;
 mod archive_password;
+mod blank_disc;
 mod click_parity;
 mod column_view;
 mod compress;
@@ -272,6 +273,8 @@ struct FakeShell {
     unblocked: Mutex<Vec<PathBuf>>,
     /// Windows' own Properties window was asked for these items.
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
+    /// Drives holding a blank disc.
+    blank_discs: Mutex<Vec<PathBuf>>,
 }
 
 impl FakeShell {
@@ -975,6 +978,15 @@ impl Shell for FakeShell {
         assert!(!arke_core::fs::is_ui_thread());
         self.revealed.lock().push((path.to_path_buf(), select));
         Ok(())
+    }
+
+    fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {
+        assert!(!arke_core::fs::is_ui_thread());
+        if self.blank_discs.lock().iter().any(|d| d == root) {
+            crate::shell::DiscMedia::Blank
+        } else {
+            crate::shell::DiscMedia::NotOptical
+        }
     }
 
     fn decode_ansi(&self, bytes: &[u8]) -> String {

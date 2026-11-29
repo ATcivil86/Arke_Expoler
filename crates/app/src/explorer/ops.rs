@@ -1930,7 +1930,30 @@ impl Explorer {
         if let (Some(job), Some(op)) = (job, retry.clone()) {
             crate::op_center::OpCenter::set_retry(cx, job, op);
         }
-        self.error = Some(t!("ops.failed", op = t!(verb), error = error).into_owned());
+        // The toast gives a summary in the user's words; the log keeps every item and the
+        // system's text for it.
+        if let ShellError::Items { failed } | ShellError::Stopped { failed, .. } = error {
+            for f in failed {
+                log::warn!(
+                    "{verb} failed: {} ({:?}): {}",
+                    f.path.display(),
+                    f.reason,
+                    f.detail
+                );
+            }
+        }
+        let text = match (error, op) {
+            (
+                ShellError::Items { failed },
+                Some(
+                    FileOp::Delete { paths: roots, .. }
+                    | FileOp::Copy { sources: roots, .. }
+                    | FileOp::Move { sources: roots, .. },
+                ),
+            ) => crate::shell::items_failed_in(failed, roots),
+            _ => error.to_string(),
+        };
+        self.error = Some(t!("ops.failed", op = t!(verb), error = text).into_owned());
         self.error_action = retry.map(|op| super::ErrorAction::RetryOp(Box::new(op)));
     }
 
@@ -2326,10 +2349,82 @@ mod tests {
         let text = items_failed(&many);
         assert!(text.contains("secret.txt") && text.contains("odd.bin") && text.contains("long"));
         assert!(!text.contains("fourth"), "only the first three: {text}");
-        assert!(text.contains('…'), "{text}");
+        assert!(text.contains(&*t!("fail.more_items", count = 1)), "{text}");
         assert!(!text.contains(&*t!("fail.hint_close")), "{text}");
 
         let bin = [failure(r"\\server\share\x.txt", FailReason::NoRecycleBin)];
         assert!(items_failed(&bin).ends_with(&*t!("fail.hint_permanent")));
+    }
+
+    /// Hundreds of failures inside one picked folder read as one line naming that folder and
+    /// the usual reason, never the hashed names of the files inside it (#575).
+    #[test]
+    fn failures_inside_a_folder_read_as_a_summary() {
+        use crate::shell::{failures_summary, items_failed_in};
+        use arke_core::failure::FailReason;
+        let hashed = |i: usize| {
+            failure(
+                &format!(r"C:\u\.cache\models\{i:04}a1b2c3d4e5f60718.bin"),
+                FailReason::AccessDenied,
+            )
+        };
+        let mut failed: Vec<_> = (0..40).map(hashed).collect();
+        failed.push(failure(r"C:\u\.cache\x.txt", FailReason::InUse));
+        let roots = [PathBuf::from(r"C:\u\.cache"), PathBuf::from(r"C:\u\other")];
+        let summary = failures_summary(&failed, &roots);
+        assert_eq!(summary.count, 41);
+        assert_eq!(summary.reason, FailReason::AccessDenied);
+        assert_eq!(summary.names, [".cache"]);
+        assert_eq!(summary.more, 0);
+        let text = items_failed_in(&failed, &roots);
+        assert!(text.contains(".cache") && text.contains("41"), "{text}");
+        assert!(text.contains(&*t!("fail.why_denied")), "{text}");
+        assert!(!text.contains("a1b2c3d4"), "{text}");
+        // Without roots the hashed names are still left out, and the count says how many.
+        let text = items_failed_in(&failed, &[]);
+        assert!(!text.contains("a1b2c3d4") && text.contains("x.txt"), "{text}");
+    }
+
+    /// The names shown are the ones the user knows: at most three, then "and N more"; internal
+    /// names count as failures but are never listed; a tie goes to the reason seen first.
+    #[test]
+    fn failure_summary_names_and_reason() {
+        use crate::shell::{failures_summary, is_internal_name};
+        use arke_core::failure::FailReason;
+        for internal in [
+            "$RABC123.txt",
+            "$I9X8Y7Z.docx",
+            "~$report.docx",
+            "download.tmp",
+            "0f3a9c1d2b4e5678",
+            "9b74c9897bac770ffc029102a200c5de.json",
+        ] {
+            assert!(is_internal_name(internal), "{internal}");
+        }
+        for plain in ["report.docx", "photo 2024.jpg", "20240101.log", "cafe.txt", ".cache"] {
+            assert!(!is_internal_name(plain), "{plain}");
+        }
+        let failed = [
+            failure(r"C:\t\$R1A2B3C.txt", FailReason::InUse),
+            failure(r"C:\t\a.txt", FailReason::AccessDenied),
+            failure(r"C:\t\b.txt", FailReason::AccessDenied),
+            failure(r"C:\t\a.txt", FailReason::AccessDenied),
+            failure(r"C:\t\c.txt", FailReason::InUse),
+            failure(r"C:\t\d.txt", FailReason::Gone),
+            failure(r"C:\t\e.txt", FailReason::Gone),
+        ];
+        let summary = failures_summary(&failed, &[]);
+        assert_eq!(summary.count, 7);
+        // Three denied, two in use, two gone.
+        assert_eq!(summary.reason, FailReason::AccessDenied);
+        let tie = [
+            failure(r"C:\t\p.txt", FailReason::InUse),
+            failure(r"C:\t\q.txt", FailReason::Gone),
+        ];
+        assert_eq!(failures_summary(&tie, &[]).reason, FailReason::InUse);
+        assert_eq!(summary.names, ["a.txt", "b.txt", "c.txt"]);
+        assert_eq!(summary.more, 2);
+        let none = failures_summary(&[], &[]);
+        assert_eq!((none.count, none.more), (0, 0));
     }
 }
