@@ -387,7 +387,7 @@ impl Workspace {
             .child(Self::rail_settings(settings_open, cx))
     }
 
-    /// Home: open (Ctrl: in a new tab), or closed again while it is open.
+    /// Home: open (Ctrl: in a new tab); while it is shown it stays, closing no tab (#581).
     fn rail_home(home_open: bool, cx: &mut Context<Self>) -> AnyElement {
         rail_button(
             "rail-home",
@@ -396,11 +396,7 @@ impl Workspace {
             home_open,
         )
         .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-            if home_open {
-                this.close_home(window, cx);
-            } else {
-                this.open_home(e.modifiers().control, window, cx);
-            }
+            this.open_home(e.modifiers().control, window, cx);
         }))
         .into_any_element()
     }
