@@ -2,9 +2,16 @@
 //! over generated widths.
 //!
 //! The row holds Up, the path bar, the folder's item count or the selection, and the view tools.
-//! As the room shrinks, everything but the path bar gives way first, one step at a time, the way
-//! File Explorer's and Finder's toolbars do; the path bar keeps every level until nothing else is
-//! left to give:
+//! The path bar keeps a share of the row that only the pane's width sets ([`path_bar_width`]),
+//! never the folder shown: what folds depends on the width alone, so at a given width the row
+//! shows the same buttons in a deep folder as in a shallow one, and they don't come and go as
+//! you navigate. The path bar also takes whatever room the rest leaves over. A path too long for
+//! its box collapses levels into "…" inside it (the drive and the current folder stay, the
+//! middle levels go first; see `layout::collapse_crumbs`); a click on the bar's blank end shows
+//! the whole path as text.
+//!
+//! In the room beside that share, the rest gives way one step at a time, the way File
+//! Explorer's and Finder's toolbars do:
 //!
 //! 1. everything: the view switcher, Sort, the item count, synchronized browsing and compare
 //!    (split view), the summary with the total size, every button;
@@ -17,7 +24,8 @@
 //!    rest);
 //! 7. Copy to/Move to the other side drop their labels, then the selection's buttons move into
 //!    "⋯" one at a time, the least used first and Delete last; × goes with the last of them;
-//! 8. with all of that folded, the path bar collapses levels into "…".
+//! 8. with all of that folded, the path bar gives up its share and takes what is left
+//!    ([`RowLayout::squeezed`]).
 //!
 //! "⋯" is one per row: the selection's, or with nothing selected one among the view tools. The
 //! view options button, new folder, paste and the preview and split toggles never fold: the
@@ -26,6 +34,24 @@
 //! pane).
 //!
 //! Text is measured by the caller; this only adds widths up.
+
+/// The path bar's share of the pane row, before [`PATH_BAR_MIN`] and [`PATH_BAR_MAX`] (#528).
+pub(super) const PATH_BAR_SHARE: f32 = 0.4;
+/// The narrowest the path bar's share gets, at 100 % (it scales with the UI): about
+/// "C: › … › a folder" and the blank end to click.
+pub(super) const PATH_BAR_MIN: f32 = 240.;
+/// The widest the path bar's share gets, at 100 %: past it, a wide pane's room goes to the
+/// buttons first (and to the path bar again once they all show).
+pub(super) const PATH_BAR_MAX: f32 = 520.;
+
+/// The width the path bar keeps in a pane row `pane` wide, whatever folder it shows (#528):
+/// [`PATH_BAR_SHARE`] of the row, kept between [`PATH_BAR_MIN`] and [`PATH_BAR_MAX`] (`scale`:
+/// the UI scale, 1 at 100 %). The one place the policy lives: a fixed width is both limits the
+/// same, a plain proportion a minimum of zero and no maximum. Whatever it is, it must not grow
+/// faster than the pane (here 0.4 px a pixel), or a wider pane could fold more.
+pub(super) fn path_bar_width(pane: f32, scale: f32) -> f32 {
+    (pane * PATH_BAR_SHARE).clamp(PATH_BAR_MIN * scale, PATH_BAR_MAX * scale)
+}
 
 /// How the selection's summary reads, longest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -241,7 +267,7 @@ impl Tools {
     }
 }
 
-/// How the pane row is drawn, and whether the path bar has to collapse levels.
+/// How the pane row is drawn, and whether the path bar has to make do with less than its share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RowLayout {
     /// How far the view tools have given way.
@@ -250,9 +276,9 @@ pub(super) struct RowLayout {
     pub(super) in_more: bool,
     /// The selection's layout; `None` with nothing selected.
     pub(super) selection: Option<SelectionLayout>,
-    /// Even everything folded leaves the path bar short of its whole width: it collapses levels.
-    /// The path bar takes this, the one decision, rather than making its own from its slot.
-    pub(super) collapse: bool,
+    /// Even everything folded leaves the path bar short of its share (a very narrow pane): it
+    /// takes what is left, down to just the current folder.
+    pub(super) squeezed: bool,
 }
 
 impl RowLayout {
@@ -318,12 +344,13 @@ impl RowParts {
         (info, view + sort + toggles + more)
     }
 
-    /// Whether `layout` leaves the path bar `path` wide (every level) out of `room`, as the row is
-    /// laid out: in whole pixels, so the info and the view tools may each take up to their width
-    /// rounded up, and the path bar keeps its levels when its slot holds `path` rounded up.
-    pub(super) fn fits(&self, layout: &RowLayout, path: f32, room: f32) -> bool {
+    /// Whether `layout` leaves the path bar its share `path_bar` (see [`path_bar_width`]) out of
+    /// `room`, as the row is laid out: in whole pixels, so the info and the view tools may each
+    /// take up to their width rounded up. The share isn't rounded: it is a minimum, not text, and
+    /// rounding it would let a fraction of a pixel more room fold something.
+    pub(super) fn fits(&self, layout: &RowLayout, path_bar: f32, room: f32) -> bool {
         let (info, tools) = self.widths(layout);
-        info.ceil() + tools.ceil() + path.ceil() <= room
+        info.ceil() + tools.ceil() + path_bar <= room
     }
 
     /// The row with its view tools given way as far as `tools`, and the selection, if any, all
@@ -338,7 +365,7 @@ impl RowParts {
                 Info::Folder { .. } => None,
                 Info::Selection(parts) => Some(parts.everything(in_more)),
             },
-            collapse: false,
+            squeezed: false,
         }
     }
 
@@ -361,11 +388,12 @@ impl RowParts {
     }
 }
 
-/// How the pane row fits: the roomiest layout that leaves the path bar `path` wide (every level)
-/// out of the `room` the path bar, the info and the foldable view tools share, or everything
-/// folded with the path bar collapsing levels when not even that does. A step that folds
-/// something the row doesn't have is as wide as the one before it, so it is never the one taken.
-pub(super) fn row_layout(room: f32, path: f32, parts: &RowParts) -> RowLayout {
+/// How the pane row fits: the roomiest layout that leaves the path bar its share `path_bar`
+/// ([`path_bar_width`]) out of the `room` the path bar, the info and the foldable view tools
+/// share, or everything folded with the path bar squeezed when not even that does. The path
+/// shown isn't an input: the layout is the same in every folder. A step that folds something the
+/// row doesn't have is as wide as the one before it, so it is never the one taken.
+pub(super) fn row_layout(room: f32, path_bar: f32, parts: &RowParts) -> RowLayout {
     let last = parts.at(Tools::TogglesFolded);
     let selection = match &parts.info {
         Info::Folder { .. } => None,
@@ -379,22 +407,23 @@ pub(super) fn row_layout(room: f32, path: f32, parts: &RowParts) -> RowLayout {
         .into_iter()
         .map(|tools| parts.at(tools))
         .chain(selection)
-        .find(|layout| parts.fits(layout, path, room))
+        .find(|layout| parts.fits(layout, path_bar, room))
         .unwrap_or_else(|| RowLayout {
-            collapse: true,
+            squeezed: true,
             ..parts.folded()
         })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use proptest::prelude::*;
 
     use super::*;
 
     /// One selected file in a pane as measured on the machine at 100 %: the summary
-    /// "1 selected · 3 B" and Open, Rename, Cut, Copy and Delete come to 320 px, the path
-    /// `C: › top1 › projects › clients › acme › reports` to 492 px.
+    /// "1 selected · 3 B" and Open, Rename, Cut, Copy and Delete come to 320 px.
     fn measured() -> SelectionParts {
         SelectionParts {
             full: 111.,
@@ -410,7 +439,8 @@ mod tests {
         }
     }
 
-    const PATH: f32 = 492.;
+    /// The path bar's share in most tests below: a pane row 1230 px wide.
+    const SHARE: f32 = 492.;
 
     /// A row with nothing to fold but the selection (no Sort, no view switcher).
     fn selection_only(parts: &SelectionParts) -> RowParts {
@@ -424,11 +454,11 @@ mod tests {
         }
     }
 
-    /// The selection's layout in [`selection_only`]'s row, and whether the path collapses.
-    fn selection_at(room: f32, path: f32, parts: &SelectionParts) -> (SelectionLayout, bool) {
+    /// The selection's layout in [`selection_only`]'s row, and whether the path bar is squeezed.
+    fn selection_at(room: f32, share: f32, parts: &SelectionParts) -> (SelectionLayout, bool) {
         // The view button's 30 px come off the room first.
-        let row = row_layout(room + 30., path, &selection_only(parts));
-        (row.selection.expect("a selection"), row.collapse)
+        let row = row_layout(room + 30., share, &selection_only(parts));
+        (row.selection.expect("a selection"), row.squeezed)
     }
 
     const fn layout(summary: Summary, hidden: usize) -> (SelectionLayout, bool) {
@@ -445,9 +475,9 @@ mod tests {
     #[test]
     fn the_measured_selection_gives_way_in_steps() {
         let parts = measured();
-        let at = |room: f32| selection_at(room, PATH, &parts);
+        let at = |room: f32| selection_at(room, SHARE, &parts);
         assert!((parts.width(&layout(Summary::Full, 0).0) - 320.).abs() < 0.01);
-        // Everything, down to 320 + 492.
+        // Everything, down to 320 + the share.
         assert_eq!(at(1200.), layout(Summary::Full, 0));
         assert_eq!(at(812.), layout(Summary::Full, 0));
         // Then the size goes, then the summary shrinks to the pill: all buttons stay.
@@ -464,13 +494,13 @@ mod tests {
         assert_eq!(at(667.), layout(Summary::Pill, 3));
         assert_eq!(at(666.), layout(Summary::Pill, 4));
         assert_eq!(at(635.), layout(Summary::Pill, 4));
-        // Only "● 1 ⋯": the path still has every level.
+        // Only "● 1 ⋯": the path bar still has its share.
         assert_eq!(at(634.), layout(Summary::Pill, 5));
         assert_eq!(at(552.), layout(Summary::Pill, 5));
-        // Not even that: the path bar collapses.
-        let collapsed = (layout(Summary::Pill, 5).0, true);
-        assert_eq!(at(551.), collapsed);
-        assert_eq!(at(0.), collapsed);
+        // Not even that: the path bar is squeezed.
+        let squeezed = (layout(Summary::Pill, 5).0, true);
+        assert_eq!(at(551.), squeezed);
+        assert_eq!(at(0.), squeezed);
     }
 
     /// #528: 0.10.1 folded every button anywhere between "● 1 ⋯" and everything fitting
@@ -478,7 +508,7 @@ mod tests {
     #[test]
     fn a_moderately_narrow_pane_keeps_its_buttons() {
         let parts = measured();
-        let at = |room: f32| selection_at(room, PATH, &parts).0;
+        let at = |room: f32| selection_at(room, SHARE, &parts).0;
         assert_eq!(at(760.), layout(Summary::Pill, 0).0);
         // Delete, Copy and Cut still there.
         let mid = at(700.);
@@ -488,19 +518,18 @@ mod tests {
     }
 
     /// Widths as the machine measured them are fractional, the row's slots whole pixels: at a
-    /// room of 781, "1 selected" and every button (288.59) next to the path (492.11) would take
-    /// 289 + 492, a hair short of the path, which collapsed a level (#528). The pill steps in
-    /// instead.
+    /// room of 781, "1 selected" and every button (288.59, laid out as 289) next to a share of
+    /// 492.11 would leave the path bar a hair short of it. The pill steps in instead.
     #[test]
-    fn fractional_widths_leave_the_path_its_whole_pixels() {
+    fn fractional_widths_leave_the_path_bar_its_share() {
         let parts = SelectionParts {
             full: 120.4,
             count: 79.592,
             pill: 29.66,
             ..measured()
         };
-        let path = 492.107;
-        let at = |room: f32| selection_at(room, path, &parts);
+        let share = 492.107;
+        let at = |room: f32| selection_at(room, share, &parts);
         assert!((parts.width(&layout(Summary::Count, 0).0) - 288.592).abs() < 0.001);
         assert!((parts.width(&layout(Summary::Pill, 0).0) - 238.66).abs() < 0.001);
         assert_eq!(at(781.), layout(Summary::Pill, 0));
@@ -556,7 +585,7 @@ mod tests {
             more: 30.,
             info: Info::Selection(measured()),
         };
-        let at = |room: f32| row_layout(room, PATH, &parts);
+        let at = |room: f32| row_layout(room, SHARE, &parts);
         // 320 + 114 + 46 + 492.
         let all = at(972.);
         assert_eq!(all, parts.everything());
@@ -576,12 +605,12 @@ mod tests {
         // Then the selection's summary.
         let count = at(883.).selection.expect("a selection");
         assert_eq!((count.summary, count.hidden), (Summary::Count, 0));
-        // The path collapses last, with everything folded.
+        // The path bar's share goes last, with everything folded.
         let last = at(100.);
         assert_eq!(
             last,
             RowLayout {
-                collapse: true,
+                squeezed: true,
                 ..parts.folded()
             }
         );
@@ -602,7 +631,7 @@ mod tests {
                 rest: 150.,
             },
         };
-        let at = |room: f32| row_layout(room, PATH, &parts);
+        let at = |room: f32| row_layout(room, SHARE, &parts);
         // 150 + 114 + 46 + 492.
         assert_eq!(at(802.), parts.everything());
         let compact = at(801.);
@@ -610,21 +639,20 @@ mod tests {
         // 150 + 42 + 46 + 492 = 730; with "⋯" for Sort: 150 + 42 + 30 + 492 = 714.
         assert_eq!(at(730.), compact);
         let sort = at(729.);
-        assert!(sort.sort_folded() && sort.tools_more() && !sort.collapse);
+        assert!(sort.sort_folded() && sort.tools_more() && !sort.squeezed);
         assert_eq!(at(714.), sort);
-        assert!(at(713.).collapse);
+        assert!(at(713.).squeezed);
         // While searching there is no Sort, and nothing to fold after the switcher.
         let searching = RowParts { sort: 0., ..parts };
-        let at = |room: f32| row_layout(room, PATH, &searching);
-        assert!(!at(684.).collapse && !at(684.).tools_more());
-        assert!(at(683.).collapse && !at(683.).tools_more());
+        let at = |room: f32| row_layout(room, SHARE, &searching);
+        assert!(!at(684.).squeezed && !at(684.).tools_more());
+        assert!(at(683.).squeezed && !at(683.).tools_more());
     }
 
-    /// #474: the two rows from the machine's log that left the path bar a level short. The room
-    /// was exactly the path (532.6, 533 in whole pixels), the info and the view tools: that fits,
-    /// and the path bar takes this decision instead of making its own.
+    /// #474: two rows from the machine's log, with the share as wide as the path was then
+    /// (532.6). A room of exactly the share, the info (in whole pixels) and the view tools fits.
     #[test]
-    fn a_room_that_fits_exactly_keeps_the_whole_path() {
+    fn a_room_that_fits_exactly_keeps_the_share() {
         let tools = |info| RowParts {
             switcher: 114.,
             view: 42.,
@@ -633,37 +661,37 @@ mod tests {
             more: 30.,
             info,
         };
-        // 1251 px, nothing selected: 533 + 165 + 114 + 46.
+        // 1251 px, nothing selected: 532.6 + 165 + 114 + 46.
         let parts = tools(Info::Folder {
             count: 0.,
             rest: 165.,
         });
         let row = row_layout(858., 532.6, &parts);
         assert_eq!(row, parts.everything());
-        assert!(!row.collapse);
+        assert!(!row.squeezed);
         assert!(!row_layout(857., 532.6, &parts).switcher());
-        // 1360 px, one item selected: Sort in "⋯", the selection 391.4 wide, the view button 42.
+        // 1360 px, one item selected: Sort in "⋯", the selection 391.4 wide (392 laid out), the
+        // view button 42.
         let parts = tools(Info::Selection(SelectionParts {
             full: 152.4,
             ..measured()
         }));
         let row = row_layout(967., 532.6, &parts);
         assert!(
-            !row.collapse && !row.switcher() && row.sort_folded(),
+            !row.squeezed && !row.switcher() && row.sort_folded(),
             "{row:?}"
         );
         let selection = row.selection.expect("a selection");
         assert_eq!((selection.summary, selection.hidden), (Summary::Full, 0));
-        assert!((parts.widths(&row).0.ceil() + 42. + 533. - 967.).abs() < 0.01);
+        assert!((parts.widths(&row).0.ceil() - 392.).abs() < 0.01);
     }
 
-    /// #474: a split tab's last pane at about 1500 px, nothing selected, the path as logged on the
-    /// machine (532.6). Token widths: the view options button 42, Sort 42 and a gap, "⋯" 26 and
-    /// a gap, synchronized browsing and compare 28 each, 4 apart, and a gap; new folder 28. "2
-    /// items" taken as 46 px and its gap. Sort goes first, then the count, then the toggles,
-    /// and only then the path.
+    /// #474: a split tab's last pane at about 1500 px, nothing selected, a share of 532.6. Token
+    /// widths: the view options button 42, Sort 42 and a gap, "⋯" 26 and a gap, synchronized
+    /// browsing and compare 28 each, 4 apart, and a gap; new folder 28. "2 items" taken as 46 px
+    /// and its gap. Sort goes first, then the count, then the toggles, and only then the share.
     #[test]
-    fn a_split_pane_folds_its_count_and_toggles_before_the_path() {
+    fn a_split_pane_folds_its_count_and_toggles_before_the_share() {
         let parts = RowParts {
             switcher: 42.,
             view: 42.,
@@ -676,21 +704,86 @@ mod tests {
             },
         };
         let at = |room: f32| row_layout(room, 532.6, &parts);
-        // 78 + 42 + 46 + 64 + 533 (no switcher in a split pane: the view button all along).
+        // 78 + 42 + 46 + 64 + 532.6 (no switcher in a split pane: the view button all along).
         assert_eq!(at(763.), parts.at(Tools::All));
-        // Sort into "⋯": 78 + 42 + 64 + 30 + 533.
+        // Sort into "⋯": 78 + 42 + 64 + 30 + 532.6.
         assert_eq!(at(762.), parts.at(Tools::SortFolded));
         assert_eq!(at(747.), parts.at(Tools::SortFolded));
-        // The count goes: 28 + 136 + 533.
+        // The count goes: 28 + 136 + 532.6.
         assert_eq!(at(746.), parts.at(Tools::CountHidden));
         assert_eq!(at(697.), parts.at(Tools::CountHidden));
-        // The toggles into "⋯": 28 + 42 + 30 + 533.
+        // The toggles into "⋯": 28 + 42 + 30 + 532.6.
         assert_eq!(at(696.), parts.at(Tools::TogglesFolded));
         assert_eq!(at(633.), parts.at(Tools::TogglesFolded));
         assert!(at(633.).tools_more() && at(633.).selection.is_none());
-        // Only now the path.
+        // Only now the share.
         let last = at(632.);
-        assert!(last.collapse && last.toggles_folded() && last.count_hidden());
+        assert!(last.squeezed && last.toggles_folded() && last.count_hidden());
+    }
+
+    /// The path bar's share: 40 % of the pane row, between 240 and 520 px at 100 %, scaled with
+    /// the UI.
+    #[test]
+    fn the_path_bar_takes_its_share_of_the_pane() {
+        for (pane, scale, share) in [
+            (1000., 1., 400.),
+            (712., 1., 284.8),
+            (400., 1., 240.),
+            (2400., 1., 520.),
+            (400., 1.5, 360.),
+            (2400., 1.5, 780.),
+        ] {
+            let got = path_bar_width(pane, scale);
+            assert!((got - share).abs() < 0.01, "{pane} at {scale}: {got}");
+        }
+    }
+
+    /// #528, as reported at 100 % in a window about 960 px wide, the sidebar at its 248 px: the
+    /// pane 712 px wide, of which the path bar, the info and the view tools share about 563 (Up,
+    /// the padding, the divider and the preview and split toggles take the rest). One file
+    /// selected in `D:\Transfer\Programs\Word\Macros`, whose path takes about 441 px whole.
+    ///
+    /// Before, the row had to leave the path all of that: 122 px were left, room for "● 1 ⋯"
+    /// (60) and the view button (42) and nothing else, every button in "⋯", and with nothing
+    /// selected the path collapsed anyway. Now the path bar keeps its share of the pane (284.8),
+    /// and the 278 px beside it hold Cut, Copy and Delete, in this folder as in any other.
+    #[test]
+    fn a_960_px_window_keeps_the_buttons_in_a_deep_folder() {
+        let parts = RowParts {
+            switcher: 114.,
+            view: 42.,
+            sort: 46.,
+            toggles: 0.,
+            more: 30.,
+            info: Info::Selection(measured()),
+        };
+        let share = path_bar_width(712., 1.);
+        let row = row_layout(563., share, &parts);
+        assert!(
+            !row.squeezed && !row.switcher() && row.sort_folded(),
+            "{row:?}"
+        );
+        let selection = row.selection.expect("a selection");
+        assert_eq!((selection.summary, selection.hidden), (Summary::Pill, 2));
+        assert!(
+            (2..5).all(|ix| selection.shows(ix)),
+            "Cut, Copy and Delete: {selection:?}"
+        );
+        // The rule before: the whole path's 441 px in place of the share.
+        let before = row_layout(563., 441., &parts);
+        assert!(
+            !before.squeezed && before.selection.is_some_and(|s| s.folded()),
+            "{before:?}"
+        );
+        // Nothing selected: everything shows (the item count and new folder, 78 px).
+        let folder = RowParts {
+            info: Info::Folder {
+                count: 50.,
+                rest: 28.,
+            },
+            ..parts
+        };
+        assert_eq!(row_layout(563., share, &folder), folder.everything());
     }
 
     prop_compose! {
@@ -773,7 +866,7 @@ mod tests {
     /// The row's layout one step roomier than `layout`, if there is one.
     fn roomier(parts: &RowParts, layout: RowLayout) -> Option<RowLayout> {
         let base = RowLayout {
-            collapse: false,
+            squeezed: false,
             ..layout
         };
         if let (Info::Selection(selection), Some(at)) = (&parts.info, base.selection)
@@ -801,33 +894,62 @@ mod tests {
         }
     }
 
+    /// The path bar's room outside its crumbs, at 100 %: its padding, the leading and trailing ›
+    /// and the blank end (`Explorer::path_chrome`).
+    const CHROME: f32 = 88.;
+    /// The collapsed "…" with its ›.
+    const MORE: f32 = 42.;
+
+    /// The widths of a path's crumbs, each with the › before it, `depth` levels deep.
+    fn crumbs(depth: Range<usize>) -> impl Strategy<Value = Vec<f32>> {
+        prop::collection::vec(24_f32..200., depth)
+    }
+
+    /// The pane row as `Explorer::row_layout` and the path bar draw it for `room` in a pane row
+    /// `pane` wide, with a path whose crumbs are `levels` wide: the layout, the path bar's box
+    /// beside the rest, and the levels that collapse into "…" in that box.
+    fn drawn(
+        room: f32,
+        pane: f32,
+        parts: &RowParts,
+        levels: &[f32],
+    ) -> (RowLayout, f32, Option<Range<usize>>) {
+        let layout = row_layout(room, path_bar_width(pane, 1.), parts);
+        let (info, tools) = parts.widths(&layout);
+        let slot = room - info.ceil() - tools.ceil();
+        let widths: Vec<gpui::Pixels> = levels.iter().map(|w| gpui::px(*w)).collect();
+        let hidden =
+            super::super::layout::collapse_crumbs(&widths, gpui::px(slot - CHROME), gpui::px(MORE));
+        (layout, slot, hidden)
+    }
+
     proptest! {
-        /// Room for the full path and every button: nothing folds.
+        /// Room for the share and every button: nothing folds.
         #[test]
         fn everything_fits_untouched(
             parts in row(),
-            path in 40_f32..900.,
+            share in 40_f32..900.,
             spare in 0_f32..400.,
         ) {
             let all = parts.everything();
             let (info, tools) = parts.widths(&all);
-            let room = info.ceil() + tools.ceil() + path.ceil() + spare;
-            prop_assert_eq!(row_layout(room, path, &parts), all);
+            let room = info.ceil() + tools.ceil() + share + spare;
+            prop_assert_eq!(row_layout(room, share, &parts), all);
         }
 
         /// More room never folds anything more, shortens the summary further, drops the labels
-        /// or collapses the path.
+        /// or squeezes the path bar.
         #[test]
         fn more_room_never_gives_way_more(
             parts in row(),
-            path in 40_f32..900.,
+            share in 40_f32..900.,
             room in 0_f32..1600.,
             more_room in 0_f32..800.,
         ) {
-            let narrow = row_layout(room, path, &parts);
-            let wide = row_layout(room + more_room, path, &parts);
+            let narrow = row_layout(room, share, &parts);
+            let wide = row_layout(room + more_room, share, &parts);
             prop_assert!(wide.tools <= narrow.tools, "{:?} vs {:?}", wide, narrow);
-            prop_assert!(wide.collapse <= narrow.collapse, "{:?} vs {:?}", wide, narrow);
+            prop_assert!(wide.squeezed <= narrow.squeezed, "{:?} vs {:?}", wide, narrow);
             if let (Some(w), Some(n)) = (wide.selection, narrow.selection) {
                 prop_assert!(w.hidden <= n.hidden, "{:?} vs {:?}", wide, narrow);
                 prop_assert!(w.summary <= n.summary, "{:?} vs {:?}", wide, narrow);
@@ -835,17 +957,83 @@ mod tests {
             }
         }
 
-        /// While anything that folds is still drawn, the path keeps every level: collapsed, the
+        /// #528: a wider pane never folds more either. Its room grows with it pixel for pixel
+        /// (Up, the padding and the toggles that never fold stay as wide), the path bar's share by
+        /// at most 0.4 px a pixel.
+        #[test]
+        fn a_wider_pane_never_folds_more(
+            parts in row(),
+            pane in 0_u16..2400,
+            wider in 0_u16..800,
+            fixed in 0_u16..300,
+            scale in 1_f32..2.,
+        ) {
+            let at = |pane: u16| {
+                let room = f32::from(pane.saturating_sub(fixed));
+                row_layout(room, path_bar_width(f32::from(pane), scale), &parts)
+            };
+            let narrow = at(pane);
+            let wide = at(pane + wider);
+            prop_assert!(wide.tools <= narrow.tools, "{:?} vs {:?}", wide, narrow);
+            prop_assert!(wide.squeezed <= narrow.squeezed, "{:?} vs {:?}", wide, narrow);
+            if let (Some(w), Some(n)) = (wide.selection, narrow.selection) {
+                prop_assert!(w.hidden <= n.hidden, "{:?} vs {:?}", wide, narrow);
+                prop_assert!(w.summary <= n.summary, "{:?} vs {:?}", wide, narrow);
+                prop_assert!(w.labels >= n.labels, "{:?} vs {:?}", wide, narrow);
+            }
+        }
+
+        /// #528: at a given width the row is the same in every folder, a deep one or a shallow
+        /// one: the path only collapses levels in the box it gets beside the rest, which is never
+        /// less than the share while anything is drawn there. The levels it keeps fit the box,
+        /// unless not even "… › the current folder" does (that one is cut short instead).
+        #[test]
+        fn the_row_is_the_same_in_every_folder(
+            parts in row(),
+            pane in 200_f32..2400.,
+            room in 0_u16..1600,
+            shallow in crumbs(1..3),
+            deep in crumbs(3..16),
+        ) {
+            let room = f32::from(room);
+            let (layout, slot, kept_whole) = drawn(room, pane, &parts, &shallow);
+            let (deep_layout, deep_slot, hidden) = drawn(room, pane, &parts, &deep);
+            prop_assert_eq!(layout, deep_layout);
+            prop_assert_eq!(slot.to_bits(), deep_slot.to_bits());
+            prop_assert!(kept_whole.is_none(), "two levels never collapse: {:?}", kept_whole);
+            if !layout.squeezed {
+                let share = path_bar_width(pane, 1.);
+                // A hair under it from adding fractions up.
+                prop_assert!(slot >= share - 0.001, "box {} for {}: {:?}", slot, share, layout);
+            }
+            let avail = slot - CHROME;
+            let total: f32 = deep.iter().sum();
+            match hidden {
+                None => {
+                    prop_assert!(total <= avail, "{} levels: {} in {}", deep.len(), total, avail);
+                }
+                Some(hidden) => {
+                    let kept = total - deep[hidden.clone()].iter().sum::<f32>() + MORE;
+                    let last_only = hidden == (0..deep.len() - 1);
+                    prop_assert!(
+                        kept <= avail + 0.01 || last_only,
+                        "{:?} of {} levels: {} in {}", hidden, deep.len(), kept, avail
+                    );
+                }
+            }
+        }
+
+        /// While anything that folds is still drawn, the path bar keeps its share: squeezed, the
         /// switcher is gone, Sort and the toggles are in "⋯", the item count is left out, and
         /// the selection is "● 3 ⋯".
         #[test]
-        fn the_path_collapses_last(
+        fn the_share_goes_last(
             parts in row(),
-            path in 40_f32..900.,
+            share in 40_f32..900.,
             room in 0_f32..1600.,
         ) {
-            let layout = row_layout(room, path, &parts);
-            if layout.collapse {
+            let layout = row_layout(room, share, &parts);
+            if layout.squeezed {
                 prop_assert_eq!(layout.tools, Tools::TogglesFolded);
                 prop_assert_eq!(layout.tools_folded(), parts.sort > 0. || parts.toggles > 0.);
                 if let Some(selection) = layout.selection {
@@ -861,10 +1049,10 @@ mod tests {
         #[test]
         fn folding_follows_the_order(
             parts in row(),
-            path in 40_f32..900.,
+            share in 40_f32..900.,
             room in 0_f32..1600.,
         ) {
-            let layout = row_layout(room, path, &parts);
+            let layout = row_layout(room, share, &parts);
             // The view tools' own order is the order of [`Tools`]: a step keeps the ones before
             // it. What "⋯" holds of them is what the row has of the steps taken.
             let held = (layout.sort_folded() && parts.sort > 0.)
@@ -888,10 +1076,10 @@ mod tests {
         #[test]
         fn more_shows_with_what_is_in_it(
             parts in row(),
-            path in 40_f32..900.,
+            share in 40_f32..900.,
             room in 0_f32..1600.,
         ) {
-            let layout = row_layout(room, path, &parts);
+            let layout = row_layout(room, share, &parts);
             if let Some(selection) = layout.selection {
                 let hidden = (0..selection.buttons).filter(|&ix| !selection.shows(ix)).count();
                 prop_assert_eq!(selection.more(), hidden > 0 || layout.tools_folded());
@@ -906,58 +1094,56 @@ mod tests {
             }
         }
 
-        /// The layout fits whenever one does (everything folded is the narrowest); when none
-        /// does it is everything folded with the path collapsing.
+        /// Nothing overflows: the layout fits whenever one does (everything folded is the
+        /// narrowest); when none does it is everything folded with the path bar squeezed.
         #[test]
         fn the_layout_fits_the_room(
             parts in row(),
-            path in 40_f32..900.,
+            share in 40_f32..900.,
             room in 0_f32..1600.,
         ) {
-            let layout = row_layout(room, path, &parts);
-            if parts.fits(&parts.folded(), path, room) {
-                prop_assert!(!layout.collapse, "{:?}", layout);
-                prop_assert!(parts.fits(&layout, path, room), "{:?}", layout);
+            let layout = row_layout(room, share, &parts);
+            if parts.fits(&parts.folded(), share, room) {
+                prop_assert!(!layout.squeezed, "{:?}", layout);
+                prop_assert!(parts.fits(&layout, share, room), "{:?}", layout);
             } else {
-                prop_assert_eq!(layout, RowLayout { collapse: true, ..parts.folded() });
+                prop_assert_eq!(layout, RowLayout { squeezed: true, ..parts.folded() });
             }
         }
 
-        /// The path bar collapses levels exactly when the row can't fit it whole even with
-        /// everything else folded: [`RowLayout::collapse`] is the one decision, and the path bar
-        /// takes it rather than deciding from its slot on its own.
+        /// The path bar is squeezed exactly when the row can't leave it its share even with
+        /// everything else folded, and a room that holds the layout exactly isn't squeezed.
         #[test]
-        fn the_path_bar_collapses_exactly_when_nothing_fits(
+        fn squeezed_exactly_when_nothing_fits(
             parts in row(),
-            path in 40_f32..900.,
+            share in 40_f32..900.,
             room in 0_u16..1600,
         ) {
             let room = f32::from(room);
-            let layout = row_layout(room, path, &parts);
-            prop_assert_eq!(layout.collapse, !parts.fits(&parts.folded(), path, room));
-            // At a room that holds the layout exactly, the path is still whole.
-            if !layout.collapse {
+            let layout = row_layout(room, share, &parts);
+            prop_assert_eq!(layout.squeezed, !parts.fits(&parts.folded(), share, room));
+            if !layout.squeezed {
                 let (info, tools) = parts.widths(&layout);
-                let exact = info.ceil() + tools.ceil() + path.ceil();
-                prop_assert!(!row_layout(exact, path, &parts).collapse);
+                let exact = info.ceil() + tools.ceil() + share;
+                prop_assert!(!row_layout(exact, share, &parts).squeezed);
             }
         }
 
         /// Laid out in whole pixels, the info and the view tools take up to their widths rounded
-        /// up out of a whole-pixel room, and whatever is left must hold the path's (fractional)
-        /// width whenever the layout keeps every level.
+        /// up out of a whole-pixel room, and whatever is left holds the share unless squeezed.
         #[test]
-        fn the_path_keeps_its_levels_in_whole_pixels(
+        fn the_path_bar_keeps_its_share_in_whole_pixels(
             parts in row(),
-            path in 40_f32..900.,
+            share in 40_f32..900.,
             room in 0_u16..1600,
         ) {
             let room = f32::from(room);
-            let layout = row_layout(room, path, &parts);
-            if !layout.collapse {
+            let layout = row_layout(room, share, &parts);
+            if !layout.squeezed {
                 let (info, tools) = parts.widths(&layout);
                 let slot = room - info.ceil() - tools.ceil();
-                prop_assert!(slot >= path, "slot {} for {}: {:?}", slot, path, layout);
+                // A hair under it from adding fractions up.
+                prop_assert!(slot >= share - 0.001, "slot {} for {}: {:?}", slot, share, layout);
             }
         }
 
@@ -965,12 +1151,12 @@ mod tests {
         #[test]
         fn nothing_gives_way_needlessly(
             parts in row(),
-            path in 40_f32..900.,
+            share in 40_f32..900.,
             room in 0_f32..1600.,
         ) {
-            let layout = row_layout(room, path, &parts);
+            let layout = row_layout(room, share, &parts);
             if let Some(roomier) = roomier(&parts, layout) {
-                prop_assert!(!parts.fits(&roomier, path, room), "{:?} fits", roomier);
+                prop_assert!(!parts.fits(&roomier, share, room), "{:?} fits", roomier);
             }
         }
     }

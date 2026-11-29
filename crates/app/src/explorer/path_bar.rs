@@ -1,7 +1,9 @@
 //! Path bar: breadcrumbs, the › and "…" folder menus, and autocomplete while typing a path.
 //!
 //! - The bar sits in each pane's first row, between Up and the view buttons (see
-//!   `explorer/top_bar.rs`).
+//!   `explorer/top_bar.rs`). Its width comes from the pane's, never from the path (#528, see
+//!   `explorer/fold.rs`); a path too long for it collapses levels into "…", the drive and the
+//!   current folder staying.
 //! - A segment navigates; a click on the blank end of the bar starts editing (also Ctrl+L, Alt+D).
 //! - A › between segments lists the folders in the level to its left (current one in bold) for
 //!   jumping to siblings; the trailing › lists subfolders. The collapsed "…" lists the hidden
@@ -767,19 +769,12 @@ impl Explorer {
         theme::s_4() * 2. + theme::s_20() * 2. + path_blank_min()
     }
 
-    /// The width the path bar needs to show every level (the selection's buttons fold before the
-    /// path bar loses one, #388).
-    pub(crate) fn path_full_width(&self, window: &Window) -> Pixels {
-        let (widths, _) = Self::crumb_widths(&self.display_crumbs(), window);
-        widths.iter().fold(Self::path_chrome(), |sum, w| sum + *w)
-    }
-
     /// Segments to draw (index, name and path; None is the collapsed "…"), total count, and the
     /// collapsed segments.
     ///
-    /// The whole path shows whenever it fits; only when it doesn't do levels collapse into "…",
-    /// from the middle outwards (see [`super::layout::collapse_crumbs`]), keeping the drive and
-    /// the current folder.
+    /// The whole path shows whenever it fits the bar; only when it doesn't do levels collapse
+    /// into "…", from the middle outwards (see [`super::layout::collapse_crumbs`]), keeping the
+    /// drive and the current folder. The bar's width doesn't depend on the path (#528).
     #[expect(
         clippy::type_complexity,
         reason = "crumbs with their collapsed levels, taken apart right at the call"
@@ -851,11 +846,8 @@ impl Explorer {
         if compact && crumbs.len() > 1 {
             return Some(0..crumbs.len() - 1);
         }
-        // Whether levels collapse at all is the pane row's call, made with everything else in the
-        // row (`Explorer::row_layout`); how many is the slot's.
-        if !self.row_fold.path_collapses() {
-            return None;
-        }
+        // The slot is the bar's share of the pane row and what the rest left over, the same in
+        // every folder (`Explorer::row_layout`, #528): the levels fold to fit it.
         let avail = slot - Self::path_chrome();
         let (widths, more) = Self::crumb_widths(crumbs, window);
         super::layout::collapse_crumbs(&widths, avail, more)

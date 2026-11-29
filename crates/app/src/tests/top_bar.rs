@@ -34,6 +34,61 @@ fn open_deep(
     (ws, view, cx)
 }
 
+/// The folder of #528's report (`D:\Transfer\Programs\Word\Macros`), five levels deep.
+const ISSUE: &str = r"C:\Transfer\Programs\Word\Macros";
+/// A shallow folder holding the same files as [`ISSUE`], so the pane row has the same to show.
+const SHALLOW: &str = r"C:\shallow";
+
+/// Like [`open_deep`], on [`ISSUE`], with [`SHALLOW`] and [`OTHER`] beside it.
+fn open_pair(
+    cx: &mut TestAppContext,
+    width: f32,
+) -> (Entity<Workspace>, Entity<Explorer>, &mut VisualTestContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(ISSUE, 3);
+    fs.insert_many(SHALLOW, 3);
+    fs.insert_many(OTHER, 2);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), ISSUE);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(ISSUE));
+    cx.simulate_resize(size(px(width), px(650.)));
+    settle(cx);
+    (ws, view, cx)
+}
+
+/// Shows `path` in `view`, loaded and drawn.
+fn go(cx: &mut VisualTestContext, view: &Entity<Explorer>, path: &str) {
+    view.update(cx, |e, cx| {
+        e.navigate(PathBuf::from(path), NavKind::New, cx);
+    });
+    wait_until(cx, view, path, loaded(path));
+    settle(cx);
+}
+
+/// What the pane row draws besides the path, by debug selector, and the path bar's width: at a
+/// given width the same in every folder (#528).
+fn row_drawn(cx: &mut VisualTestContext) -> (Vec<&'static str>, Pixels) {
+    const PIECES: [&str; 12] = [
+        "sel-open",
+        "sel-rename",
+        "sel-cut",
+        "sel-copy",
+        "sel-delete",
+        "sel-more",
+        "sel-count",
+        "sort-options",
+        "view-switcher",
+        "view-options",
+        "row-more",
+        "pane-info",
+    ];
+    let drawn = PIECES
+        .into_iter()
+        .filter(|id| cx.debug_bounds(*id).is_some())
+        .collect();
+    (drawn, bounds(cx, "path-bar").size.width)
+}
+
 /// Splits the tab; the right pane shows [`OTHER`].
 fn split(
     ws: &Entity<Workspace>,
@@ -468,33 +523,49 @@ const ONE_ITEM_BUTTONS: [&str; 5] = [
 
 /// #388, #474, #528: with one item selected (one more button, Rename) and the preview pane open,
 /// the row gives way in steps as the window narrows: the view switcher, then Sort into "⋯", then
-/// the summary shortens to "● 1", the buttons move into "⋯" one at a time (the least used first,
-/// Delete last), and only then does the path bar lose a parent folder.
+/// the summary shortens to "● 1" and the buttons move into "⋯" one at a time (the least used
+/// first, Delete last). The width decides, not the folder: a five-level folder and a shallow one
+/// with the same files draw the same row at every width, the path bar keeping its share while
+/// any button is drawn and the deep path collapsing levels inside it.
 #[gpui::test]
-fn the_buttons_fold_before_the_path_bar_collapses(cx: &mut TestAppContext) {
-    let (_ws, view, cx) = open_deep(cx, 2200.);
+fn the_buttons_fold_by_the_width_alone(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_pair(cx, 2200.);
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx)
             .update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));
     });
-    let levels = arke_core::path::breadcrumbs(std::path::Path::new(DEEP)).len();
-    // With the whole path: everything drawn; some buttons in "⋯"; only "● 1 ⋯".
+    let levels = arke_core::path::breadcrumbs(std::path::Path::new(ISSUE)).len();
+    // Everything drawn; some buttons in "⋯"; only "● 1 ⋯".
     let mut seen = [false; 3];
+    let mut collapsed = false;
     // Steps smaller than the room any stage spans.
     for width in (500..=2200_u16).rev().step_by(20) {
         cx.simulate_resize(size(px(f32::from(width)), px(650.)));
         settle(cx);
+        go(cx, &view, SHALLOW);
         select_one(cx, &view);
+        let shallow = row_drawn(cx);
+        go(cx, &view, ISSUE);
+        select_one(cx, &view);
+        let deep = row_drawn(cx);
         let drawn = ONE_ITEM_BUTTONS.map(|id| cx.debug_bounds(id).is_some());
         let more = cx.debug_bounds("sel-more").is_some();
         let pill = cx.debug_bounds("sel-count").is_some();
         let sort = cx.debug_bounds("sort-options").is_some();
         let switcher = cx.debug_bounds("view-switcher").is_some();
         let shown = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window).len());
+        let share = view.update(cx, |v, _| v.path_bar_share_for_test());
         let row = view.update(cx, |v, _| v.row_debug_for_test());
         let at = format!(
             "{width} px: {drawn:?}, ⋯ {more}, pill {pill}, sort {sort}, switcher {switcher}, \
-             {shown} of {levels}; {row}"
+             {shown} of {levels}, share {share:?}; {row}"
+        );
+        assert_eq!(deep.0, shallow.0, "the same row in either folder: {at}");
+        assert!(
+            near(deep.1, shallow.1, 0.5),
+            "the same path bar in either folder, {:?} and {:?}: {at}",
+            deep.1,
+            shallow.1
         );
         // The least used go first: a button in "⋯" never has a less used one still drawn.
         assert!(drawn.windows(2).all(|w| !w[0] || w[1]), "{at}");
@@ -515,120 +586,93 @@ fn the_buttons_fold_before_the_path_bar_collapses(cx: &mut TestAppContext) {
             !drawn.contains(&false) || pill,
             "the summary shortens before any button goes: {at}"
         );
-        assert!(
-            shown == levels || (pill && !sort && drawn.iter().all(|d| !d)),
-            "the path bar gives way last: {at}"
-        );
-        if shown == levels {
-            if !more && !pill {
-                seen[0] = true;
-            } else if drawn.contains(&false) && drawn[4] {
-                seen[1] = true;
-            } else if !drawn[4] {
-                seen[2] = true;
-            }
+        if drawn.contains(&true) {
+            assert!(
+                deep.1 >= share - px(0.5),
+                "the path bar keeps its share beside the buttons: {at}"
+            );
+        }
+        collapsed |= shown < levels;
+        if !more && !pill {
+            seen[0] = true;
+        } else if drawn.contains(&false) && drawn[4] {
+            seen[1] = true;
+        } else if !drawn[4] {
+            seen[2] = true;
         }
     }
-    assert_eq!(
-        seen, [true; 3],
-        "every stage keeps the whole path at some width"
-    );
-    // Too narrow for the path even with the buttons folded: it collapses.
-    cx.simulate_resize(size(px(500.), px(650.)));
-    settle(cx);
-    select_one(cx, &view);
-    assert!(folded(cx), "folded when narrow");
-    let shown = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window).len());
+    assert_eq!(seen, [true; 3], "every stage at some width");
     assert!(
-        shown < levels,
-        "the path bar collapses: {shown} of {levels}"
+        collapsed,
+        "the deep path collapsed levels in its box on the way"
     );
 }
 
-/// #528: a five-level path in a moderately narrow window keeps every button and every level,
-/// the summary shrinking to "● 1" and Sort in "⋯" (#474). At these widths 0.10.1 folded every
-/// button into "⋯": the buttons with the summary "1 selected" didn't leave the path bar its whole
-/// width, and "● 1 ⋯" did.
+/// #528, as reported: in a window about 960 px wide, one file selected in a five-level folder
+/// (`D:\Transfer\Programs\Word\Macros`) left only "● 1 ⋯" beside the whole path, every button in
+/// "⋯", and with nothing selected the path collapsed anyway. Now the path bar keeps its share of
+/// the pane and the buttons there is room for beside it show, as in a shallow folder.
 #[gpui::test]
-fn a_moderately_narrow_pane_keeps_the_buttons_and_the_path(cx: &mut TestAppContext) {
-    const FIVE: &str = r"C:\top1\projects\clients\acme";
-    let (_ws, view, cx) = open_deep(cx, 2000.);
-    view.update(cx, |e, cx| {
-        e.navigate(PathBuf::from(FIVE), NavKind::New, cx);
-    });
-    wait_until(cx, &view, "five levels", loaded(FIVE));
-    settle(cx);
-    let levels = arke_core::path::breadcrumbs(std::path::Path::new(FIVE)).len();
-    assert_eq!(levels, 5);
-    let mut found = None;
-    for width in (600..=2000_u16).rev().step_by(10) {
-        cx.simulate_resize(size(px(f32::from(width)), px(650.)));
-        settle(cx);
-        select_one(cx, &view);
-        let all = ONE_ITEM_BUTTONS
-            .into_iter()
-            .all(|id| cx.debug_bounds(id).is_some());
-        let pill = cx.debug_bounds("sel-count").is_some();
-        let more = cx.debug_bounds("sel-more").is_some();
-        let shown = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window).len());
-        if all && pill && more && shown == levels {
-            found = Some(width);
-            break;
-        }
-    }
-    let width = found.expect("a width with \"● 1\", every button and every level");
+fn a_960_px_window_keeps_the_buttons_in_a_deep_folder(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_pair(cx, 960.);
+    select_one(cx, &view);
+    let deep = row_drawn(cx);
+    assert!(
+        !folded(cx) && cx.debug_bounds("sel-delete").is_some(),
+        "buttons beside the path: {deep:?}"
+    );
     let path = bounds(cx, "path-bar");
     let actions = bounds(cx, "selection-actions");
     assert!(
         path.right() <= actions.left() + px(0.5),
-        "{width} px: {path:?} {actions:?}"
+        "{path:?} {actions:?}"
+    );
+    let share = view.update(cx, |v, _| v.path_bar_share_for_test());
+    assert!(
+        path.size.width >= share - px(0.5),
+        "{path:?}, share {share:?}"
     );
     // Drawn whole, not cut off by the row.
     let delete = bounds(cx, "sel-delete");
     assert!(
         delete.right() <= actions.right() + px(0.5),
-        "{width} px: {delete:?} {actions:?}"
+        "{delete:?} {actions:?}"
     );
+    go(cx, &view, SHALLOW);
+    select_one(cx, &view);
+    assert_eq!(row_drawn(cx).0, deep.0, "the same row in a shallow folder");
 }
 
-/// #474: with nothing selected and a deep path, the view tools give way as the window narrows,
-/// the view switcher first (to the view options button alone), then Sort into a "⋯" of its own;
-/// the path bar loses a level only after both.
+/// #474: with nothing selected, the view tools give way as the window narrows, the view switcher
+/// first (to the view options button alone), then Sort into a "⋯" of its own.
 #[gpui::test]
-fn the_view_tools_fold_before_the_path_bar_collapses(cx: &mut TestAppContext) {
+fn the_view_tools_fold_in_order(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 2000.);
-    let levels = arke_core::path::breadcrumbs(std::path::Path::new(DEEP)).len();
-    // With the whole path: the switcher and Sort; the view button and Sort; the view button
-    // and "⋯".
+    // The switcher and Sort; the view button and Sort; the view button and "⋯".
     let mut seen = [false; 3];
     let mut before: Option<(u16, (bool, bool))> = None;
     for width in (400..=2000_u16).rev().step_by(20) {
-        let stage = view_tools_at(cx, &view, width, levels, &mut seen);
+        let stage = view_tools_at(cx, &view, width, &mut seen);
         // "⋯" for Sort saves only 16 px: walk back over a step that changed 2 px at a time, so
         // a stage narrower than a step is seen too.
         if let Some((wider, was)) = before
             && was != stage
         {
             for between in (width + 2..wider).rev().step_by(2) {
-                view_tools_at(cx, &view, between, levels, &mut seen);
+                view_tools_at(cx, &view, between, &mut seen);
             }
         }
         before = Some((width, stage));
     }
-    assert_eq!(
-        seen, [true; 3],
-        "every stage keeps the whole path at some width"
-    );
+    assert_eq!(seen, [true; 3], "every stage at some width");
 }
 
-/// The window `width` wide with nothing selected: checks the pane row's view tools against the
-/// path bar, notes in `seen` which stage kept the whole path, and returns the switcher's and
-/// Sort's.
+/// The window `width` wide with nothing selected: checks the pane row's view tools, notes in
+/// `seen` which stage they are at, and returns the switcher's and Sort's.
 fn view_tools_at(
     cx: &mut VisualTestContext,
     view: &Entity<Explorer>,
     width: u16,
-    levels: usize,
     seen: &mut [bool; 3],
 ) -> (bool, bool) {
     cx.simulate_resize(size(px(f32::from(width)), px(650.)));
@@ -637,23 +681,14 @@ fn view_tools_at(
     let sort = cx.debug_bounds("sort-options").is_some();
     let options = cx.debug_bounds("view-options").is_some();
     let more = cx.debug_bounds("row-more").is_some();
-    let shown = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window).len());
     let row = view.update(cx, |v, _| v.row_debug_for_test());
-    let at = format!(
-        "{width} px: switcher {switcher}, sort {sort}, more {more}, {shown} of {levels}; {row}"
-    );
+    let at = format!("{width} px: switcher {switcher}, sort {sort}, more {more}; {row}");
     assert!(options, "the view options button never folds: {at}");
     assert!(!switcher || sort, "the switcher goes before Sort: {at}");
     assert_eq!(more, !sort, "⋯ holds Sort: {at}");
-    assert!(
-        shown == levels || (!switcher && !sort),
-        "the path bar gives way last: {at}"
-    );
-    if shown == levels {
-        seen[0] |= switcher && sort;
-        seen[1] |= !switcher && sort;
-        seen[2] |= more;
-    }
+    seen[0] |= switcher && sort;
+    seen[1] |= !switcher && sort;
+    seen[2] |= more;
     (switcher, sort)
 }
 
@@ -707,44 +742,35 @@ fn the_folded_sort_is_in_the_menu(cx: &mut TestAppContext) {
     assert!(labels.contains(&sort_by), "{labels:?}");
 }
 
-/// #474: each pane of a split tab folds its own row: the one on the deep path gives Sort up
-/// while the one on a short path keeps it.
+/// #474, #528: each pane of a split tab folds its own row, by its own width: the left pane
+/// going from a five-level folder to a shallow one with the same files changes neither pane's
+/// row, at any width.
 #[gpui::test]
 fn each_pane_folds_its_own_row(cx: &mut TestAppContext) {
-    let (ws, left, cx) = open_deep(cx, 2400.);
+    let (ws, left, cx) = open_pair(cx, 2400.);
     let right = split(&ws, &left, cx);
-    let sort_folded = |cx: &mut VisualTestContext, view: &Entity<Explorer>| {
-        view.update(cx, |v, _| v.row_fold.sort_in_more())
+    let rows = |cx: &mut VisualTestContext| {
+        let left = left.update(cx, |v, _| format!("{:?}", v.row_fold));
+        let right = right.update(cx, |v, _| format!("{:?}", v.row_fold));
+        (left, right)
     };
-    let mut found = None;
-    for width in (800..=2400_u16).rev().step_by(20) {
+    let mut folded = false;
+    for width in (800..=2400_u16).rev().step_by(40) {
         cx.simulate_resize(size(px(f32::from(width)), px(650.)));
         settle(cx);
-        if sort_folded(cx, &left) && !sort_folded(cx, &right) {
-            found = Some(width);
-            break;
-        }
+        let deep = rows(cx);
+        go(cx, &left, SHALLOW);
+        let shallow = rows(cx);
+        assert_eq!(deep, shallow, "{width} px: the same rows in either folder");
+        folded |= left.update(cx, |v, _| v.row_fold.sort_in_more());
+        go(cx, &left, ISSUE);
     }
-    let width = found.expect("a width where the deep pane folds Sort and the other doesn't");
-    let levels = arke_core::path::breadcrumbs(std::path::Path::new(DEEP)).len();
-    let shown = left.update_in(cx, |v, window, _| v.crumb_labels_for_test(window).len());
-    assert_eq!(
-        shown, levels,
-        "{width} px: Sort went first, the path keeps its levels"
-    );
-    // The right pane, drawn last, still draws its Sort button.
-    let sort = bounds(cx, "sort-options");
-    assert!(
-        sort.left() > px(f32::from(width) / 2.),
-        "{width} px: {sort:?}"
-    );
+    assert!(folded, "the left pane folded Sort on the way");
 }
 
 /// Narrows the window until the right pane of a split tab folds synchronized browsing and
-/// compare into "⋯" with its path whole, checking on the way that its path keeps its levels while
-/// they are drawn and that Sort went first. Returns the width.
+/// compare into "⋯", checking on the way that Sort went first. Returns the width.
 fn fold_the_right_toggles(cx: &mut VisualTestContext, right: &Entity<Explorer>) -> u16 {
-    let levels = arke_core::path::breadcrumbs(std::path::Path::new(OTHER)).len();
     let state =
         |cx: &mut VisualTestContext| right.update(cx, |v, _| (v.row_fold, v.row_debug_for_test()));
     let mut found = None;
@@ -752,23 +778,17 @@ fn fold_the_right_toggles(cx: &mut VisualTestContext, right: &Entity<Explorer>) 
         cx.simulate_resize(size(px(f32::from(width)), px(650.)));
         settle(cx);
         let (fold, row) = state(cx);
-        let shown = right.update_in(cx, |v, window, _| v.crumb_labels_for_test(window).len());
-        let at = format!("{width} px: {fold:?}, {shown} of {levels}; {row}");
-        // While the toggles are drawn, the path keeps its levels; they go after Sort.
-        assert!(
-            fold.toggles_in_more() || shown == levels,
-            "the path bar gives way last: {at}"
-        );
+        let at = format!("{width} px: {fold:?}; {row}");
         assert!(
             !fold.toggles_in_more() || fold.sort_in_more(),
             "Sort goes first: {at}"
         );
-        if fold.toggles_in_more() && shown == levels {
+        if fold.toggles_in_more() {
             found = Some(width);
             break;
         }
     }
-    found.expect("a width where the right pane folds its toggles, path whole")
+    found.expect("a width where the right pane folds its toggles")
 }
 
 /// #474: the dual pane toggles folded into "⋯" take access keys like every other row: N for
@@ -827,9 +847,9 @@ fn the_folded_toggles_take_access_keys(cx: &mut TestAppContext) {
     assert!(right.update(cx, |v, _| v.pane.comparing), "comparing");
 }
 
-/// #474: in a split tab, the right pane (on a short path) folds Sort, then its item count, then
-/// synchronized browsing and compare into "⋯", before its path loses a level. The menu shows
-/// them checked while on, and they toggle as the buttons do.
+/// #474: in a split tab, the right pane folds Sort, then its item count, then synchronized
+/// browsing and compare into "⋯". The menu shows them checked while on, and they toggle as the
+/// buttons do.
 #[gpui::test]
 fn the_dual_pane_toggles_fold_into_the_menu(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_deep(cx, 1800.);
@@ -933,9 +953,9 @@ fn row_state(cx: &mut VisualTestContext) -> ([bool; 5], bool, bool, bool) {
 }
 
 /// #528: as the window narrows step by step, each step's row is laid out for its own width at
-/// once, not the width before: the path bar keeps every level while any selection button is
+/// once, not the width before: the path bar keeps its share while any selection button is
 /// drawn, and drawing more frames changes nothing. Before, the path bar and the selection were
-/// laid out a resize step behind, eliding the path next to buttons.
+/// laid out a resize step behind.
 #[gpui::test]
 fn the_pane_row_keeps_up_with_a_resize(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1600.);
@@ -943,11 +963,15 @@ fn the_pane_row_keeps_up_with_a_resize(cx: &mut TestAppContext) {
     for width in (600..=1600_u16).rev().step_by(25) {
         resize_like_the_platform(cx, f32::from(width));
         let now = row_state(cx);
-        let (drawn, _, _, elided) = now;
-        assert!(
-            !elided || !drawn.contains(&true),
-            "{width} px: buttons {drawn:?} next to a collapsed path bar"
-        );
+        let (drawn, ..) = now;
+        if drawn.contains(&true) {
+            let path = bounds(cx, "path-bar").size.width;
+            let share = view.update(cx, |v, _| v.path_bar_share_for_test());
+            assert!(
+                path >= share - px(0.5),
+                "{width} px: buttons {drawn:?} beside a path bar {path:?} short of {share:?}"
+            );
+        }
         settle(cx);
         assert_eq!(
             row_state(cx),

@@ -732,13 +732,6 @@ impl RowFold {
     pub(crate) fn toggles_in_more(&self) -> bool {
         self.row.is_some_and(|row| row.toggles_folded())
     }
-
-    /// The path bar collapses levels: even with everything else folded it is short of its whole
-    /// width. The path bar takes this from the row's layout rather than deciding from its slot
-    /// on its own, so the two never disagree.
-    pub(crate) fn path_collapses(&self) -> bool {
-        self.row.is_some_and(|row| row.collapse)
-    }
 }
 
 pub(crate) struct Explorer {
