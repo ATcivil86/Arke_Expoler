@@ -87,6 +87,7 @@ mod text_input_menu;
 mod toast_layout;
 mod too_big_for_bin;
 mod top_bar;
+mod touch;
 mod views;
 #[cfg(windows)]
 mod virtual_drop;
