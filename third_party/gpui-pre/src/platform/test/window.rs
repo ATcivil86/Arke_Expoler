@@ -59,6 +59,7 @@ pub(crate) struct TestWindowState {
     appearance: WindowAppearance,
     external_drag_files: Vec<(PathBuf, bool)>,
     start_external_drag_result: bool,
+    window_moves: usize,
     a11y: Option<A11yCallbacks>,
 }
 
@@ -136,6 +137,7 @@ impl TestWindow {
             appearance: WindowAppearance::Light,
             external_drag_files: Vec::new(),
             start_external_drag_result: false,
+            window_moves: 0,
             a11y: None,
         })))
     }
@@ -334,6 +336,11 @@ impl TestWindow {
 
     pub fn external_drag_files(&self) -> Vec<(PathBuf, bool)> {
         self.0.lock().external_drag_files.clone()
+    }
+
+    /// How many times the window asked the platform to start moving it ([`Window::start_window_move`]).
+    pub fn window_moves(&self) -> usize {
+        self.0.lock().window_moves
     }
 
     pub fn set_start_external_drag_result(&self, result: bool) {
@@ -628,7 +635,7 @@ impl PlatformWindow for TestWindow {
     }
 
     fn start_window_move(&self) {
-        unimplemented!()
+        self.0.lock().window_moves += 1;
     }
 
     fn can_start_external_drag(&self) -> bool {
