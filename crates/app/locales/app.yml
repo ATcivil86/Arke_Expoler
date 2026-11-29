@@ -5732,6 +5732,14 @@ fail.offline:
   es: No se puede acceder a la ubicación de red de “%{name}”
   pt-BR: Não foi possível acessar o local de rede de “%{name}”
   ja: "「%{name}」のネットワークの場所に接続できません"
+fail.name_taken:
+  en: "An item named “%{name}” appeared there meanwhile and was left as it is"
+  zh-TW: "期間那裡出現了名為「%{name}」的項目，已保持原樣"
+  zh-CN: "期间那里出现了名为“%{name}”的项目，已保持原样"
+  de: "Dort ist inzwischen ein Element namens „%{name}“ entstanden; es bleibt, wie es ist"
+  es: "Mientras tanto apareció ahí un elemento llamado “%{name}”, que se dejó como estaba"
+  pt-BR: "Enquanto isso, apareceu ali um item chamado “%{name}”, que ficou como estava"
+  ja: "その間に「%{name}」という項目ができたため、そのままにしました"
 fail.drive_gone:
   en: "Its drive is no longer connected"
   zh-TW: "所在的磁碟機已經不在了"
@@ -5844,6 +5852,14 @@ fail.why_disk_full:
   es: no hay espacio suficiente
   pt-BR: espaço insuficiente
   ja: 空き領域が足りません
+fail.why_name_taken:
+  en: an item with the same name appeared there meanwhile
+  zh-TW: 期間那裡出現了同名的項目
+  zh-CN: 期间那里出现了同名的项目
+  de: dort ist inzwischen ein Element mit gleichem Namen entstanden
+  es: mientras tanto apareció ahí un elemento con el mismo nombre
+  pt-BR: enquanto isso, apareceu ali um item com o mesmo nome
+  ja: その間に同じ名前の項目ができました
 fail.why_offline:
   en: network location unreachable
   zh-TW: 無法連線到網路位置
@@ -8579,6 +8595,22 @@ ops.state_queued_paused:
   es: En cola, cola en pausa
   pt-BR: Na fila, fila pausada
   ja: 待機中（キューは一時停止中）
+ops.state_checking:
+  en: "Checking names…"
+  zh-TW: "正在檢查名稱…"
+  zh-CN: "正在检查名称…"
+  de: Namen werden geprüft…
+  es: Comprobando nombres…
+  pt-BR: Verificando nomes…
+  ja: 名前を確認中…
+ops.state_asking:
+  en: "Waiting for your choice"
+  zh-TW: "等待你的選擇"
+  zh-CN: "等待你的选择"
+  de: Wartet auf deine Auswahl
+  es: Esperando tu elección
+  pt-BR: Aguardando sua escolha
+  ja: 選択を待っています
 ops.state_verifying:
   en: "Verifying…"
   zh-TW: "正在驗證…"
@@ -10996,6 +11028,142 @@ access.compare:
   es: "-"
   pt-BR: "-"
   ja: "M"
+conflict.title:
+  en: "Some names are already taken"
+  zh-TW: "有些名稱已被使用"
+  zh-CN: "有些名称已被占用"
+  de: "Einige Namen sind schon vergeben"
+  es: "Algunos nombres ya existen"
+  pt-BR: "Alguns nomes já existem"
+  ja: "同じ名前の項目があります"
+conflict.one:
+  en: "“%{dest}” already has an item named “%{name}”."
+  zh-TW: "「%{dest}」裡已經有名為「%{name}」的項目。"
+  zh-CN: "“%{dest}”中已有名为“%{name}”的项目。"
+  de: "In „%{dest}“ gibt es schon ein Element namens „%{name}“."
+  es: "“%{dest}” ya tiene un elemento llamado “%{name}”."
+  pt-BR: "“%{dest}” já tem um item chamado “%{name}”."
+  ja: "「%{dest}」には「%{name}」という名前の項目が既にあります。"
+conflict.many:
+  en: "%{count} items have names already taken in “%{dest}”."
+  zh-TW: "有 %{count} 個項目的名稱在「%{dest}」裡已被使用。"
+  zh-CN: "有 %{count} 个项目的名称在“%{dest}”中已被占用。"
+  de: "Die Namen von %{count} Elementen gibt es in „%{dest}“ schon."
+  es: "%{count} elementos tienen nombres que ya existen en “%{dest}”."
+  pt-BR: "%{count} itens têm nomes que já existem em “%{dest}”."
+  ja: "%{count} 個の項目と同じ名前が「%{dest}」に既にあります。"
+conflict.merged:
+  en: "Folders with the same name are merged; the items inside them that meet are listed too."
+  zh-TW: "同名的資料夾會合併，其中同名的項目也列在下面。"
+  zh-CN: "同名的文件夹会合并，其中同名的项目也列在下面。"
+  de: "Ordner mit gleichem Namen werden zusammengeführt; gleichnamige Elemente darin stehen auch in der Liste."
+  es: "Las carpetas con el mismo nombre se combinan; los elementos de dentro con el mismo nombre también aparecen en la lista."
+  pt-BR: "Pastas com o mesmo nome são mescladas; os itens dentro delas com o mesmo nome também aparecem na lista."
+  ja: "同じ名前のフォルダーは統合されます。その中で名前が重なる項目もここに表示されます。"
+conflict.for_all:
+  en: "For all:"
+  zh-TW: "全部："
+  zh-CN: "全部："
+  de: "Für alle:"
+  es: "Para todos:"
+  pt-BR: "Para todos:"
+  ja: "すべて："
+conflict.all_keep_both:
+  en: "Keep both"
+  zh-TW: "全部保留兩者"
+  zh-CN: "全部保留两者"
+  de: "Alle behalten"
+  es: "Conservar ambos"
+  pt-BR: "Manter ambos"
+  ja: "すべて両方を残す"
+conflict.all_replace:
+  en: "Replace all"
+  zh-TW: "全部取代"
+  zh-CN: "全部替换"
+  de: "Alle ersetzen"
+  es: "Reemplazar todos"
+  pt-BR: "Substituir todos"
+  ja: "すべて置き換える"
+conflict.all_skip:
+  en: "Skip all"
+  zh-TW: "全部略過"
+  zh-CN: "全部跳过"
+  de: "Alle überspringen"
+  es: "Omitir todos"
+  pt-BR: "Ignorar todos"
+  ja: "すべてスキップ"
+conflict.keep_both:
+  en: "Keep both"
+  zh-TW: "兩者都保留"
+  zh-CN: "两者都保留"
+  de: "Beide behalten"
+  es: "Conservar ambos"
+  pt-BR: "Manter ambos"
+  ja: "両方を残す"
+conflict.replace:
+  en: "Replace"
+  zh-TW: "取代"
+  zh-CN: "替换"
+  de: "Ersetzen"
+  es: "Reemplazar"
+  pt-BR: "Substituir"
+  ja: "置き換える"
+conflict.skip:
+  en: "Skip"
+  zh-TW: "略過"
+  zh-CN: "跳过"
+  de: "Überspringen"
+  es: "Omitir"
+  pt-BR: "Ignorar"
+  ja: "スキップ"
+conflict.go:
+  en: "Continue"
+  zh-TW: "繼續"
+  zh-CN: "继续"
+  de: "Fortfahren"
+  es: "Continuar"
+  pt-BR: "Continuar"
+  ja: "続行"
+conflict.list:
+  en: "Items whose names are taken"
+  zh-TW: "名稱已被使用的項目"
+  zh-CN: "名称已被占用的项目"
+  de: "Elemente, deren Namen vergeben sind"
+  es: "Elementos cuyo nombre ya existe"
+  pt-BR: "Itens cujo nome já existe"
+  ja: "名前が重なる項目"
+conflict.incoming:
+  en: "This item: %{details}"
+  zh-TW: "這個項目：%{details}"
+  zh-CN: "此项目：%{details}"
+  de: "Dieses Element: %{details}"
+  es: "Este elemento: %{details}"
+  pt-BR: "Este item: %{details}"
+  ja: "この項目：%{details}"
+conflict.existing:
+  en: "Already there: %{details}"
+  zh-TW: "已有的：%{details}"
+  zh-CN: "已有的：%{details}"
+  de: "Schon vorhanden: %{details}"
+  es: "Ya existente: %{details}"
+  pt-BR: "Já existente: %{details}"
+  ja: "既存：%{details}"
+conflict.folder:
+  en: "Folder"
+  zh-TW: "資料夾"
+  zh-CN: "文件夹"
+  de: "Ordner"
+  es: "Carpeta"
+  pt-BR: "Pasta"
+  ja: "フォルダー"
+conflict.newer:
+  en: "Newer"
+  zh-TW: "較新"
+  zh-CN: "较新"
+  de: "Neuer"
+  es: "Más reciente"
+  pt-BR: "Mais recente"
+  ja: "新しい"
 elevate.needed:
   en: "Administrator permission is needed."
   zh-TW: "需要系統管理員權限。"
@@ -11012,59 +11180,3 @@ elevate.continue:
   es: "Continuar como administrador"
   pt-BR: "Continuar como administrador"
   ja: "管理者として続行"
-elevate.conflict_title:
-  en: "Some names are already taken"
-  zh-TW: "有些名稱已被使用"
-  zh-CN: "有些名称已被占用"
-  de: "Einige Namen sind schon vergeben"
-  es: "Algunos nombres ya existen"
-  pt-BR: "Alguns nomes já existem"
-  ja: "同じ名前の項目があります"
-elevate.conflict_one:
-  en: "“%{dest}” already has an item named “%{name}”."
-  zh-TW: "「%{dest}」裡已經有名為「%{name}」的項目。"
-  zh-CN: "“%{dest}”中已有名为“%{name}”的项目。"
-  de: "In „%{dest}“ gibt es schon ein Element namens „%{name}“."
-  es: "“%{dest}” ya tiene un elemento llamado “%{name}”."
-  pt-BR: "“%{dest}” já tem um item chamado “%{name}”."
-  ja: "「%{dest}」には「%{name}」という名前の項目が既にあります。"
-elevate.conflict_many:
-  en: "“%{dest}” already has items with the names of %{count} of these."
-  zh-TW: "「%{dest}」裡已經有 %{count} 個同名項目。"
-  zh-CN: "“%{dest}”中已有 %{count} 个同名项目。"
-  de: "In „%{dest}“ gibt es schon Elemente mit den Namen von %{count} davon."
-  es: "“%{dest}” ya tiene elementos con el nombre de %{count} de ellos."
-  pt-BR: "“%{dest}” já tem itens com o nome de %{count} deles."
-  ja: "「%{dest}」には、このうち %{count} 個と同じ名前の項目が既にあります。"
-elevate.conflict_folders:
-  en: "Replacing a folder merges the two: files with the same names inside it are replaced."
-  zh-TW: "取代資料夾會把兩者合併，其中同名的檔案會被取代。"
-  zh-CN: "替换文件夹会将两者合并，其中同名的文件会被替换。"
-  de: "Beim Ersetzen eines Ordners werden beide zusammengeführt: Dateien mit gleichen Namen darin werden ersetzt."
-  es: "Reemplazar una carpeta las combina: se reemplazan los archivos con el mismo nombre que haya dentro."
-  pt-BR: "Substituir uma pasta mescla as duas: os arquivos com o mesmo nome dentro dela são substituídos."
-  ja: "フォルダーを置き換えると 2 つが統合され、中の同じ名前のファイルは置き換えられます。"
-elevate.keep_both:
-  en: "Keep both"
-  zh-TW: "兩者都保留"
-  zh-CN: "两者都保留"
-  de: "Beide behalten"
-  es: "Conservar ambos"
-  pt-BR: "Manter ambos"
-  ja: "両方を残す"
-elevate.skip:
-  en: "Skip"
-  zh-TW: "略過"
-  zh-CN: "跳过"
-  de: "Überspringen"
-  es: "Omitir"
-  pt-BR: "Ignorar"
-  ja: "スキップ"
-elevate.replace:
-  en: "Replace"
-  zh-TW: "取代"
-  zh-CN: "替换"
-  de: "Ersetzen"
-  es: "Reemplazar"
-  pt-BR: "Substituir"
-  ja: "置き換える"

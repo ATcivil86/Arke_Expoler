@@ -1,5 +1,6 @@
-//! Confirmation dialogs: before recycling (when enabled), on extension changes, and about name
-//! conflicts before an operation runs as administrator.
+//! Confirmation dialogs: before recycling (when enabled), before deleting permanently and on
+//! extension changes. The name conflict dialog of copies and moves (`conflict_dialog.rs`) keeps
+//! its state here too, so either one open owns the keyboard.
 //!
 //! Covers the whole window like Quick Look. Enter confirms on the press and Space on the release
 //! (like a button in Windows), Esc or clicking outside cancels. The dialog owns the keyboard while
@@ -42,9 +43,6 @@ pub(crate) enum ConfirmAction {
         purge: Vec<PathBuf>,
         follow: OpFollowUp,
     },
-    /// Run this operation as administrator, its name conflicts settled with the answer chosen
-    /// (`ConflictChoice::ANSWERS`).
-    Elevate(Box<super::elevate::Pending>),
 }
 
 /// Why items to recycle would be deleted permanently instead.
@@ -62,9 +60,6 @@ pub(crate) struct Confirm {
     ok: SharedString,
     /// Use the danger color for the confirm button (delete)
     danger: bool,
-    /// Other answers, drawn as plain buttons between Cancel and the confirm button; choosing one
-    /// runs the action with its number (the confirm button is 0). Empty for a yes or no question.
-    alternatives: Vec<SharedString>,
     action: ConfirmAction,
     focus: FocusHandle,
     /// Space went down in the dialog: its release confirms.
@@ -78,6 +73,8 @@ pub(crate) struct ConfirmDialog {
     open: Option<Confirm>,
     /// A cancelled confirmation fading out.
     pub(crate) closing: Option<crate::motion::Leaving<Confirm>>,
+    /// The name conflict dialog of copies and moves, open or waiting to ask.
+    pub(super) conflicts: super::conflict_dialog::Asks,
 }
 
 impl ConfirmDialog {
@@ -85,12 +82,13 @@ impl ConfirmDialog {
         Self {
             open: None,
             closing: None,
+            conflicts: super::conflict_dialog::Asks::new(),
         }
     }
 
-    /// A confirmation is open (not one fading out).
+    /// A dialog is open (not one fading out): a confirmation or the name conflict dialog.
     pub(super) const fn is_open(&self) -> bool {
-        self.open.is_some()
+        self.open.is_some() || self.conflicts.is_open()
     }
 }
 
@@ -112,7 +110,6 @@ impl Explorer {
             body: body.into(),
             ok: ok.into(),
             danger,
-            alternatives: Vec::new(),
             action,
             focus,
             space_down: false,
@@ -207,42 +204,13 @@ impl Explorer {
     /// Delete removes exactly those, permanently; Cancel leaves them. Called during render, since
     /// the dialog takes focus, and only once no other dialog is open.
     pub(super) fn poll_too_big_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.confirm_dialog.open.is_some() {
+        if self.confirm_dialog.is_open() {
             return;
         }
         let Some((purge, follow)) = self.too_big_ask.take() else {
             return;
         };
         self.ask_no_recycle_bin(Vec::new(), purge, NoBinWhy::TooBig, follow, window, cx);
-    }
-
-    /// Asks how to settle the names that are taken in the destination of an operation about to
-    /// run as administrator (`elevate_ask`, #586): Keep both (the confirm button), Skip or
-    /// Replace, for all of them at once, or Cancel. Called during render, since the dialog takes
-    /// focus, and only once no other dialog is open.
-    pub(super) fn poll_elevate_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.confirm_dialog.open.is_some() {
-            return;
-        }
-        let Some(pending) = self.elevate_ask.take() else {
-            return;
-        };
-        let (title, body) = pending.question();
-        self.ask(
-            title,
-            body,
-            t!("elevate.keep_both").into_owned(),
-            false,
-            ConfirmAction::Elevate(pending),
-            window,
-            cx,
-        );
-        if let Some(open) = &mut self.confirm_dialog.open {
-            open.alternatives = vec![
-                t!("elevate.skip").into_owned().into(),
-                t!("elevate.replace").into_owned().into(),
-            ];
-        }
     }
 
     /// Ask once before recycling (when "Confirm before deleting" is on).
@@ -300,24 +268,14 @@ impl Explorer {
         );
     }
 
+    /// Runs the open dialog's action.
     fn confirm_ok(&mut self, _: &ConfirmOk, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirm_answer(0, window, cx);
-    }
-
-    /// Runs the open dialog's action with answer `answer`: 0 for the confirm button, then the
-    /// alternatives in order.
-    fn confirm_answer(&mut self, answer: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(confirm) = self.confirm_dialog.open.take() else {
             return;
         };
         window.focus(&self.list_focus, cx);
         match confirm.action {
             ConfirmAction::Op(op, follow) => self.run_op(op, follow, cx),
-            ConfirmAction::Elevate(pending) => {
-                if let Some(choice) = super::elevate::ConflictChoice::ANSWERS.get(answer) {
-                    self.elevate_decided(&pending, *choice, cx);
-                }
-            }
             ConfirmAction::NoBin {
                 recycle,
                 purge,
@@ -521,27 +479,6 @@ impl Explorer {
                                             }),
                                         ),
                                     )
-                                    .children(confirm.alternatives.iter().enumerate().map(
-                                        |(ix, label)| {
-                                            let answer = ix + 1;
-                                            dialog_button(
-                                                ("confirm-answer", answer),
-                                                label.clone(),
-                                                false,
-                                                false,
-                                            )
-                                            .debug_selector(move || {
-                                                format!("confirm-answer-{answer}")
-                                            })
-                                            .on_click(
-                                                cx.listener(
-                                                    move |this, _: &ClickEvent, window, cx| {
-                                                        this.confirm_answer(answer, window, cx);
-                                                    },
-                                                ),
-                                            )
-                                        },
-                                    ))
                                     .child(
                                         dialog_button(
                                             "confirm-ok",
@@ -580,7 +517,7 @@ impl Explorer {
 }
 
 /// Dialog button: primary uses the accent color (danger for delete), the others are outlined.
-fn dialog_button(
+pub(super) fn dialog_button(
     id: impl Into<gpui::ElementId>,
     label: SharedString,
     primary: bool,

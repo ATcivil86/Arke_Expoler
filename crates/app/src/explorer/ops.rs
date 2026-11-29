@@ -21,7 +21,7 @@ use gpui::{
 use super::{AppEvent, Explorer, spawn_thread};
 use crate::shell::WindowRef;
 use crate::shell::{
-    ClipboardFiles, ElevatedOp, FileOp, Landing, OpOutcome, OpProgress, ShellError, Undo,
+    ClipboardFiles, FileOp, Landing, OpOutcome, OpProgress, SettledOp, ShellError, Undo,
 };
 use crate::text_input::{InputEvent, TextInput};
 
@@ -415,6 +415,10 @@ impl Announce {
 #[derive(Clone)]
 pub(crate) struct JobEnv {
     shell: Arc<dyn crate::shell::Shell>,
+    /// Reads the destination of a copy or move for the names taken there.
+    fs: Arc<dyn arke_core::Fs>,
+    /// Where a copy or move asks the user about those names (`AppEvent::ConflictAsk`).
+    asks: flume::Sender<AppEvent>,
     owner: Option<WindowRef>,
     /// Jobs on the same drive run one after another (setting).
     serialize: bool,
@@ -441,9 +445,77 @@ pub(crate) fn changes_share_list(op: &FileOp) -> bool {
     }
 }
 
-/// How a job ended: result, how to undo what completed, and whether the external copy program
-/// took it over.
-type JobOutcome = (Result<OpOutcome, ShellError>, Option<Undo>, bool);
+/// How a job ended: result, how to undo what completed, whether the external copy program took
+/// it over, and for a copy or move the names its items landed under in the destination (Keep
+/// both gives some new ones), when known.
+type JobOutcome = (
+    Result<OpOutcome, ShellError>,
+    Option<Undo>,
+    bool,
+    Option<Vec<Arc<str>>>,
+);
+
+/// The names the top-level items of a settled copy or move land under in its destination: their
+/// own, a Keep both name, or for a folder that merged, the folder's. A copy beside itself is
+/// named by the system, so it isn't known.
+fn landed(settled: &SettledOp) -> Vec<Arc<str>> {
+    use arke_core::path::compare_key;
+    let (FileOp::Copy { sources, dest } | FileOp::Move { sources, dest }) = &settled.op else {
+        return Vec::new();
+    };
+    let home = compare_key(dest);
+    let tops: std::collections::HashMap<String, &Landing> = settled
+        .items
+        .iter()
+        .filter(|item| compare_key(&item.folder) == home)
+        .map(|item| (compare_key(&item.source), &item.landing))
+        .collect();
+    sources
+        .iter()
+        .filter_map(|source| match tops.get(&compare_key(source)) {
+            Some(Landing::Renamed(name)) => Some(Arc::from(name.as_str())),
+            Some(Landing::Duplicate) => None,
+            _ => source
+                .file_name()
+                .map(|n| Arc::from(n.to_string_lossy().as_ref())),
+        })
+        .collect()
+}
+
+/// Which copy belongs to which source in a settled copy: each item's own target, and for the
+/// copies beside themselves, which the system named, the copies it reported making that are
+/// nobody else's ([`pair_copies`]).
+fn settled_copies(settled: &SettledOp, created: &[PathBuf]) -> Vec<(PathBuf, Option<PathBuf>)> {
+    use arke_core::path::compare_key;
+    let FileOp::Copy { dest, .. } = &settled.op else {
+        return Vec::new();
+    };
+    let known: HashSet<String> = settled
+        .items
+        .iter()
+        .filter_map(|item| item.target().map(|t| compare_key(&t)))
+        .collect();
+    let others: Vec<PathBuf> = created
+        .iter()
+        .filter(|c| !known.contains(&compare_key(c)))
+        .cloned()
+        .collect();
+    let beside: Vec<PathBuf> = settled
+        .items
+        .iter()
+        .filter(|item| item.landing == Landing::Duplicate)
+        .map(|item| item.source.clone())
+        .collect();
+    let mut named = pair_copies(&beside, dest, &others).into_iter();
+    settled
+        .items
+        .iter()
+        .map(|item| match item.target() {
+            Some(target) => (item.source.clone(), Some(target)),
+            None => named.next().unwrap_or_else(|| (item.source.clone(), None)),
+        })
+        .collect()
+}
 
 impl JobEnv {
     /// Waits for this job's turn in the queue; `Err` if cancelled while waiting. Background
@@ -464,13 +536,21 @@ impl JobEnv {
         // A panic in the copy engine wrapper must still end the job (op center, toast, counters)
         // instead of leaving it running forever.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_job(op, progress)))
-            .unwrap_or_else(|_| (Err(job_crashed()), None, false))
+            .unwrap_or_else(|_| (Err(job_crashed()), None, false, None))
+    }
+
+    /// Settles the name conflicts of a copy or move with the user before it runs (see
+    /// `conflicts.rs`): `Err` with how the job ends when it was cancelled or nothing is left to
+    /// do. Background thread.
+    fn settle(&self, op: &FileOp, progress: &Arc<OpProgress>) -> Result<SettledOp, OpOutcome> {
+        super::conflicts::settle_with_user(op, &*self.fs, progress, &self.asks)?
+            .ok_or(OpOutcome::Done)
     }
 
     fn run_job(&self, op: &FileOp, progress: &Arc<OpProgress>) -> JobOutcome {
         if changes_share_list(op) {
             let refused = std::io::Error::other(t!("error.share_list").into_owned());
-            return (Err(refused.into()), None, false);
+            return (Err(refused.into()), None, false, None);
         }
         // Servers (SFTP, WebDAV) are Arke's own: the external copy program and verify-after-copy
         // only see local and network-share paths.
@@ -480,7 +560,7 @@ impl JobEnv {
             && program.takes(op)
         {
             match program.hand_off(&*self.shell, op) {
-                Ok(()) => return (Ok(OpOutcome::Done), None, true),
+                Ok(()) => return (Ok(OpOutcome::Done), None, true, None),
                 Err(err) => log::warn!(
                     "the external copy program ({}) did not start, copying in Arke: {err}",
                     program.program.display()
@@ -490,39 +570,60 @@ impl JobEnv {
         let _turn = if op.listed() {
             match self.turn(&op_paths(op), progress) {
                 Ok(turn) => Some(turn),
-                Err(outcome) => return (Ok(outcome), None, false),
+                Err(outcome) => return (Ok(outcome), None, false, None),
             }
         } else {
             None
         };
-        let (mut result, undo) = self.shell.file_op_tracked(op, self.owner, progress);
+        if !matches!(op, FileOp::Copy { .. } | FileOp::Move { .. }) {
+            let (result, undo) = self.shell.file_op_tracked(op, self.owner, progress);
+            return (result, undo, false, None);
+        }
+        // Once its turn has come, so what it reads is what the destination holds when it runs.
+        let settled = match self.settle(op, progress) {
+            Ok(settled) => settled,
+            // Nothing is left to do (everything skipped): nothing landed.
+            Err(OpOutcome::Done) => return (Ok(OpOutcome::Done), None, false, Some(Vec::new())),
+            Err(outcome) => return (Ok(outcome), None, false, None),
+        };
+        let (mut result, undo) = self.shell.file_op_settled(&settled, self.owner, progress);
         if self.verify
             && !remote
-            && let FileOp::Copy { sources, dest } = op
+            && matches!(settled.op, FileOp::Copy { .. })
             && matches!(result, Ok(OpOutcome::Done))
             && let Some(Undo::Remove(created)) = &undo
-            && let Err(failed) = verify_copies(sources, dest, created, progress)
+            && let Err(failed) = verify_copies(settled_copies(&settled, created), progress)
         {
             result = Err(failed);
         }
-        (result, undo, false)
+        (result, undo, false, Some(landed(&settled)))
     }
 
-    /// Runs an operation as administrator after waiting for its turn on the drives it touches.
-    /// Background thread.
+    /// Runs an operation as administrator after waiting for its turn on the drives it touches;
+    /// a copy or move settles its name conflicts with the user first. Also returns, for a copy or
+    /// move, the names its items landed under. Background thread.
     fn run_elevated(
         &self,
-        op: &ElevatedOp,
+        op: &FileOp,
         progress: &Arc<OpProgress>,
-    ) -> Result<OpOutcome, ShellError> {
+    ) -> (Result<OpOutcome, ShellError>, Option<Vec<Arc<str>>>) {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _turn = match self.turn(&op_paths(&op.op), progress) {
+            let _turn = match self.turn(&op_paths(op), progress) {
                 Ok(turn) => turn,
-                Err(outcome) => return Ok(outcome),
+                Err(outcome) => return (Ok(outcome), None),
             };
-            self.shell.file_op_elevated(op, self.owner, progress)
+            let settled = if matches!(op, FileOp::Copy { .. } | FileOp::Move { .. }) {
+                match self.settle(op, progress) {
+                    Ok(settled) => settled,
+                    Err(outcome) => return (Ok(outcome), None),
+                }
+            } else {
+                SettledOp::plain(op.clone())
+            };
+            let result = self.shell.file_op_elevated(&settled, self.owner, progress);
+            (result, Some(landed(&settled)))
         }))
-        .unwrap_or_else(|_| Err(job_crashed()))
+        .unwrap_or_else(|_| (Err(job_crashed()), None))
     }
 
     /// Runs an undo after waiting for its turn on the drives it touches. Background thread.
@@ -607,9 +708,13 @@ fn move_virtual_drop(
     // program's data), but the copy engine of a move to another drive needs a single-threaded
     // one, and a thread can't change (#461).
     let ran = crate::platform::sys::run_on_file_op_thread(|| env.run(&op, progress));
-    let (result, undo, handed_off) = ran.unwrap_or_else(|err| (Err(err.into()), None, false));
+    let (result, undo, handed_off, landed) =
+        ran.unwrap_or_else(|err| (Err(err.into()), None, false, None));
     if matches!(result, Ok(OpOutcome::Done)) {
         progress.done.store(written, Ordering::Relaxed);
+    }
+    if let (Some(names), Some((_, arrive))) = (landed, follow.arrive.as_mut()) {
+        *arrive = names;
     }
     follow.handed_off = handed_off;
     // Undone like a copy: what arrived is removed (to the Recycle Bin), not put back in the
@@ -746,9 +851,7 @@ pub(crate) fn pair_copies(
 /// "Verify after copy": reads each copy back and compares it with its source, reporting progress
 /// as bytes compared. Background thread.
 fn verify_copies(
-    sources: &[PathBuf],
-    dest: &Path,
-    created: &[PathBuf],
+    pairs: Vec<(PathBuf, Option<PathBuf>)>,
     progress: &OpProgress,
 ) -> Result<(), ShellError> {
     use arke_core::verify::Problem;
@@ -761,7 +864,8 @@ fn verify_copies(
         Ordering::Relaxed,
     );
     let mut failed = Vec::new();
-    for (source, copy) in pair_copies(sources, dest, created) {
+    let count = pairs.len();
+    for (source, copy) in pairs {
         let Some(copy) = copy else {
             let name = source
                 .file_name()
@@ -789,7 +893,7 @@ fn verify_copies(
     }
     progress.verifying.store(false, Ordering::Relaxed);
     if failed.is_empty() {
-        log::info!("verified {} copies", sources.len());
+        log::info!("verified {count} copies");
         Ok(())
     } else {
         log::warn!("verify after copy: {} items differ", failed.len());
@@ -816,6 +920,8 @@ impl Explorer {
         let settings = &crate::settings::SettingsStore::global(cx).read(cx).settings;
         JobEnv {
             shell: Arc::clone(&self.services.shell),
+            fs: Arc::clone(&self.services.fs),
+            asks: self.events_tx.clone(),
             owner: self.owner,
             serialize: settings.queue_same_drive,
             verify: settings.verify_copies,
@@ -995,7 +1101,10 @@ impl Explorer {
                         }
                     };
                     verb = op.verb();
-                    let (result, undo, handed_off) = env.run(&op, &progress);
+                    let (result, undo, handed_off, landed) = env.run(&op, &progress);
+                    if let Some(names) = landed {
+                        follow.select = names;
+                    }
                     follow.undo = undo;
                     follow.op = Some(Box::new(op));
                     follow.handed_off = handed_off;
@@ -1089,7 +1198,11 @@ impl Explorer {
         let (job, progress) = self.track_op(op.verb(), op.subject(), true, cx);
         spawn_thread("transfer", move || {
             let verb = op.verb();
-            let (result, undo, handed_off) = env.run(&op, &progress);
+            let (result, undo, handed_off, landed) = env.run(&op, &progress);
+            let arrive = match (landed, arrive) {
+                (Some(names), Some((dir, _))) => Some((dir, names)),
+                (_, arrive) => arrive,
+            };
             let _ = tx.send(AppEvent::OpFinished {
                 verb,
                 result,
@@ -1774,7 +1887,7 @@ impl Explorer {
                 });
                 return;
             }
-            let (result, undo, _) = env.run(&mv, &progress);
+            let (result, undo, _, _) = env.run(&mv, &progress);
             let _ = tx.send(AppEvent::OpFinished {
                 verb: mv.verb(),
                 result,
@@ -2022,47 +2135,36 @@ impl Explorer {
         self.run_op(op, follow, cx);
     }
 
-    /// Runs an operation as administrator (#586), its name conflicts settled (`elevate.rs`): the
-    /// system's permission prompt is its only window, it is listed in the operation center like
-    /// a copy or delete (even a rename, so something shows while the system asks), and there is
-    /// nothing to undo (see `Shell::file_op_elevated`).
-    pub(super) fn run_elevated(&mut self, op: ElevatedOp, cx: &mut Context<Self>) {
+    /// Runs an operation as administrator (#586): a copy or move settles its name conflicts with
+    /// the user first, on the job's thread (`conflicts.rs`); the system's permission prompt is its
+    /// only window, it is listed in the operation center like a copy or delete (even a rename, so
+    /// something shows while the system asks), and there is nothing to undo (see
+    /// `Shell::file_op_elevated`).
+    pub(super) fn run_elevated(&mut self, op: FileOp, cx: &mut Context<Self>) {
         let env = self.job_env(false, cx);
         let tx = self.events_tx.clone();
         self.running.start();
         self.notice.text = None;
-        let verb = op.op.verb();
-        let (job, progress) = self.track_op(verb, op.op.subject(), true, cx);
-        let arrive = match &op.op {
-            FileOp::Copy { sources, dest } | FileOp::Move { sources, dest } => {
-                let names = sources
-                    .iter()
-                    .zip(&op.landings)
-                    .filter_map(|(source, landing)| match landing {
-                        Landing::Renamed(name) => Some(Arc::from(name.as_str())),
-                        Landing::Free | Landing::Replaces => source
-                            .file_name()
-                            .map(|n| Arc::from(n.to_string_lossy().as_ref())),
-                    })
-                    .collect();
-                Some((dest.clone(), names))
-            }
+        let verb = op.verb();
+        let (job, progress) = self.track_op(verb, op.subject(), true, cx);
+        let dest = match &op {
+            FileOp::Copy { dest, .. } | FileOp::Move { dest, .. } => Some(dest.clone()),
             _ => None,
         };
         let follow = OpFollowUp {
             dest: self.current_path().map(PathBuf::from),
-            arrive,
             elevated: true,
             ..OpFollowUp::default()
         };
         spawn_thread("file-op-elevated", move || {
-            let result = env.run_elevated(&op, &progress);
+            let (result, landed) = env.run_elevated(&op, &progress);
             let _ = tx.send(AppEvent::OpFinished {
                 verb,
                 result,
                 follow: Box::new(OpFollowUp {
                     job,
-                    op: Some(Box::new(op.op)),
+                    arrive: dest.zip(landed),
+                    op: Some(Box::new(op)),
                     ..follow
                 }),
             });
@@ -2077,7 +2179,7 @@ impl Explorer {
         self.notice.text = None;
         let (job, progress) = self.track_op(op.verb(), op.subject(), op.listed(), cx);
         spawn_thread("file-op", move || {
-            let (result, undo, _) = env.run(&op, &progress);
+            let (result, undo, _, _) = env.run(&op, &progress);
             let _ = tx.send(AppEvent::OpFinished {
                 verb: op.verb(),
                 result,

@@ -39,6 +39,9 @@ pub enum FailReason {
     /// The drive the item was on is no longer connected (a USB drive pulled out), so nothing of
     /// it could be found to delete.
     DriveGone,
+    /// Something with the item's name appeared where it was going after Arke checked the names
+    /// there, so it was left alone rather than replaced.
+    NameTaken,
     /// Anything else; the system message explains it.
     Other,
 }
@@ -53,6 +56,8 @@ const ERROR_HANDLE_DISK_FULL: u32 = 39;
 const ERROR_BAD_NETPATH: u32 = 53;
 const ERROR_NETNAME_DELETED: u32 = 64;
 const ERROR_BAD_NET_NAME: u32 = 67;
+const ERROR_FILE_EXISTS: u32 = 80;
+const ERROR_ALREADY_EXISTS: u32 = 183;
 const ERROR_DISK_FULL: u32 = 112;
 const ERROR_BUFFER_OVERFLOW: u32 = 111;
 const ERROR_BUSY: u32 = 170;
@@ -75,6 +80,7 @@ pub const fn from_win32(code: u32) -> FailReason {
         ERROR_WRITE_PROTECT | ERROR_FILE_READ_ONLY => FailReason::ReadOnly,
         ERROR_FILENAME_TOO_LONG | ERROR_BUFFER_OVERFLOW => FailReason::PathTooLong,
         ERROR_DISK_FULL | ERROR_HANDLE_DISK_FULL => FailReason::DiskFull,
+        ERROR_FILE_EXISTS | ERROR_ALREADY_EXISTS => FailReason::NameTaken,
         ERROR_BAD_NETPATH
         | ERROR_NETNAME_DELETED
         | ERROR_BAD_NET_NAME
@@ -165,6 +171,8 @@ mod tests {
             (19, FailReason::ReadOnly),
             (112, FailReason::DiskFull),
             (53, FailReason::Offline),
+            (80, FailReason::NameTaken),
+            (183, FailReason::NameTaken),
             (87, FailReason::Other),
         ] {
             assert_eq!(from_win32(code), reason, "code {code}");

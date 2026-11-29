@@ -36,6 +36,8 @@ mod cloud;
 mod columns;
 mod compare;
 mod confirm;
+mod conflict_dialog;
+mod conflicts;
 mod details;
 mod dnd;
 mod elevate;
@@ -89,6 +91,8 @@ pub(crate) use ops::{
     CopyFiles, CutFiles, DeleteFiles, NewFolder, PasteFiles, RedoFileOp, RedoStack, RenameFile,
     UndoFileOp, UndoHistory,
 };
+#[cfg(test)]
+pub(crate) use conflicts::Choice;
 #[cfg(test)]
 pub(crate) use ops::{changes_share_list, typing_problem};
 pub(crate) use view::{caption_buttons, error_toast, ghost_button, kind_icon, tooltip};
@@ -252,6 +256,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     scope::bind_keys(cx);
     ops::bind_keys(cx);
     confirm::bind_keys(cx);
+    conflict_dialog::bind_keys(cx);
     menu::bind_keys(cx);
 }
 
@@ -311,9 +316,9 @@ pub(crate) enum AppEvent {
         /// Boxed: the follow-up is large and events stay small.
         follow: Box<ops::OpFollowUp>,
     },
-    /// What is in the destination of an operation to run as administrator has been read, so its
-    /// name conflicts can be settled (`elevate.rs`).
-    ElevateChecked(Box<elevate::Pending>),
+    /// A copy or move found names taken in its destination and waits for the user to say what to
+    /// do about them (`conflicts.rs`, `conflict_dialog.rs`).
+    ConflictAsk(Box<conflicts::Ask>),
     /// Status bar message (Ok) or error (Err), already as display text.
     Notice(Result<String, String>),
     /// Open this folder in Arke (e.g. a shortcut to a folder).
@@ -870,9 +875,6 @@ pub(crate) struct Explorer {
     /// Items a recycle left because they are too big for the Recycle Bin, waiting to be asked
     /// about (the dialog needs a Window; asked during render, once no other dialog is open).
     pub(crate) too_big_ask: Option<(Vec<PathBuf>, ops::OpFollowUp)>,
-    /// An operation to run as administrator whose names are taken in its destination, waiting
-    /// for the dialog that asks about them (`confirm.rs`, `poll_elevate_ask`).
-    elevate_ask: Option<Box<elevate::Pending>>,
     /// Subfolder sizes, computed in the background.
     folder_sizes: sizes::FolderSizes,
     /// The selection's totals, kept until the list or the selection changes
@@ -1165,7 +1167,6 @@ impl Explorer {
             quick_look: preview::QuickLook::default(),
             confirm_dialog: confirm::ConfirmDialog::new(),
             too_big_ask: None,
-            elevate_ask: None,
             folder_sizes: sizes::FolderSizes::default(),
             sel_totals: selection_totals::TotalsCache::default(),
             preview: None,
@@ -2060,7 +2061,7 @@ impl Explorer {
                 result,
                 follow,
             } => self.handle_op_finished(verb, result, *follow, cx),
-            AppEvent::ElevateChecked(pending) => self.handle_elevate_checked(pending, cx),
+            AppEvent::ConflictAsk(ask) => self.handle_conflict_ask(ask, cx),
             AppEvent::Notice(Ok(msg)) => {
                 self.notice.text = Some(msg);
                 cx.notify();

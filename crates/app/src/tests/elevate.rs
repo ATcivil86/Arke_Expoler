@@ -3,11 +3,12 @@
 //! as administrator; the platform layer's own part is tested in `windows/fileops.rs`.
 
 use super::*;
+use crate::explorer::Choice;
 use crate::explorer::ErrorAction;
 use crate::op_center::{JobState, OpCenter};
-use crate::shell::{ElevatedOp, Landing};
+use crate::shell::{Landing, Placed, SettledOp};
 
-fn elevated(shell: &FakeShell) -> Vec<ElevatedOp> {
+fn elevated(shell: &FakeShell) -> Vec<SettledOp> {
     shell.elevated.lock().clone()
 }
 
@@ -65,7 +66,7 @@ fn access_denied_offers_to_continue_as_administrator(cx: &mut TestAppContext) {
     wait_until(cx, &view, "running as administrator", |_| {
         !elevated(&shell).is_empty()
     });
-    assert_eq!(elevated(&shell), [ElevatedOp::plain(again.clone())]);
+    assert_eq!(elevated(&shell), [SettledOp::plain(again.clone())]);
     let progress = cx.update(|_, cx| {
         let job = OpCenter::jobs(cx).last().unwrap();
         assert!(job.running(), "{:?}", job.state);
@@ -162,14 +163,19 @@ fn other_failures_offer_no_administrator(cx: &mut TestAppContext) {
 }
 
 /// Before a copy runs as administrator, where the engine would replace anything with an item's
-/// name without asking, the names taken in the destination are asked about: nothing runs until
-/// the user answers, Cancel runs nothing, and each answer reaches the engine for every item in
-/// conflict (Keep both under a free name, Replace, Skip), while the free item goes as it is.
+/// name without asking, the names taken in the destination are asked about in the same dialog as
+/// any copy: nothing runs until the user answers, Cancel runs nothing, and each answer reaches the
+/// engine for the item in conflict (Keep both under a free name, Replace, Skip), while the free
+/// item goes as it is.
 #[gpui::test]
 fn name_conflicts_are_settled_before_running_as_administrator(cx: &mut TestAppContext) {
+    let at = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000));
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\src", vec![file("a.txt", 1), file("b.txt", 1)]);
-    fs.insert_dir(r"C:\pf", vec![file("A.txt", 1)]);
+    fs.insert_dir(
+        r"C:\pf",
+        vec![Entry::new("A.txt", EntryKind::File, 7, at, 0)],
+    );
     let shell = Arc::new(FakeShell::default());
     shell.elevation.store(true, Ordering::Relaxed);
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\src");
@@ -178,34 +184,39 @@ fn name_conflicts_are_settled_before_running_as_administrator(cx: &mut TestAppCo
         PathBuf::from(r"C:\src\a.txt"),
         PathBuf::from(r"C:\src\b.txt"),
     );
+    let pf = PathBuf::from(r"C:\pf");
     let op = FileOp::Copy {
         sources: vec![a.clone(), b.clone()],
-        dest: PathBuf::from(r"C:\pf"),
+        dest: pf.clone(),
     };
     let ask = |cx: &mut VisualTestContext| {
         view.update(cx, |v, cx| v.continue_elevated(op.clone(), cx));
         wait_until(cx, &view, "asks about the names", |v| {
-            v.confirm_title().is_some()
+            v.conflict_rows().is_some()
         });
         view.update(cx, |v, _| {
             assert_eq!(
-                v.confirm_title().as_deref(),
-                Some(&*t!("elevate.conflict_title"))
+                v.conflict_rows(),
+                Some(vec![("a.txt".to_owned(), true, Choice::KeepBoth)])
             );
-            assert_eq!(
-                v.confirm_body().as_deref(),
-                Some(&*t!("elevate.conflict_one", name = "a.txt", dest = "pf"))
-            );
+            let (title, body, _) = v.conflict_text().unwrap();
+            assert_eq!(title, t!("conflict.title"));
+            assert_eq!(body, t!("conflict.one", name = "a.txt", dest = "pf"));
         });
         assert!(
             elevated(&shell).is_empty(),
             "nothing runs before the answer"
         );
     };
+    let placed = |source: &PathBuf, landing: Landing| Placed {
+        source: source.clone(),
+        folder: pf.clone(),
+        landing,
+    };
 
     ask(cx);
     cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    wait_until(cx, &view, "cancelled", |v| v.running.count() == 0);
     assert!(elevated(&shell).is_empty(), "Cancel runs nothing");
 
     let settled = |cx: &mut VisualTestContext, count: usize| {
@@ -214,41 +225,47 @@ fn name_conflicts_are_settled_before_running_as_administrator(cx: &mut TestAppCo
         });
         elevated(&shell).pop().unwrap()
     };
-    // Enter: Keep both.
+    // Enter: Keep both, the choice each item starts with.
     ask(cx);
     cx.simulate_keystrokes("enter");
+    let both = settled(cx, 1);
+    assert_eq!(both.op, op);
     assert_eq!(
-        settled(cx, 1),
-        ElevatedOp {
-            op: op.clone(),
-            landings: vec![Landing::Renamed("a (2).txt".into()), Landing::Free],
-        }
+        both.items,
+        [
+            placed(&a, Landing::Renamed("a (2).txt".into())),
+            placed(&b, Landing::Free),
+        ]
     );
-    // Replace.
+    // Replace, by its key: on the file as the dialog listed it.
     ask(cx);
-    let replace = cx
-        .debug_bounds("confirm-answer-2")
-        .expect("Replace is drawn");
-    cx.simulate_click(replace.center(), gpui::Modifiers::none());
+    cx.simulate_keystrokes("2 enter");
+    let replace = settled(cx, 2);
     assert_eq!(
-        settled(cx, 2),
-        ElevatedOp {
-            op: op.clone(),
-            landings: vec![Landing::Replaces, Landing::Free],
-        }
+        replace.items,
+        [placed(&a, Landing::Replaces), placed(&b, Landing::Free)]
     );
-    // Skip: only the free item goes.
+    assert_eq!(
+        replace.replaced,
+        [crate::shell::Seen {
+            path: pf.join("a.txt"),
+            size: 7,
+            modified: at,
+        }]
+    );
+    // Skip, by its button: only the free item goes.
     ask(cx);
-    let skip = cx.debug_bounds("confirm-answer-1").expect("Skip is drawn");
+    let skip = cx.debug_bounds("conflict-0-2").expect("Skip is drawn");
     cx.simulate_click(skip.center(), gpui::Modifiers::none());
+    cx.simulate_keystrokes("enter");
+    let skipped = settled(cx, 3);
     assert_eq!(
-        settled(cx, 3),
-        ElevatedOp {
-            op: FileOp::Copy {
-                sources: vec![b],
-                dest: PathBuf::from(r"C:\pf"),
-            },
-            landings: vec![Landing::Free],
+        skipped.op,
+        FileOp::Copy {
+            sources: vec![b.clone()],
+            dest: pf.clone(),
         }
     );
+    assert_eq!(skipped.items, [placed(&b, Landing::Free)]);
+    assert!(shell.unsettled.lock().is_empty());
 }

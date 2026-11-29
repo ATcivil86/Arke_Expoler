@@ -3830,6 +3830,7 @@ impl Explorer {
             self.render_context_menu(cx),
             self.render_quick_look(window, cx),
             self.render_confirm(window, cx),
+            self.render_conflicts(window, cx),
         ]
         .into_iter()
         .flatten()
@@ -3890,7 +3891,7 @@ impl Explorer {
         self.poll_pending_create(cx);
         self.poll_pending_rename(window, cx);
         self.poll_too_big_ask(window, cx);
-        self.poll_elevate_ask(window, cx);
+        self.poll_conflict_ask(window, cx);
         self.schedule_notice_dismiss(cx);
         self.sync_preview(cx);
         self.sync_parent_column();
