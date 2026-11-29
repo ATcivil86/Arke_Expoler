@@ -634,3 +634,56 @@ fn right_button_drag_asks_what_to_do_on_drop(cx: &mut TestAppContext) {
     });
     assert_eq!(shell.ops().len(), 1);
 }
+
+/// A folder dropped where nothing happens (on itself, or on its own folder's empty space) takes
+/// its drag card and the target it named with it, whichever target turned the drop down (#578):
+/// a target that refuses the drop has GPUI end the drag without drawing the window again.
+#[gpui::test]
+fn a_no_op_drop_leaves_no_drag_card_behind(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\n", vec![dir("sub"), file("a.txt", 1)]);
+    fs.insert_dir(r"C:\n\sub", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\n");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\n"));
+    cx.run_until_parked();
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let on_sub = point(bounds.left() + px(60.), bounds.top() + row * 0.5);
+    let empty = point(bounds.left() + px(60.), bounds.top() + row * 4.5);
+    for (what, target) in [
+        ("its own row", on_sub),
+        ("its own folder's empty space", empty),
+    ] {
+        cx.simulate_mouse_down(on_sub, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(
+            on_sub + point(px(30.), px(4.)),
+            Some(MouseButton::Left),
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        cx.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(cx.has_active_drag(), "{what}: the drag runs"));
+        assert!(
+            cx.debug_bounds("drag-card").is_some(),
+            "{what}: the card follows the pointer"
+        );
+
+        cx.simulate_mouse_up(target, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(!cx.has_active_drag(), "{what}: the drop ended the drag");
+            assert!(
+                !crate::explorer::drop_hover_for_test(cx),
+                "{what}: no target is left named"
+            );
+        });
+        assert!(
+            cx.debug_bounds("drag-card").is_none(),
+            "{what}: the card is gone"
+        );
+        assert!(shell.ops().is_empty(), "{what}: nothing moved");
+    }
+}

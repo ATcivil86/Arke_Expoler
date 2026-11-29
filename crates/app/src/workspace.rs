@@ -2830,6 +2830,38 @@ impl Workspace {
         )
     }
 
+    /// While a drag runs, any release ends it whatever the drop did, and clears what the drag's
+    /// card and the sidebar's marks were showing. A target that turns the drop down (a folder
+    /// dropped on itself) still has GPUI take the drag, but without a redraw: the card stayed on
+    /// screen (#578). Once the release has been handled, the window is drawn again.
+    fn render_drag_end_watch(cx: &App) -> Option<AnyElement> {
+        if !cx.has_active_drag() {
+            return None;
+        }
+        Some(
+            gpui::canvas(
+                |_, _, _| (),
+                |_, (), window, _| {
+                    window.on_mouse_event(|_: &gpui::MouseUpEvent, phase, window, cx| {
+                        if phase != gpui::DispatchPhase::Capture {
+                            return;
+                        }
+                        window.defer(cx, |window, cx| {
+                            if !cx.has_active_drag() {
+                                crate::explorer::clear_drop_hover(cx);
+                                pindrop::clear(cx);
+                                window.refresh();
+                            }
+                        });
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
+
     /// Content area width (right of the sidebar), from the last painted viewport width.
     fn panes_width_hint(&self) -> gpui::Pixels {
         self.last_viewport_width - theme::sidebar_width()
@@ -3142,6 +3174,7 @@ impl Render for Workspace {
                 }))
             })
             .children(self.render_drag_out_watch(cx))
+            .children(Self::render_drag_end_watch(cx))
             .children(self.render_tab_drop_watch(cx))
             .children(sidebar_menu)
             .children(welcome::welcome_card(window, cx))

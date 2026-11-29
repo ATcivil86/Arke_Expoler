@@ -413,6 +413,19 @@ pub(crate) struct DropHover {
 
 impl gpui::Global for DropHover {}
 
+/// The drag is over, however it ended: forgets the target its card last named.
+pub(crate) fn clear_drop_hover(cx: &mut App) {
+    if cx.has_global::<DropHover>() {
+        cx.remove_global::<DropHover>();
+    }
+}
+
+/// Tests: a drop target is still named for the card.
+#[cfg(test)]
+pub(crate) fn drop_hover_for_test(cx: &App) -> bool {
+    cx.has_global::<DropHover>()
+}
+
 /// Called by every visible drop target on each mouse move during a drag.
 pub(crate) fn report_drop_target(dest: &Path, e: &gpui::DragMoveEvent<DraggedFiles>, cx: &mut App) {
     let pos = e.event.position;
@@ -441,6 +454,7 @@ impl Render for DragPreview {
         // Place the card just below-right of the cursor like Explorer, regardless of where the row
         // was grabbed.
         let card = div()
+            .debug_selector(|| "drag-card".to_owned())
             .flex()
             .flex_col()
             .gap(theme::s_2())
