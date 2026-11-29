@@ -37,6 +37,11 @@ pub struct OsError {
 }
 
 impl OsError {
+    /// The system's code for it (on Windows, the HRESULT).
+    pub const fn code(&self) -> i32 {
+        self.code
+    }
+
     /// The system's text for it, as given (it may be empty).
     pub fn message(&self) -> &str {
         &self.message
@@ -401,6 +406,95 @@ pub enum OpOutcome {
     Cancelled,
 }
 
+/// Where one source of a copy or move run as administrator lands ([`ElevatedOp`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Landing {
+    /// Under its own name, which nothing in the destination had.
+    Free,
+    /// Under this other name, which nothing in the destination had ("Keep both").
+    Renamed(String),
+    /// On the item of the same name, which it replaces (a folder merges into it): the user
+    /// chose "Replace".
+    Replaces,
+}
+
+/// A file operation to run as administrator (#586). With no window of the copy engine's own,
+/// the engine would settle a name conflict by replacing what is there, so Arke settles every
+/// conflict before it starts: skipped items are left out of `op`, and each source of a copy or
+/// move says where it lands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ElevatedOp {
+    /// The operation, without the items the user skipped.
+    pub op: FileOp,
+    /// For a copy or move, where each of its sources lands, in the same order; empty for the
+    /// other operations.
+    pub landings: Vec<Landing>,
+}
+
+impl ElevatedOp {
+    /// An operation that has no name conflicts to settle (delete, rename, new folder or file).
+    pub const fn plain(op: FileOp) -> Self {
+        Self {
+            op,
+            landings: Vec::new(),
+        }
+    }
+
+    /// The name source `ix` of a copy or move gets, when it isn't its own.
+    pub fn new_name(&self, ix: usize) -> Option<&str> {
+        match self.landings.get(ix) {
+            Some(Landing::Renamed(name)) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Whether the engine may settle any name that is taken after all by renaming
+    /// (`FOF_RENAMEONCOLLISION`): nothing is to replace anything, so a conflict that comes up
+    /// after Arke looked (another program made an item of that name meanwhile) gets a new name
+    /// instead of replacing it. A rename keeps the name the user typed, so it is checked item by
+    /// item instead (see [`ElevatedOp::may_write`]).
+    pub fn renames_on_collision(&self) -> bool {
+        match &self.op {
+            FileOp::Copy { .. } | FileOp::Move { .. } => {
+                !self.landings.contains(&Landing::Replaces)
+            }
+            FileOp::NewFolder { .. } | FileOp::NewFile { .. } => true,
+            FileOp::Delete { .. } | FileOp::Rename { .. } | FileOp::RenameMany { .. } => false,
+        }
+    }
+
+    /// The items the user chose to replace: where those sources land.
+    pub fn replaced(&self) -> Vec<PathBuf> {
+        let (FileOp::Copy { sources, dest } | FileOp::Move { sources, dest }) = &self.op else {
+            return Vec::new();
+        };
+        sources
+            .iter()
+            .zip(&self.landings)
+            .filter(|(_, landing)| **landing == Landing::Replaces)
+            .filter_map(|(source, _)| Some(dest.join(source.file_name()?)))
+            .collect()
+    }
+
+    /// Whether the engine may write `target` for `source`, knowing that it replaces whatever is
+    /// there without asking: when nothing is there (`exists` false), when it is the item itself
+    /// (a rename that only changes case), or when it is, or is inside, an item the user chose to
+    /// replace (`replaced`, from [`ElevatedOp::replaced`]: merging into a folder replaces files
+    /// of the same names in it). Anything else would be overwritten without a decision, so the
+    /// operation stops instead.
+    pub fn may_write(
+        replaced: &[PathBuf],
+        source: Option<&Path>,
+        target: &Path,
+        exists: bool,
+    ) -> bool {
+        use arke_core::path::{compare_key, is_same_or_inside};
+        !exists
+            || source.is_some_and(|source| compare_key(source) == compare_key(target))
+            || replaced.iter().any(|r| is_same_or_inside(target, r))
+    }
+}
+
 /// File list on the clipboard, interoperable with Explorer (CF_HDROP + Preferred DropEffect).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipboardFiles {
@@ -571,4 +665,91 @@ pub struct PickRequest {
     pub patterns: String,
     /// Folder to open in (that of the current choice), or the dialog's own default.
     pub folder: Option<PathBuf>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn copy(sources: &[&str], dest: &str, landings: Vec<Landing>) -> ElevatedOp {
+        ElevatedOp {
+            op: FileOp::Copy {
+                sources: sources.iter().map(PathBuf::from).collect(),
+                dest: PathBuf::from(dest),
+            },
+            landings,
+        }
+    }
+
+    /// Only a copy or move where nothing replaces anything lets the engine rename what turns out
+    /// to be taken; a rename keeps the name the user typed. (Forward slashes: the paths read the
+    /// same on every system.)
+    #[test]
+    fn the_engine_renames_on_collision_only_when_nothing_is_replaced() {
+        let free = copy(&["C:/s/a.txt"], "C:/pf", vec![Landing::Free]);
+        assert!(free.renames_on_collision());
+        let replacing = copy(
+            &["C:/s/a.txt", "C:/s/b.txt"],
+            "C:/pf",
+            vec![Landing::Free, Landing::Replaces],
+        );
+        assert!(!replacing.renames_on_collision());
+        assert_eq!(replacing.replaced(), [PathBuf::from("C:/pf/b.txt")]);
+        let rename = ElevatedOp::plain(FileOp::Rename {
+            path: PathBuf::from("C:/pf/a.txt"),
+            new_name: "b.txt".into(),
+        });
+        assert!(!rename.renames_on_collision());
+        assert!(rename.replaced().is_empty());
+        let renamed = copy(
+            &["C:/s/a.txt"],
+            "C:/pf",
+            vec![Landing::Renamed("a (2).txt".into())],
+        );
+        assert_eq!(renamed.new_name(0), Some("a (2).txt"));
+        assert_eq!(free.new_name(0), None);
+    }
+
+    /// The engine never writes over an item nobody decided about: only a free target, the item
+    /// itself, or what the user chose to replace (and what is inside a replaced folder).
+    #[test]
+    fn nothing_is_written_over_without_a_decision() {
+        let replaced = [PathBuf::from(r"C:\pf\data")];
+        let source = Path::new(r"C:\s\a.txt");
+        let target = Path::new(r"C:\pf\a.txt");
+        assert!(ElevatedOp::may_write(
+            &replaced,
+            Some(source),
+            target,
+            false
+        ));
+        assert!(
+            !ElevatedOp::may_write(&replaced, Some(source), target, true),
+            "taken after Arke looked"
+        );
+        assert!(!ElevatedOp::may_write(&[], None, target, true));
+        assert!(ElevatedOp::may_write(
+            &replaced,
+            Some(Path::new(r"C:\s\data")),
+            Path::new(r"C:\pf\data"),
+            true
+        ));
+        assert!(
+            ElevatedOp::may_write(&replaced, None, Path::new(r"C:\pf\Data\inner.txt"), true),
+            "inside the folder merged into"
+        );
+        assert!(
+            !ElevatedOp::may_write(&replaced, None, Path::new(r"C:\pf\data2\inner.txt"), true),
+            "a sibling with a longer name isn't inside it"
+        );
+        assert!(
+            ElevatedOp::may_write(
+                &[],
+                Some(Path::new(r"C:\pf\a.txt")),
+                Path::new(r"C:\pf\A.txt"),
+                true
+            ),
+            "a rename that only changes case"
+        );
+    }
 }
