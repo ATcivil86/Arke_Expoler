@@ -5756,14 +5756,102 @@ fail.many_other:
   es: "Error en %{count} elementos: %{list}"
   pt-BR: "%{count} itens falharam: %{list}"
   ja: "%{count} 個の項目が失敗しました: %{list}"
-fail.list_separator:
-  en: "; "
-  zh-TW: "；"
-  zh-CN: "；"
-  de: "; "
-  es: "; "
-  pt-BR: "; "
-  ja: ";"
+fail.why_names:
+  en: "%{why} (%{names})"
+  zh-TW: "%{why}（%{names}）"
+  zh-CN: "%{why}（%{names}）"
+  de: "%{why} (%{names})"
+  es: "%{why} (%{names})"
+  pt-BR: "%{why} (%{names})"
+  ja: "%{why}（%{names}）"
+fail.more_items:
+  en: " and %{count} more"
+  zh-TW: " 等 %{count} 項"
+  zh-CN: " 等 %{count} 项"
+  de: " und %{count} weitere"
+  es: " y %{count} más"
+  pt-BR: " e mais %{count}"
+  ja: " ほか %{count} 件"
+fail.why_in_use:
+  en: in use by another program
+  zh-TW: 正由其他程式使用中
+  zh-CN: 正由其他程序使用
+  de: von einem anderen Programm verwendet
+  es: en uso por otro programa
+  pt-BR: em uso por outro programa
+  ja: 別のプログラムが使用中
+fail.why_denied:
+  en: no permission
+  zh-TW: 沒有權限
+  zh-CN: 没有权限
+  de: keine Berechtigung
+  es: sin permiso
+  pt-BR: sem permissão
+  ja: アクセス許可がありません
+fail.why_read_only:
+  en: read-only
+  zh-TW: 唯讀
+  zh-CN: 只读
+  de: schreibgeschützt
+  es: de solo lectura
+  pt-BR: somente leitura
+  ja: 読み取り専用
+fail.why_too_long:
+  en: path too long
+  zh-TW: 路徑太長
+  zh-CN: 路径太长
+  de: Pfad zu lang
+  es: ruta demasiado larga
+  pt-BR: caminho longo demais
+  ja: パスが長すぎます
+fail.why_no_bin:
+  en: can't go to the Recycle Bin
+  zh-TW: 無法移到資源回收筒
+  zh-CN: 无法移到回收站
+  de: kann nicht in den Papierkorb verschoben werden
+  es: no se puede enviar a la Papelera de reciclaje
+  pt-BR: não pode ir para a Lixeira
+  ja: ごみ箱に移動できません
+fail.why_bad_name:
+  en: names the Recycle Bin can't take
+  zh-TW: 資源回收筒無法處理的名稱
+  zh-CN: 回收站无法处理的名称
+  de: Namen, die der Papierkorb nicht aufnehmen kann
+  es: nombres que la Papelera de reciclaje no admite
+  pt-BR: nomes que a Lixeira não aceita
+  ja: ごみ箱が受け付けない名前
+fail.why_disk_full:
+  en: not enough space
+  zh-TW: 空間不足
+  zh-CN: 空间不足
+  de: nicht genug Speicherplatz
+  es: no hay espacio suficiente
+  pt-BR: espaço insuficiente
+  ja: 空き領域が足りません
+fail.why_offline:
+  en: network location unreachable
+  zh-TW: 無法連線到網路位置
+  zh-CN: 无法连接到网络位置
+  de: Netzwerkort nicht erreichbar
+  es: ubicación de red inaccesible
+  pt-BR: local de rede inacessível
+  ja: ネットワークの場所に接続できません
+fail.why_gone:
+  en: not found
+  zh-TW: 找不到
+  zh-CN: 找不到
+  de: nicht gefunden
+  es: no encontrado
+  pt-BR: não encontrado
+  ja: 見つかりません
+fail.why_other:
+  en: an unexpected error
+  zh-TW: 發生未預期的錯誤
+  zh-CN: 发生意外错误
+  de: ein unerwarteter Fehler
+  es: un error inesperado
+  pt-BR: um erro inesperado
+  ja: 予期しないエラー
 fail.sentence_gap:
   en: ". "
   zh-TW: "。"
