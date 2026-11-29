@@ -33,6 +33,7 @@ mod archive_password;
 mod click_parity;
 mod column_view;
 mod compress;
+mod dialog_keys;
 mod dividers;
 mod drag_threshold;
 mod external_programs;

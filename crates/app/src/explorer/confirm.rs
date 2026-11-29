@@ -1,6 +1,7 @@
 //! Confirmation dialogs: before recycling (when enabled) and on extension changes.
 //!
-//! Covers the whole window like Quick Look. Enter or Space confirms, Esc or clicking outside cancels.
+//! Covers the whole window like Quick Look. Enter confirms on the press and Space on the release
+//! (like a button in Windows), Esc or clicking outside cancels.
 //! Permanent delete always asks here, so the Windows copy engine never shows its own prompt.
 
 use std::path::PathBuf;
@@ -24,7 +25,6 @@ const CONTEXT: &str = "ConfirmDialog";
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", ConfirmOk, Some(CONTEXT)),
-        KeyBinding::new("space", ConfirmOk, Some(CONTEXT)),
         KeyBinding::new("escape", ConfirmCancel, Some(CONTEXT)),
     ]);
 }
@@ -59,6 +59,8 @@ pub(crate) struct Confirm {
     danger: bool,
     action: ConfirmAction,
     focus: FocusHandle,
+    /// Space went down in the dialog: its release confirms.
+    space_down: bool,
 }
 
 /// The confirmation dialog's own state: the one open and a cancelled one fading out. Only this
@@ -99,6 +101,7 @@ impl Explorer {
             danger,
             action,
             focus,
+            space_down: false,
         });
         cx.notify();
     }
@@ -291,6 +294,41 @@ impl Explorer {
         cx.notify();
     }
 
+    /// Space presses the dialog's confirm button, which acts on the release. The press is kept
+    /// from the list behind (Quick Look) and only counts if it began here.
+    fn confirm_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "space"
+            && !event.keystroke.modifiers.modified()
+            && let Some(confirm) = self.confirm_dialog.open.as_mut()
+        {
+            confirm.space_down = true;
+            cx.stop_propagation();
+        }
+    }
+
+    /// The release of a Space that went down in the dialog confirms.
+    fn confirm_key_up(
+        &mut self,
+        event: &gpui::KeyUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key != "space" {
+            return;
+        }
+        if let Some(confirm) = self.confirm_dialog.open.as_mut()
+            && std::mem::take(&mut confirm.space_down)
+        {
+            cx.stop_propagation();
+            self.confirm_ok(&ConfirmOk, window, cx);
+        }
+    }
+
     /// Cancel (Esc, the button, clicking outside): the dialog fades out. Confirming closes it at
     /// once, since the operation starts right away.
     fn confirm_cancel(&mut self, _: &ConfirmCancel, window: &mut Window, cx: &mut Context<Self>) {
@@ -384,6 +422,8 @@ impl Explorer {
                             .track_focus(&confirm.focus)
                             .on_action(cx.listener(Self::confirm_ok))
                             .on_action(cx.listener(Self::confirm_cancel))
+                            .on_key_down(cx.listener(Self::confirm_key_down))
+                            .on_key_up(cx.listener(Self::confirm_key_up))
                             .w(crate::theme::scaled_px(420.))
                             .p(theme::s_20())
                             .flex()
