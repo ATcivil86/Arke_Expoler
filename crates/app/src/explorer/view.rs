@@ -1686,6 +1686,25 @@ impl Explorer {
             .into_any_element()
     }
 
+    /// A blank disc: nothing to list, and Arke doesn't burn (#470). File Explorer does.
+    fn blank_disc_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        Self::empty_state_with(
+            kind_icon(FileKind::Folder, crate::theme::scaled_px(40.)),
+            t!("list.blank_disc").into_owned(),
+            Some(t!("list.blank_disc_hint").into_owned()),
+            Some(
+                div()
+                    .mt(theme::s_8())
+                    .child(outline_button(
+                        "blank-disc-burn",
+                        t!("list.burn_in_explorer"),
+                        cx.listener(|this, _: &ClickEvent, _, _| this.burn_in_file_explorer()),
+                    ))
+                    .into_any_element(),
+            ),
+        )
+    }
+
     /// Location that failed to open: say where and why, with retry, go up and edit path.
     fn render_failed(&self, failed: &super::FailedNav, cx: &mut Context<Self>) -> AnyElement {
         let name = failed.path.file_name().map_or_else(
@@ -1981,6 +2000,9 @@ impl Explorer {
         } else {
             let view_len = self.view().map(|v| v.len());
             match &self.model {
+                _ if self.blank_disc.is_some() && view_len.unwrap_or(0) == 0 => {
+                    self.blank_disc_page(cx)
+                }
                 _ if self.show_loading => message(t!("info.loading").to_string().into()),
                 Some(_) if view_len == Some(0) && self.content_searching() => {
                     message(t!("list.searching_contents").to_string().into())

@@ -45,9 +45,9 @@ pub(crate) use arke_platform::windows::{
 };
 pub(crate) use arke_platform::windows::{
     cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy, fast_recycle,
-    fileops, folder_visit, http, icons, jumplist, menu, menu_parts, net, openinfolder, packaged,
-    pdf, picker, process, quick_access, recycle, redirection_guard, registry, takeover, text, tray,
-    viewsite, virtual_drop,
+    fileops, folder_visit, http, icons, jumplist, menu, menu_parts, net, openinfolder, optical,
+    packaged, pdf, picker, process, quick_access, recycle, redirection_guard, registry, takeover,
+    text, tray, viewsite, virtual_drop,
 };
 #[cfg(test)]
 pub(crate) use arke_platform::windows::{long_tempdir, set_file_times};
@@ -1073,6 +1073,11 @@ impl Shell for WinShell {
 
     fn is_ejectable(&self, root: &Path) -> bool {
         crate::platform::windows::eject::is_ejectable(root)
+    }
+
+    fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        crate::platform::windows::optical::media(root)
     }
 
     fn format_drive(&self, root: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {

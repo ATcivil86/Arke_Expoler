@@ -37,9 +37,9 @@ const FILE_DEVICE_CD_ROM: u32 = 2;
 
 /// Query-only handle, closed on drop. Without read/write access it needs no admin rights and
 /// doesn't block the eject.
-struct Handle(Owned<HANDLE>);
+pub(crate) struct Handle(pub(crate) Owned<HANDLE>);
 
-fn open(path: &str) -> Option<Handle> {
+pub(crate) fn open(path: &str) -> Option<Handle> {
     let name = wide(path);
     // SAFETY: name is NUL-terminated and outlives the call.
     let handle = unsafe {
@@ -59,7 +59,7 @@ fn open(path: &str) -> Option<Handle> {
 }
 
 /// `E:\` → `E`
-fn letter(root: &Path) -> Option<char> {
+pub(crate) fn letter(root: &Path) -> Option<char> {
     let s = root.to_str()?;
     let mut chars = s.chars();
     let c = chars.next()?.to_ascii_uppercase();

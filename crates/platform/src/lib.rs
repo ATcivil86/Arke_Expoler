@@ -21,6 +21,7 @@
 )]
 pub mod error;
 pub mod http;
+pub mod disc;
 pub mod menu_handler;
 pub mod paths;
 pub mod takeover;

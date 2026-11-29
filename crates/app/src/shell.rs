@@ -18,6 +18,9 @@ pub(crate) use menu_handler::{
 // What platform calls fail with (`platform/error.rs`); [`ShellError`] has the text for it.
 pub(crate) use crate::platform::error::{EjectError, NetError, PlatformError};
 
+// What a drive's disc is (`platform/disc.rs`).
+pub(crate) use crate::platform::disc::DiscMedia;
+
 // The data the platform layer works with (`platform/types.rs`).
 #[cfg(test)]
 pub(crate) use crate::platform::types::Holder;
@@ -1000,6 +1003,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn is_ejectable(&self, root: &Path) -> bool {
         let _ = root;
         false
+    }
+    /// Whether the drive at `root` is an optical drive holding a blank disc (or no disc, or a
+    /// readable one): a few cheap system calls, asked before opening a drive so a blank disc isn't
+    /// listed for many seconds (#470). Background thread.
+    fn disc_media(&self, root: &Path) -> DiscMedia {
+        let _ = root;
+        DiscMedia::NotOptical
     }
     /// Windows' Format dialog for the drive at `root`, owned by `owner`. Background thread (the
     /// dialog is modal).

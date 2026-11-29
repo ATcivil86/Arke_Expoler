@@ -24,6 +24,7 @@ pub mod jumplist;
 pub mod menu;
 pub mod menu_parts;
 pub mod net;
+pub mod optical;
 pub mod openinfolder;
 pub mod packaged;
 pub mod pdf;

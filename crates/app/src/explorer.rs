@@ -885,6 +885,9 @@ pub(crate) struct Explorer {
     pub(crate) error: Option<String>,
     /// Failed on first open: the list shows an error page instead of a toast.
     pub(crate) failed: Option<FailedNav>,
+    /// The optical drive being opened (or open) holds a blank disc: the list shows a note instead
+    /// of waiting to list nothing (#470).
+    pub(crate) blank_disc: Option<PathBuf>,
     /// Scrollbar drag state.
     pub(crate) scrollbar_drag: crate::scrollbar::ScrollbarDrag,
     /// The same for the sideways scrollbar under Details columns wider than the pane.
@@ -1165,6 +1168,7 @@ impl Explorer {
             show_loading: false,
             error: None,
             failed: None,
+            blank_disc: None,
             scrollbar_drag: crate::scrollbar::ScrollbarDrag::default(),
             hscrollbar_drag: crate::scrollbar::ScrollbarDrag::default(),
             ring: std::rc::Rc::default(),
@@ -1418,6 +1422,7 @@ impl Explorer {
             self.clear_suggestions();
             self.error = None;
             self.failed = None;
+            self.blank_disc = None;
             self.error_action = None;
             self.notice.text = None;
             self.renaming = None;
@@ -1430,6 +1435,7 @@ impl Explorer {
             // So does Quick Look: left open, it would pop up again over the new folder.
             self.close_quick_look(cx);
         }
+        self.probe_disc(&path, cx);
         self.pending = Some(PendingNav {
             generation,
             path,
@@ -1453,6 +1459,49 @@ impl Explorer {
             });
         }));
         cx.notify();
+    }
+
+    /// Opening a drive's root: asks, off the UI thread, whether it is an optical drive with a blank
+    /// disc. Listing one takes many seconds and finds nothing, so the list shows a note for it as
+    /// soon as the answer is in (#470). Other folders cost nothing, and other drives a thread
+    /// that returns after one drive-type query; the listing itself never waits for it.
+    fn probe_disc(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if path.parent().is_some() || arke_core::remote::is_remote(path) {
+            return;
+        }
+        let shell = Arc::clone(&self.services.shell);
+        let root = path.to_path_buf();
+        let (tx, rx) = flume::bounded(1);
+        let asked = root.clone();
+        spawn_thread("disc-probe", move || {
+            let _ = tx.send(shell.disc_media(&asked));
+        });
+        cx.spawn(async move |this, cx| {
+            let media = rx.recv_async().await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                let target = this.pending.as_ref().map(|p| p.path.as_path());
+                let here = target.or_else(|| this.current_path()) == Some(root.as_path());
+                let blank = here && media == crate::shell::DiscMedia::Blank;
+                if this.blank_disc.is_some() != blank {
+                    this.blank_disc = blank.then_some(root);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Open the blank disc's drive in File Explorer, which burns through its own staging area.
+    pub(crate) fn burn_in_file_explorer(&self) {
+        let Some(root) = self.blank_disc.clone() else {
+            return;
+        };
+        let shell = Arc::clone(&self.services.shell);
+        spawn_thread("burn-in-explorer", move || {
+            if let Err(e) = shell.reveal_in_explorer(&root, false) {
+                log::info!("open {} in File Explorer: {e}", root.display());
+            }
+        });
     }
 
     /// Error banner button: retry, or log in with credentials and then open.

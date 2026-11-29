@@ -4078,6 +4078,30 @@ list.empty:
   es: Esta carpeta está vacía
   pt-BR: Esta pasta está vazia
   ja: このフォルダーは空です
+list.blank_disc:
+  en: This disc is blank
+  zh-TW: 這張光碟是空白的
+  zh-CN: 这张光盘是空白的
+  de: Diese Disc ist leer
+  es: Este disco está en blanco
+  pt-BR: Este disco está em branco
+  ja: このディスクは空白です
+list.blank_disc_hint:
+  en: Arke can't burn discs yet.
+  zh-TW: Arke 還不能燒錄光碟。
+  zh-CN: Arke 暂时还不能刻录光盘。
+  de: Arke kann noch keine Discs brennen.
+  es: Arke todavía no puede grabar discos.
+  pt-BR: O Arke ainda não consegue gravar discos.
+  ja: Arke はまだディスクに書き込めません。
+list.burn_in_explorer:
+  en: Burn with File Explorer
+  zh-TW: 用檔案總管燒錄
+  zh-CN: 用文件资源管理器刻录
+  de: Mit Datei-Explorer brennen
+  es: Grabar con el Explorador de archivos
+  pt-BR: Gravar com o Explorador de Arquivos
+  ja: エクスプローラーで書き込む
 list.no_shares:
   en: No shared folders
   zh-TW: 沒有共用資料夾
