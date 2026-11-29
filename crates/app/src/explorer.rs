@@ -1836,6 +1836,7 @@ impl Explorer {
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
         self.folder_sizes.invalidate();
+        self.revisit_cloud_folder();
         self.reload(cx);
         self.parent_relist();
         if self.search.mode {

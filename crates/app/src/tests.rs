@@ -242,6 +242,8 @@ struct FakeShell {
     cloud_placeholders: Mutex<Vec<Arc<str>>>,
     /// What panes told the shell they show (`None`: left), and the last visit's callbacks.
     folder_visits: Mutex<Vec<(u64, Option<PathBuf>)>>,
+    /// Panes whose announced folder was shown again (F5).
+    folder_revisits: Mutex<Vec<u64>>,
     visit_changed: Mutex<Option<Box<dyn Fn() + Send>>>,
     visit_select: Mutex<Option<SelectCallback>>,
     /// Network probe handed to the directory service (servers and their shares).
@@ -1134,6 +1136,10 @@ impl Shell for FakeShell {
             *self.visit_changed.lock() = Some(visit.changed);
             *self.visit_select.lock() = Some(visit.select);
         }
+    }
+
+    fn folder_revisit(&self, slot: u64) {
+        self.folder_revisits.lock().push(slot);
     }
 
     fn recent_files_enabled(&self) -> bool {
