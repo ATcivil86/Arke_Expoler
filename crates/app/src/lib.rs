@@ -1582,6 +1582,36 @@ fn default_window_size(cx: &App) -> gpui::Size<gpui::Pixels> {
     )
 }
 
+/// The size a later window (not the first) opens at: the remembered window size, at most the
+/// screen's usable area and at least the window minimum (unless the screen is smaller). The
+/// position is not remembered; the window is centered.
+fn remembered_size(
+    place: settings::WindowPlace,
+    usable: gpui::Size<gpui::Pixels>,
+) -> gpui::Size<gpui::Pixels> {
+    let fit = |want: f32, lo: f32, room: gpui::Pixels| px(want.max(lo)).min(room);
+    size(
+        fit(place.width, 720., usable.width),
+        fit(place.height, 480., usable.height),
+    )
+}
+
+/// Bounds for a window opened while another one exists: centered, in the remembered size
+/// ([`remembered_size`]). `None` for the first window, or without a remembered size: the default
+/// size.
+fn later_window_bounds(
+    first_window: bool,
+    remembered: Option<settings::WindowPlace>,
+    cx: &App,
+) -> Option<WindowBounds> {
+    if first_window {
+        return None;
+    }
+    let usable = cx.primary_display()?.visible_bounds().size;
+    let size = remembered_size(remembered?, usable);
+    Some(WindowBounds::Windowed(Bounds::centered(None, size, cx)))
+}
+
 /// Where a saved window opens again.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Restored {
@@ -2098,7 +2128,7 @@ fn open_explorer_window(
     // touch locations that might block. No path given: if settings say "last location/last tabs",
     // open there (switching once settings finish loading).
     let first_window = cx.windows().is_empty();
-    let (last, mut sessions, pinned, place, single_window, loaded) = {
+    let (last, mut sessions, pinned, place, remembered, single_window, loaded) = {
         let store = settings::SettingsStore::global(cx).read(cx);
         let start = update::start_location(store.settings.start_location);
         let last =
@@ -2137,6 +2167,7 @@ fn open_explorer_window(
             sessions,
             pinned,
             place,
+            store.settings.window,
             store.settings.single_window,
             store.loaded,
         )
@@ -2157,7 +2188,9 @@ fn open_explorer_window(
             path,
             default: false,
             session: None,
-            bounds: restored.map(|r| r.bounds),
+            bounds: restored
+                .map(|r| r.bounds)
+                .or_else(|| later_window_bounds(first_window, remembered, cx)),
             display: restored.and_then(|r| r.display),
             focus: true,
         };
@@ -2191,7 +2224,9 @@ fn open_explorer_window(
         path,
         default: start_default,
         session: front.map(|w| w.session),
-        bounds: restored.map(|r| r.bounds),
+        bounds: restored
+            .map(|r| r.bounds)
+            .or_else(|| later_window_bounds(first_window, remembered, cx)),
         display: restored.and_then(|r| r.display),
         focus: true,
     };
@@ -2535,6 +2570,34 @@ mod arg_tests {
         assert_eq!(
             place_on_screens(small, &screens, Some(main)).map(|r| r.bounds),
             Some(WindowBounds::Windowed(screen(10., 10., 720., 480.)))
+        );
+    }
+
+    /// Later windows open at the remembered size, never larger than the usable screen and never
+    /// below the window minimum.
+    #[test]
+    fn a_later_window_uses_the_remembered_size() {
+        let usable = size(px(1920.), px(1040.));
+        assert_eq!(
+            remembered_size(place(50., 50., false), usable),
+            size(px(1000.), px(700.))
+        );
+        let huge = settings::WindowPlace {
+            width: 5000.,
+            height: 3000.,
+            ..place(0., 0., true)
+        };
+        assert_eq!(remembered_size(huge, usable), usable);
+        let tiny = settings::WindowPlace {
+            width: 100.,
+            height: 100.,
+            ..place(0., 0., false)
+        };
+        assert_eq!(remembered_size(tiny, usable), size(px(720.), px(480.)));
+        // A screen smaller than the minimum wins over the minimum.
+        assert_eq!(
+            remembered_size(tiny, size(px(640.), px(400.))),
+            size(px(640.), px(400.))
         );
     }
 }
