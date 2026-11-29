@@ -1780,13 +1780,18 @@ pub(crate) fn move_window(
     }
 }
 
-/// Returns whether the window ended up in front.
+/// How long `raise` waits for a minimized window to be restored before it tries to activate it.
+const RESTORE_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
+/// How often, and how far apart, `raise` tries to take the foreground (Windows can apply the
+/// switch a moment after the call returns, or refuse the first try right after a restore).
+const RAISE_TRIES: u32 = 3;
+const RAISE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(40);
+
+/// Returns whether the window ended up in front. Runs on the `to-front` thread.
 fn raise(hwnd: isize, also: Option<u32>) -> bool {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SW_RESTORE,
-        SetForegroundWindow, ShowWindowAsync,
+        GetForegroundWindow, IsIconic, SW_RESTORE, ShowWindowAsync,
     };
     let target = HWND(hwnd as *mut _);
     // SAFETY: a plain Win32 call on Arke's own window.
@@ -1794,12 +1799,36 @@ fn raise(hwnd: isize, also: Option<u32>) -> bool {
         // Ignored: whether the window came to the front is read back at the end.
         // SAFETY: as above.
         let _ = unsafe { ShowWindowAsync(target, SW_RESTORE) };
+        // The restore is carried out by the window's own thread, a moment later. Activating the
+        // window before that leaves it minimized behind the foreground program with a flashing
+        // taskbar button, which is what Win+E on a minimized Arke did at times (#573).
+        let waited = std::time::Instant::now();
+        // SAFETY: as above.
+        while unsafe { IsIconic(target) }.as_bool() && waited.elapsed() < RESTORE_WAIT {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
+    for attempt in 0..RAISE_TRIES {
+        if attempt > 0 {
+            std::thread::sleep(RAISE_RETRY_AFTER);
+        }
+        // SAFETY: no arguments.
+        if unsafe { GetForegroundWindow() } == target || take_foreground(target, also) {
+            return true;
+        }
+    }
+    false
+}
+
+/// One try at making `target` the foreground window, sharing input state with the thread that holds
+/// the foreground (and `also`) while `SetForegroundWindow` runs. True when it is in front after.
+fn take_foreground(target: windows::Win32::Foundation::HWND, also: Option<u32>) -> bool {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+    };
     // SAFETY: no arguments.
     let front = unsafe { GetForegroundWindow() };
-    if front == target {
-        return true;
-    }
     // SAFETY: no arguments.
     let me = unsafe { GetCurrentThreadId() };
     let mut threads: Vec<u32> = Vec::new();
