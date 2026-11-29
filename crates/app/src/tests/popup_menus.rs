@@ -811,9 +811,10 @@ fn shift_click_on_the_menus_delete_button_asks_to_delete_permanently(cx: &mut Te
     view.update(cx, |v, _| assert!(v.confirm_title().is_none()));
     assert!(shell.ops().is_empty());
 
-    // Space confirms.
+    // Space confirms, on its release.
     click_menu_delete(&view, cx, Modifiers::shift());
     cx.simulate_keystrokes("space");
+    super::dialog_keys::release(cx, "space");
     wait_until(cx, &view, "purged", |v| {
         v.running.count() == 0 && names(v).is_empty()
     });
@@ -824,6 +825,59 @@ fn shift_click_on_the_menus_delete_button_asks_to_delete_permanently(cx: &mut Te
             recycle: false,
         }]
     );
+}
+
+/// The path bar's folder menu, when it lists more folders than fit, has the sidebar's scrollbar
+/// (#558): a press on its track below the thumb pages down.
+#[gpui::test]
+fn a_long_path_bar_folder_menu_has_a_scrollbar(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", (0..80).map(|i| dir(&format!("f{i:02}"))).collect());
+    fs.insert_dir(r"C:\a\f00", vec![file("x.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\a\f00");
+    wait_until(cx, &view, "load", loaded(r"C:\a\f00"));
+    let scale = cx.update(|window, _| window.scale_factor());
+    crate::popup::set_test_monitors(vec![Monitor {
+        bounds: ScreenRect::new(0, -4000, 8000, 10_000),
+        work: ScreenRect::new(0, -4000, 8000, 10_000),
+        scale,
+    }]);
+    view.update_in(cx, |v, window, cx| {
+        v.show_folders(
+            std::path::PathBuf::from(r"C:\a"),
+            Some(std::path::PathBuf::from(r"C:\a\f00")),
+            px(200.),
+            false,
+            window,
+            cx,
+        );
+    });
+    wait_until(cx, &view, "listed", |v| {
+        v.path_popup_for_test()
+            .is_some_and(|(placed, ..)| placed.is_some())
+    });
+    cx.run_until_parked();
+
+    let popup = popups(cx).pop().expect("the menu has a window");
+    let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+    popup_cx.run_until_parked();
+    let list = popup_cx
+        .debug_bounds("path-popup-list")
+        .expect("the list is drawn in the menu window");
+    let scrolled =
+        |cx: &mut VisualTestContext| view.update(cx, |v, _| v.path_popup_scroll_for_test());
+    let (top, max) = scrolled(cx).expect("the menu is open");
+    assert_eq!(top, px(0.), "starts at the top");
+    assert!(max > px(0.), "80 folders don't fit: {max:?}");
+
+    // A press on the track, below the thumb, pages down.
+    let at = point(list.right() - px(3.), list.bottom() - px(8.));
+    popup_cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    popup_cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    popup_cx.run_until_parked();
+    cx.run_until_parked();
+    let (top, _) = scrolled(cx).expect("the press on the track doesn't close the menu");
+    assert!(top > px(0.), "paged down, to {top:?}");
 }
 
 /// A plain click on the menu's Delete button still recycles, without asking.
