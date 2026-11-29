@@ -12,7 +12,9 @@
 //!   double click there maximizes it.
 //!
 //! Pane row (the first row of each pane's paper): Up, the path bar, a chip while the pane is
-//! filtered, the item count or the selection's actions, and the view buttons.
+//! filtered, the item count or the selection's actions, and the view buttons. The path bar keeps
+//! a share of the row set by the pane's width, and takes what the rest leaves over; what folds
+//! beside it depends on the width alone, never on the folder shown (see `explorer/fold.rs`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -44,12 +46,13 @@ fn search_rest_max() -> gpui::Pixels {
 }
 /// A path bar narrower than this shows only "… › current folder" (no trailing ›, little blank
 /// end), so the current folder's name keeps some room. The selection's buttons fold into "⋯"
-/// before they would push the path bar below it (#388).
+/// before they would push the path bar below its share of the row (`fold::path_bar_width`,
+/// wider than this), so only a pane too narrow for that share gets here (#388, #528).
 pub(super) fn path_compact_below() -> gpui::Pixels {
     crate::theme::scaled_px(200.)
 }
-/// The path bar keeps at least this much of the pane row; the item count and the selection's
-/// actions give way first.
+/// The path bar keeps at least this much of the pane row even when the row has no room for its
+/// share; the item count and the selection's actions give way first.
 fn path_min() -> gpui::Pixels {
     crate::theme::scaled_px(160.)
 }
@@ -381,14 +384,15 @@ impl Explorer {
             .display_path()
             .and_then(arke_core::path::parent)
             .is_some();
-        // How the row fits (#388, #474, #528), decided once: the path bar collapses levels only
-        // when the row says so.
+        // How the row fits (#388, #474, #528), from the pane's width alone: the path bar keeps
+        // its share whatever folder it shows, and collapses levels to fit its box.
         let selecting = !self.search.mode && !self.selection.is_empty();
         let fold = self.row_layout(selecting, window, cx);
         self.row_fold.row = Some(fold);
-        // A narrow path bar (as laid out on the last frame) keeps only the current folder.
+        // A path bar squeezed narrow (as laid out on the last frame) keeps only the current
+        // folder.
         let slot = self.path_bar.slot.get();
-        let compact = fold.collapse && slot > px(0.) && slot < path_compact_below();
+        let compact = fold.squeezed && slot > px(0.) && slot < path_compact_below();
         // The path bar is a stop of its own: built before the row's buttons are recorded.
         let path = self.render_path_slot(compact, window, cx);
         // The row's buttons are recorded as they are built (see `explorer/toolbar.rs`).

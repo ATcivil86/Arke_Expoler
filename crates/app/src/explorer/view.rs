@@ -619,16 +619,15 @@ impl Explorer {
         }
     }
 
-    /// How the pane row fits next to the path bar (#388, #474, #528): the view switcher gives way
-    /// to the view options button, Sort moves into "⋯", the selection's summary shortens and its
-    /// buttons move into "⋯" one at a time, and the path bar loses levels only once all of that
-    /// is folded (see [`fold`]). The path bar keeps at least
-    /// [`super::top_bar::path_compact_below`] too, below which it shows only the current folder.
-    /// The room is what the path bar, the row's info (item count or selection) and the view tools
-    /// that fold took on the last frame: their sum doesn't change with what they show, so the
-    /// choice settles at once. With nothing selected the info stays as wide as it was drawn.
-    /// Before the row was laid out, the pane's width decides between everything and everything
-    /// folded.
+    /// How the pane row fits next to the path bar's share of it (#388, #474, #528): the view
+    /// switcher gives way to the view options button, Sort moves into "⋯", the selection's
+    /// summary shortens and its buttons move into "⋯" one at a time (see [`fold`]). The share
+    /// comes from the pane's width alone ([`Self::path_bar_share`]), so the folder shown, deep or
+    /// not, changes nothing here; the path bar collapses levels in whatever box it gets. The room
+    /// is what the path bar, the row's info (item count or selection) and the view tools that
+    /// fold took on the last frame: their sum doesn't change with what they show, so the choice
+    /// settles at once. With nothing selected the info stays as wide as it was drawn. Before the
+    /// row was laid out, the pane's width decides between everything and everything folded.
     pub(super) fn row_layout(&self, selecting: bool, window: &Window, cx: &App) -> RowLayout {
         let info = if selecting {
             let count = self.selection.len();
@@ -685,25 +684,38 @@ impl Explorer {
             return fold::row_layout(room, 0., &parts);
         }
         let (info, tools) = (self.row_slots.info.get(), self.row_slots.tools.get());
-        let need = self
-            .path_full_width(window)
-            .max(super::top_bar::path_compact_below());
-        let [path, info, tools, need] = [path, info, tools, need].map(f32::from);
+        let [path, info, tools] = [path, info, tools].map(f32::from);
         let room = path + info + tools;
-        let layout = fold::row_layout(room, need, &parts);
+        let share = self.path_bar_share();
+        let layout = fold::row_layout(room, share, &parts);
         // Once per change: the row draws on every hover.
-        let seen = (path, info, tools, need, layout);
+        let seen = (path, info, tools, share, layout);
         if log::log_enabled!(target: "arke::fold", log::Level::Debug)
             && self.row_slots.logged.replace(Some(seen)) != Some(seen)
         {
             let (info_width, tools_width) = parts.widths(&layout);
             log::debug!(
                 target: "arke::fold",
-                "room {room} = path slot {path} + info {info} + tools {tools}; path needs {need}, \
-                 info {info_width} and tools {tools_width} wide: {layout:?}",
+                "room {room} = path slot {path} + info {info} + tools {tools}; path bar's share \
+                 {share}, info {info_width} and tools {tools_width} wide: {layout:?}",
             );
         }
         layout
+    }
+
+    /// The width the path bar keeps in this pane's row, whatever folder it shows (#528): see
+    /// [`fold::path_bar_width`], from the pane's width with the preview pane it spans.
+    pub(super) fn path_bar_share(&self) -> f32 {
+        fold::path_bar_width(
+            f32::from(self.measured.bar_width),
+            f32::from(theme::scaled_px(1.)),
+        )
+    }
+
+    /// Tests: the width the path bar keeps in this pane's row.
+    #[cfg(test)]
+    pub(crate) fn path_bar_share_for_test(&self) -> Pixels {
+        px(self.path_bar_share())
     }
 
     /// Tests: "⋯" pressed, wherever it is.
@@ -2957,7 +2969,7 @@ impl Measured {
     }
 }
 
-/// Path slot, info and tools widths, the path's whole width, and the layout last logged for the
+/// Path slot, info and tools widths, the path bar's share, and the layout last logged for the
 /// pane row.
 type FoldLogged = (f32, f32, f32, f32, RowLayout);
 
