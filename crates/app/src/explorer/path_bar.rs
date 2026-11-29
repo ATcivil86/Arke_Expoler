@@ -193,6 +193,9 @@ struct PathPopup {
     focus: FocusHandle,
     /// The window it is drawn in (`popup.rs`).
     popup: crate::popup::Single,
+    /// Where the list is scrolled, and its scrollbar's state (the same bar as the sidebar's).
+    scroll: gpui::ScrollHandle,
+    scrollbar: crate::scrollbar::ScrollbarDrag,
 }
 
 /// The › or "…" menu a press outside it closed: which one (`menu`, `current`) and where the
@@ -378,6 +381,8 @@ impl Explorer {
             request,
             focus,
             popup: crate::popup::Single::new(),
+            scroll: gpui::ScrollHandle::new(),
+            scrollbar: crate::scrollbar::ScrollbarDrag::default(),
         });
         cx.notify();
         request
@@ -1243,12 +1248,17 @@ impl Explorer {
             None => note(t!("info.loading").into_owned()),
             Some(items) if items.is_empty() => note(t!("path.no_folders").into_owned()),
             Some(items) => div()
-                .id("path-popup-list")
-                .flex()
-                .flex_col()
-                .max_h(popup_max_h())
-                .overflow_y_scroll()
-                .children(items.iter().enumerate().flat_map(|(ix, item)| {
+                .relative()
+                .child(
+                    div()
+                        .id("path-popup-list")
+                        .debug_selector(|| "path-popup-list".to_owned())
+                        .flex()
+                        .flex_col()
+                        .max_h(popup_max_h())
+                        .overflow_y_scroll()
+                        .track_scroll(&popup.scroll)
+                        .children(items.iter().enumerate().flat_map(|(ix, item)| {
                     let current =
                         popup.current.is_some() && item.path() == popup.current.as_deref();
                     let icon = item.icon.map_or_else(
@@ -1280,7 +1290,14 @@ impl Explorer {
                     ))
                     .into_any_element();
                     line.into_iter().chain([row])
-                }))
+                })),
+                )
+                // The same scrollbar as the sidebar's places (#427, #558), only while the list is
+                // longer than the menu.
+                .child(crate::scrollbar::scrollbar(
+                    popup.scroll.clone(),
+                    Rc::clone(&popup.scrollbar),
+                ))
                 .into_any_element(),
         };
         let roots = popup.menu == Menu::Roots;
@@ -1704,6 +1721,12 @@ impl Explorer {
     ) -> Option<(Option<crate::popup::ScreenRect>, Option<usize>, bool)> {
         let popup = self.path_bar.popup.as_ref()?;
         Some((popup.popup.placed(), popup.highlighted, popup.keyboard))
+    }
+
+    /// Tests: how far the open › menu's list is scrolled down, and how far it can be.
+    pub(crate) fn path_popup_scroll_for_test(&self) -> Option<(Pixels, Pixels)> {
+        let popup = self.path_bar.popup.as_ref()?;
+        Some((-popup.scroll.offset().y, popup.scroll.max_offset().y))
     }
 
     /// Tests: the open › menu's rows as (name, detail, in bold).
