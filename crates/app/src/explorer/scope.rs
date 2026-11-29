@@ -257,7 +257,13 @@ fn to_results(found: Found, generation: arke_core::service::Gen) -> SearchResult
             };
             Arc::new(SearchHit {
                 rel: Arc::from(hit.path.to_string_lossy().as_ref()),
-                entry: Entry::new(name.as_str(), kind, hit.size, hit.modified, 0),
+                entry: Entry::new(
+                    name.as_str(),
+                    kind,
+                    hit.size,
+                    hit.modified,
+                    hit.attributes(),
+                ),
                 snippet: None,
             })
         })

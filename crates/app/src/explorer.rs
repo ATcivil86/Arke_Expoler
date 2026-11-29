@@ -1212,7 +1212,8 @@ impl Explorer {
             dir_service = dir_service.with_probe(probe);
         }
         let search_tx = events_tx.clone();
-        // Below a network location in "this PC" search, its index stands in for walking the share.
+        // Below a drive or network location in "this PC" search, its index stands in for walking
+        // all of it (#563).
         let search = SearchService::with_index(
             Arc::clone(&services.fs),
             Arc::new(move |results| {
