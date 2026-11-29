@@ -5466,14 +5466,6 @@ error.not_on_remote:
   es: No disponible para elementos de un servidor
   pt-BR: Indisponível para itens em um servidor
   ja: サーバー上の項目では使えません
-jumplist.pinned:
-  en: Pinned
-  zh-TW: "已釘選"
-  zh-CN: 已固定
-  de: Angeheftet
-  es: Anclados
-  pt-BR: Fixados
-  ja: ピン留め済み
 jumplist.recent:
   en: Recent
   zh-TW: 最近

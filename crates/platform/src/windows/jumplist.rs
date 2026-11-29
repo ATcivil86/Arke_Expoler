@@ -1,4 +1,4 @@
-//! Taskbar jump list: pinned and recent folders that open in Arke, plus a "New window" task.
+//! Taskbar jump list: favorite and recent folders that open in Arke, plus a "New window" task.
 //!
 //! Uses `ICustomDestinationList`; Windows stores the list in the Recent folder, no registry
 //! writes. Each entry is a shortcut to arke.exe with the folder as argument. Entries the user
@@ -126,8 +126,8 @@ unsafe fn removed_args(removed: &IObjectArray) -> HashSet<String> {
 
 /// The words of the jump list, in the user's language, and how a new window is asked for.
 pub struct Labels<'a> {
-    /// The pinned folders' category.
-    pub pinned: &'a str,
+    /// The favorites' category (named so it doesn't clash with Windows' own "Pinned").
+    pub favorites: &'a str,
     /// The recent folders' category.
     pub recent: &'a str,
     /// The task that opens a new window.
@@ -182,7 +182,7 @@ pub fn update(
         (added > 0).then(|| col.cast().ok()).flatten()
     };
     if let Some(arr) = category(pinned, &[]) {
-        let name = wide(labels.pinned);
+        let name = wide(labels.favorites);
         // A removed entry makes the whole category fail. They are skipped above; if it
         // still fails, the category is left out.
         // SAFETY: as above; name outlives the call.

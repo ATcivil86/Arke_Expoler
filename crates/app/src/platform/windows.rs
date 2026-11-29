@@ -2125,7 +2125,7 @@ fn total_size(sources: &[PathBuf]) -> Option<u64> {
 /// opens a new window. Call from a background thread.
 pub(crate) fn update_jump_list(pinned: &[PathBuf], recent: &[PathBuf]) -> Result<(), ShellError> {
     let labels = jumplist::Labels {
-        pinned: &t!("jumplist.pinned"),
+        favorites: &t!("sidebar.favorites"),
         recent: &t!("jumplist.recent"),
         new_window: &t!("tray.open"),
         new_window_args: crate::instance::NEW_WINDOW_ARG,
