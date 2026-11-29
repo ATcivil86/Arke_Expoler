@@ -93,6 +93,9 @@ pub struct WindowsWindowState {
     /// Buttons pressed in the client area and not yet released, one bit each (see
     /// `handle_capture_changed_msg` in `events.rs`).
     pub pressed_buttons: Cell<u8>,
+    /// Arke: touch screen contacts in progress, reported to GPUI as touch events (see
+    /// `touch.rs`).
+    pub touches: Touches,
 
     pub display: Cell<WindowsDisplay>,
     /// Flag to instruct the `VSyncProvider` thread to invalidate the directx devices
@@ -209,6 +212,7 @@ impl WindowsWindowState {
             nc_button_pressed: Cell::new(nc_button_pressed),
             activate_on_release: Cell::new(false),
             pressed_buttons: Cell::new(0),
+            touches: Touches::default(),
             display: Cell::new(display),
             fullscreen: Cell::new(fullscreen),
             initial_placement: Cell::new(initial_placement),
