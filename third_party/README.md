@@ -60,6 +60,10 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   contact now wakes the window, and the window keeps drawing while the gesture runs or glides
   on (`RUNNING`, `INERTIA`). Before, a two-finger scroll over a window that hadn't been clicked
   read one update and stopped until a click woke the window. (#258)
+- `src/window.rs` `PlatformWindow::start_window_move` (upstream's Windows window leaves the
+  default, which does nothing): posts `WM_NCLBUTTONDOWN` with `HTCAPTION` at the cursor after
+  `ReleaseCapture`, so the system's move loop takes over as if the title bar had been pressed.
+  Arke uses it when the search box is dragged.
 - `src/window.rs` `impl Drop for WindowsWindow`: a window closed from its title bar has already
   been destroyed by Windows when GPUI drops it, so hiding it, revoking its drop target and
   destroying it again each failed and logged an "invalid window handle" error (four per closed
@@ -260,6 +264,10 @@ The test platform, which only builds with the `test-support` feature:
 - `src/app/test_context.rs`: `TestAppContext::simulate_window_a11y_activation` and
   `simulate_window_a11y_action`, and `VisualTestContext::simulate_a11y_activation` and
   `simulate_a11y_action`, which run until parked.
+
+- `src/platform/test/window.rs` and `src/app/test_context.rs`: `start_window_move` counts instead
+  of panicking, and `TestWindow::window_moves`, `TestAppContext::window_moves` and
+  `VisualTestContext::window_moves` read the count.
 
 With them, tests read what a screen reader is given through `Window::debug_a11y_tree_json`
 (`crates/app/src/tests/a11y_tree.rs`, #322).

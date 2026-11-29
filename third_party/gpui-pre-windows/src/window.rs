@@ -1056,6 +1056,32 @@ impl PlatformWindow for WindowsWindow {
         }
     }
 
+    // Arke: the window follows the pointer, as if the title bar (`HTCAPTION`) had been pressed.
+    // Posted rather than sent, since this runs inside the handler of a mouse move and the move
+    // loop must not start in the middle of it.
+    fn start_window_move(&self) {
+        let mut at = POINT::default();
+        // SAFETY: `at` is a valid `POINT` that `GetCursorPos` fills in.
+        if let Err(err) = unsafe { GetCursorPos(&mut at) } {
+            log::debug!("no cursor position: {err}");
+            return;
+        }
+        // SAFETY: releases the mouse capture of this thread; it takes no arguments.
+        unsafe { ReleaseCapture().log_err() };
+        // The screen position goes in the low and high words of `lparam`, as in `WM_NCLBUTTONDOWN`.
+        let lparam = LPARAM(((at.y as u16 as isize) << 16) | (at.x as u16 as isize));
+        // SAFETY: posts a message to this window, which is valid for as long as `self`.
+        unsafe {
+            PostMessageW(
+                Some(self.0.hwnd),
+                WM_NCLBUTTONDOWN,
+                WPARAM(HTCAPTION as usize),
+                lparam,
+            )
+            .log_err();
+        }
+    }
+
     fn toggle_fullscreen(&self) {
         if unsafe { IsWindowVisible(self.0.hwnd).as_bool() } {
             self.0.toggle_fullscreen();

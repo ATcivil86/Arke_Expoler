@@ -20,7 +20,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Focusable as _, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, SharedString, Window, canvas, div, prelude::*, px, svg,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, canvas, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
@@ -82,6 +82,9 @@ pub(crate) struct TopRow {
     /// The search box was focused on this press already (its magnifier, or its query): the
     /// click that ends the press leaves its text alone.
     pub(super) search_focused_on_press: bool,
+    /// Where a press on the search box began while it wasn't being typed in: dragging away from
+    /// it moves the window, like the rest of the title bar.
+    search_press: Option<Point<Pixels>>,
     /// What the search box's placeholder was made for: the scope, the folder it names, and
     /// whether it is the short one.
     placeholder_for: Option<(Scope, Option<String>, bool)>,
@@ -557,12 +560,24 @@ impl Explorer {
                     .focus_handle(cx)
                     .is_focused(window);
                 this.top_row.search_focused_on_press = collapsed || summary || typing;
+                this.top_row.search_press = (!typing).then_some(e.position);
                 if collapsed {
                     this.focus_filter_input(window, cx);
                 } else if summary {
                     this.search_summary_pressed(e.position, false, window, cx);
                 }
             }),
+        )
+        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+            this.search_press_moved(e, window, cx);
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseUpEvent, _, _| this.top_row.search_press = None),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseUpEvent, _, _| this.top_row.search_press = None),
         )
         .when(summary, |d| {
             d.on_mouse_down(
@@ -578,6 +593,33 @@ impl Explorer {
                 this.focus_filter_input(window, cx);
             }
         }))
+    }
+
+    /// The pointer moved over the search box: with a press that began while the box wasn't being
+    /// typed in, going past the system's drag threshold moves the window, as a drag on the empty
+    /// title bar does (the click that would have entered the search doesn't). Typing, a drag
+    /// selects text instead (#410).
+    fn search_press_moved(
+        &mut self,
+        e: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(start) = self.top_row.search_press else {
+            return;
+        };
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.top_row.search_press = None;
+            return;
+        }
+        let moved = e.position - start;
+        let threshold = cx.drag_threshold();
+        if moved.x.abs() <= threshold.width && moved.y.abs() <= threshold.height {
+            return;
+        }
+        self.top_row.search_press = None;
+        self.top_row.search_focused_on_press = true;
+        window.start_window_move();
     }
 
     /// Records where the search box's text is drawn while it shows its query without being used

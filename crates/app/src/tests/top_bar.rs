@@ -1214,3 +1214,66 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
     assert_eq!(in_zh(cx, Scope::Here, "zh-CN"), "搜索“reports”（Ctrl+F）");
     assert_eq!(in_zh(cx, Scope::Computer, "zh-CN"), "搜索整台电脑");
 }
+
+// Dragging the search box moves the window, like the rest of the title bar.
+
+/// A press at the box's middle, a move by `by` with the button down, and the release.
+fn drag_search_box(cx: &mut VisualTestContext, by: f32) {
+    cx.set_drag_threshold(size(px(4.), px(4.)));
+    let at = bounds(cx, "filter-box").center();
+    let to = at + point(px(by), px(0.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(cx);
+}
+
+#[gpui::test]
+fn a_small_move_on_the_search_box_is_still_a_click(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_deep(cx, 1600.);
+    drag_search_box(cx, 3.);
+    assert_eq!(cx.window_moves(), 0);
+    assert!(searching(cx, &view), "the click enters the search");
+}
+
+#[gpui::test]
+fn dragging_the_idle_search_box_moves_the_window(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_deep(cx, 1600.);
+    drag_search_box(cx, 20.);
+    assert_eq!(cx.window_moves(), 1);
+    assert!(!searching(cx, &view), "the drag doesn't enter the search");
+}
+
+#[gpui::test]
+fn the_window_moves_once_per_press(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open_deep(cx, 1600.);
+    cx.set_drag_threshold(size(px(4.), px(4.)));
+    let at = bounds(cx, "filter-box").center();
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    for step in [10., 20., 30.] {
+        let to = at + point(px(step), px(0.));
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    }
+    assert_eq!(cx.window_moves(), 1);
+}
+
+#[gpui::test]
+fn dragging_in_the_search_box_while_typing_selects_text(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_deep(cx, 1600.);
+    cx.dispatch_action(FocusFilter);
+    cx.simulate_input("quarterly budget");
+    settle(cx);
+    let input = view.update(cx, |v, _| v.filter_input_for_test());
+    // From past the text's end back over it.
+    let search = bounds(cx, "filter-box");
+    let from = search.center();
+    let to = from - point(search.size.width * 0.4, px(0.));
+    cx.set_drag_threshold(size(px(4.), px(4.)));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert_eq!(cx.window_moves(), 0);
+    assert!(searching(cx, &view));
+    assert!(!input.read_with(cx, |i, _| i.selection().is_empty()));
+}
