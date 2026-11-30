@@ -413,6 +413,9 @@ fn app_main(mut args: Args) {
     }
     let launched_unix_ms = unix_ms_now();
     crashlog::init();
+    // Before any window or the jump list: they go by Arke's AppUserModelID, and a window pinned to
+    // the taskbar starts a plain Arke, not this process's command line (#589).
+    platform::sys::take_taskbar_identity();
     platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&platform::sys::ui_locale());
     theme::set_mica_available(use_mica());
@@ -2327,6 +2330,9 @@ fn open_workspace_window(
             ..Default::default()
         },
         move |window, cx| {
+            if let Some(hwnd) = crate::shell::window_ref(window) {
+                platform::sys::label_app_window(hwnd);
+            }
             cx.new(|cx| {
                 let mut workspace = Workspace::new(
                     services,

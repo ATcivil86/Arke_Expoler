@@ -50,7 +50,8 @@ pub use virtual_drop::{VIRTUAL_DROP_ROOT, drop_paths, is_virtual_drop, take_drop
 pub use window::set_popup_mouse_passthrough;
 // Arke: Windows' modal drag loop runs inside event dispatch (see `begin_modal_drag`).
 pub use window::{ModalDragGuard, begin_modal_drag};
-// Arke: the integration API's `WM_COPYDATA` channel and window classes (see `window.rs`).
-pub use window::{COPYDATA_ID, set_copydata_handler};
+// Arke: the integration API's `WM_COPYDATA` channel and window classes (see `window.rs`), and
+// the app's cleanup as a window is destroyed.
+pub use window::{COPYDATA_ID, set_copydata_handler, set_destroy_handler};
 
 pub(crate) use windows::Win32::Foundation::HWND;

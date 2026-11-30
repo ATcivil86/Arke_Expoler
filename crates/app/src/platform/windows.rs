@@ -44,10 +44,10 @@ pub(crate) use arke_platform::windows::{
     webdav_transport, windows_front_to_back, windows_version,
 };
 pub(crate) use arke_platform::windows::{
-    cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy, fast_recycle,
-    fileops, folder_visit, http, icons, jumplist, menu, menu_parts, net, openinfolder, optical,
-    packaged, pdf, picker, process, quick_access, recycle, redirection_guard, registry, takeover,
-    text, tray, viewsite, virtual_drop,
+    app_id, cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy,
+    fast_recycle, fileops, folder_visit, http, icons, jumplist, menu, menu_parts, net,
+    openinfolder, optical, packaged, pdf, picker, process, quick_access, recycle,
+    redirection_guard, registry, takeover, text, tray, viewsite, virtual_drop,
 };
 #[cfg(test)]
 pub(crate) use arke_platform::windows::{long_tempdir, set_file_times};
@@ -202,9 +202,52 @@ fn set_shortcut(path: &std::path::Path, on: bool, args: &str) -> Result<(), Shel
         // SAFETY: as above, with dir.
         let _ = unsafe { link.SetWorkingDirectory(PCWSTR(dir.as_ptr())) };
     }
+    // Pinned from the Start menu, it shares the taskbar button of Arke's windows (#589). Logged:
+    // without it, the shortcut still starts Arke.
+    if let Err(err) = app_id::set_for_link(&link, taskbar_identity().0) {
+        log::info!("{} has no AppUserModelID: {err}", path.display());
+    }
     let file: IPersistFile = link.cast()?;
     // SAFETY: a plain call on a valid object; path_w is NUL-terminated and outlives the call.
     Ok(unsafe { file.Save(PCWSTR(path_w.as_ptr()), true) }?)
+}
+
+/// Arke's AppUserModelID (`platform/src/windows/app_id.rs`: the installer's for the copy it put
+/// here, else one from where the exe is) and the exe. Read once.
+fn taskbar_identity() -> (&'static str, &'static Path) {
+    static IDENTITY: std::sync::OnceLock<(String, PathBuf)> = std::sync::OnceLock::new();
+    let (id, exe) = IDENTITY.get_or_init(|| {
+        let exe = std::env::current_exe().unwrap_or_default();
+        (
+            app_id::for_exe(&exe, crate::update::installed_by_setup()),
+            exe,
+        )
+    });
+    (id.as_str(), exe.as_path())
+}
+
+/// Arke's AppUserModelID ([`taskbar_identity`]), for the uninstaller's jump list step.
+pub(crate) fn taskbar_app_id() -> &'static str {
+    taskbar_identity().0
+}
+
+/// Arke's identity on the taskbar for this process (#589): its windows and jump list go by Arke's
+/// AppUserModelID, and each window takes its taskbar properties off as it is destroyed. Before the
+/// first window and the jump list.
+pub(crate) fn take_taskbar_identity() {
+    app_id::set_for_process(taskbar_identity().0);
+    gpui_windows::set_destroy_handler(app_id::forget_window);
+}
+
+/// Marks `window` as Arke's on the taskbar, so that pinned it starts a plain `arke.exe` (#589),
+/// whatever the process that opened it was started with (`--background`). UI thread, as the window
+/// opens. Not in tests, whose windows aren't the system's.
+pub(crate) fn label_app_window(window: WindowRef) {
+    if cfg!(test) {
+        return;
+    }
+    let (id, exe) = taskbar_identity();
+    app_id::label_window(window, id, exe);
 }
 
 /// Whether the mouse message being handled was made by Windows from a finger or a pen (it marks

@@ -146,6 +146,11 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   before the message returns `TRUE`. This runs before the window state is looked at, and the
   handler must not touch GPUI (Arke answers from a snapshot, see `crates/app/src/api.rs` and
   `docs/integration.md`). Other `WM_COPYDATA` messages get the default handling. (#193)
+- `src/window.rs` `set_destroy_handler`, `window_procedure`; `src/gpui_windows.rs` export: the
+  app can set a handler that runs with each window's HWND on `WM_DESTROY`, before GPUI handles the
+  message, without looking at the window state (the same rules as the `WM_COPYDATA` handler).
+  Arke takes the taskbar's AppUserModel properties off its windows there, as Windows requires
+  before a window is gone (`crates/platform/src/windows/app_id.rs`). (#589)
 - `src/direct_write.rs` `get_name`: a font with no name in the UI locale or in en-us (a Chinese
   font named only in zh-TW, on a zh-CN system) takes its first name instead of failing, so it is
   no longer left out of the font list with a "No localised string" error per font. (#343)

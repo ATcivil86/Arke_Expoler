@@ -1726,6 +1726,21 @@ pub fn set_copydata_handler(
     let _ = COPYDATA_HANDLER.set(Box::new(handler));
 }
 
+/// Runs as one of this process's windows is destroyed, with its HWND.
+type DestroyHandler = Box<dyn Fn(isize) + Send + Sync>;
+
+static DESTROY_HANDLER: std::sync::OnceLock<DestroyHandler> = std::sync::OnceLock::new();
+
+/// Arke: `handler` runs with the HWND of each of this process's windows as it is destroyed
+/// (`WM_DESTROY`), while the window still exists: what the app set on a window that Windows
+/// keeps until it is taken off again (the taskbar's relaunch properties) is taken off there.
+///
+/// Like [`set_copydata_handler`]'s, the handler runs inside the window procedure, on the UI
+/// thread: it must not touch GPUI's app or entities. Only the first handler set is kept.
+pub fn set_destroy_handler(handler: impl Fn(isize) + Send + Sync + 'static) {
+    let _ = DESTROY_HANDLER.set(Box::new(handler));
+}
+
 /// Arke: a `WM_COPYDATA` for [`set_copydata_handler`]; `None` leaves the message to the default
 /// handling.
 unsafe fn answer_copydata(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
@@ -1804,6 +1819,14 @@ unsafe extern "system" fn window_procedure(
         && let Some(answer) = unsafe { answer_copydata(hwnd, wparam, lparam) }
     {
         return answer;
+    }
+
+    // Arke: the app's cleanup for a window going away (see `set_destroy_handler`). It never
+    // touches the window state either; the message then goes on as usual.
+    if msg == WM_DESTROY
+        && let Some(handler) = DESTROY_HANDLER.get()
+    {
+        handler(hwnd.0 as isize);
     }
 
     let ptr = unsafe { get_window_long(hwnd, GWLP_USERDATA) } as *mut Weak<WindowsWindowInner>;
