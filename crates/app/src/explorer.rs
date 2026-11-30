@@ -2882,6 +2882,11 @@ impl Explorer {
             .is_focused(window);
         if in_box && self.scope() != scope::Scope::Here {
             self.set_scope(scope::Scope::Here, cx);
+        } else if !in_box && self.scope() == scope::Scope::Here {
+            // Opening the box: where the setting says to search (#513). A search already
+            // running stays where it is.
+            let wanted = SettingsStore::global(cx).read(cx).settings.search_default;
+            self.set_scope(wanted, cx);
         }
         self.focus_filter_input(window, cx);
     }
@@ -2919,6 +2924,11 @@ impl Explorer {
         };
         self.set_scope(next, cx);
         self.focus_filter_input(window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focus_list_for_test(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.list_focus, cx);
     }
 
     #[cfg(test)]
@@ -3765,12 +3775,10 @@ impl Explorer {
         }
     }
 
-    fn on_row_middle_down(&mut self, ix: usize, cx: &mut Context<Self>) {
+    /// Middle click on a folder: a new tab in the background, in front with Ctrl (#591).
+    fn on_row_middle_down(&mut self, ix: usize, activate: bool, cx: &mut Context<Self>) {
         if let Some((path, true)) = self.path_at(ix) {
-            cx.emit(ExplorerEvent::OpenInNewTab {
-                path,
-                activate: false,
-            });
+            cx.emit(ExplorerEvent::OpenInNewTab { path, activate });
         }
     }
 

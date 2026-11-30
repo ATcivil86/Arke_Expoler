@@ -554,6 +554,8 @@ pub(crate) struct Settings {
     /// Arke's Quick Look (`external.rs`). Empty: off. Before 0.10 `space_quicklook` (see
     /// `legacy_tools::migrate`).
     pub(crate) external_preview: String,
+    /// Where the search box searches when Ctrl+F opens it (#513).
+    pub(crate) search_default: crate::explorer::scope::Scope,
     /// Ctrl+T searches the whole PC. Needs an index, off by default.
     pub(crate) global_search: bool,
     /// Global search skips build and package cache folders (`node_modules`, Rust `target`, ...).
@@ -820,6 +822,7 @@ impl Default for Settings {
             density: Density::default(),
             preview_pane: false,
             external_preview: String::new(),
+            search_default: crate::explorer::scope::Scope::default(),
             global_search: false,
             search_network: Vec::new(),
             search_network_auto: true,

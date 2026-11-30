@@ -210,8 +210,10 @@ pub(super) fn panel_heading(
 /// Max "this PC" results (top matches by score).
 const MAX_COMPUTER_HITS: usize = 1_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Scope {
+    #[default]
     Here,
     Subfolders,
     Computer,

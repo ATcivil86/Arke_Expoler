@@ -161,6 +161,7 @@ keyboard starts on its first button, which a screen reader announces.
 | Ctrl+F | Filter or search this folder |
 | Ctrl+Shift+F | Search this folder and its subfolders |
 | Ctrl+K | Search this PC |
+| (none by default) | Bring Arke forward from any program, with the cursor in Search this PC: set it in Settings › Keyboard shortcuts (needs Ctrl, Alt or Win in the key) |
 | Alt+S | Switch search mode |
 | Down | From the box, move into the results |
 | Backspace | At the start of the box, remove the last filter token (type, size, date) |

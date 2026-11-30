@@ -524,8 +524,8 @@ impl Workspace {
             }))
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    this.open_in_background(background.clone(), window, cx);
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    this.open_middle_clicked(background.clone(), e.modifiers, window, cx);
                 }),
             )
             .into_any_element()

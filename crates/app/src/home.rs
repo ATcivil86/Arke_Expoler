@@ -925,11 +925,11 @@ impl HomePage {
                 // Middle click opens the file's folder in a new tab.
                 .on_mouse_down(
                     MouseButton::Middle,
-                    cx.listener(move |_, _: &MouseDownEvent, _, cx| {
+                    cx.listener(move |_, e: &MouseDownEvent, _, cx| {
                         if let Some(parent) = parent.clone() {
                             cx.emit(HomeEvent::OpenInNewTab {
                                 path: parent,
-                                activate: false,
+                                activate: e.modifiers.control,
                             });
                         }
                     }),
@@ -1000,10 +1000,10 @@ impl HomePage {
         .when_some(new_tab, |el, path| {
             el.on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |_, _: &MouseDownEvent, _, cx| {
+                cx.listener(move |_, e: &MouseDownEvent, _, cx| {
                     cx.emit(HomeEvent::OpenInNewTab {
                         path: path.clone(),
-                        activate: false,
+                        activate: e.modifiers.control,
                     });
                 }),
             )

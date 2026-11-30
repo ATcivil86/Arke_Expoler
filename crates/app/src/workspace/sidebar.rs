@@ -3052,8 +3052,8 @@ impl Workspace {
             }))
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    this.open_in_background(tab_path.clone(), window, cx);
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    this.open_middle_clicked(tab_path.clone(), e.modifiers, window, cx);
                 }),
             )
             .on_mouse_down(
@@ -3248,8 +3248,8 @@ impl Workspace {
                 }))
                 .on_mouse_down(
                     MouseButton::Middle,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        this.open_in_background(tab_path.to_path_buf(), window, cx);
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        this.open_middle_clicked(tab_path.to_path_buf(), e.modifiers, window, cx);
                     }),
                 )
                 .on_mouse_down(

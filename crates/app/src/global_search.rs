@@ -630,7 +630,9 @@ impl GlobalSearch {
     /// Install or remove the background service (UAC prompt). Restarts indexing afterwards to use
     /// (or stop using) the journal.
     pub(crate) fn set_service(&mut self, install: bool, cx: &mut Context<Self>) {
-        if self.service_busy {
+        // It installs into Program Files and the service list; a portable copy writes nothing
+        // outside its folder (#345).
+        if self.service_busy || crate::paths::is_portable() {
             return;
         }
         // Single binary: the service is `arke.exe --indexd …` (copied to Program Files on install).

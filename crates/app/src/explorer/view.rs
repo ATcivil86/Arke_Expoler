@@ -1055,8 +1055,8 @@ impl Explorer {
             )
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    this.on_row_middle_down(ix, cx);
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.on_row_middle_down(ix, event.modifiers.control, cx);
                 }),
             )
             .on_mouse_down(
