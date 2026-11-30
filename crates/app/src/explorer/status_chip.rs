@@ -50,14 +50,14 @@ impl Explorer {
             return None;
         }
         let info = self.info_parts(cx).join(" · ");
-        let selection = self.selection_summary();
+        let selection = self.chip_selection_text();
         (!info.is_empty() || selection.is_some()).then_some((info, selection))
     }
 
     /// "3 selected · 1.2 MB": the size as far as the selection's totals know it (folders count
     /// once their size is known). In search results only the count, once something is selected
     /// (until then the hit under the cursor only stands in for a selection).
-    fn selection_summary(&self) -> Option<String> {
+    fn chip_selection_text(&self) -> Option<String> {
         let count = if self.search.mode {
             if !self.search_pick.picked {
                 return None;

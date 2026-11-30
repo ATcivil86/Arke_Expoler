@@ -217,10 +217,10 @@ fn the_last_row_is_clear_of_the_chip_at_the_end(cx: &mut TestAppContext) {
     settle(cx);
     let last: &'static str = Box::leak(format!("row-{}", 59).into_boxed_str());
     assert!(cx.debug_bounds(last).is_none(), "60 rows don't fit");
-    let list = bounds(cx, "paper").center();
+    let paper = bounds(cx, "paper").center();
     for _ in 0..10 {
         cx.simulate_event(gpui::ScrollEvent {
-            position: point(list.x, list.y),
+            position: point(paper.x, paper.y),
             delta: gpui::ScrollDelta::Lines(point(0., -100.)),
             ..gpui::ScrollEvent::default()
         });
