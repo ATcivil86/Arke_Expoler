@@ -2242,6 +2242,10 @@ impl Explorer {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each toast and its actions, in order"
+    )]
     fn render_toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mut toasts: Vec<AnyElement> = Vec::new();
         let view = cx.entity_id();

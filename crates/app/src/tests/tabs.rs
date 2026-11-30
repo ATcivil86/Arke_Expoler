@@ -3775,7 +3775,7 @@ fn session_restore_brings_back_settings_and_recycle_bin_tabs(cx: &mut TestAppCon
         shell: Arc::new(FakeShell::default()),
         remotes: crate::remote_shell::test_remotes(),
     };
-    let restore = session.clone();
+    let restore = session;
     let (ws, cx) = cx.add_window_view(move |window, cx| {
         Workspace::new(
             services,
@@ -3827,7 +3827,7 @@ fn middle_click_opens_pages_in_background_tabs(cx: &mut TestAppContext) {
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_settings_in_background_for_test(window, cx)
+        ws.open_settings_in_background_for_test(window, cx);
     });
     cx.run_until_parked();
     assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
@@ -3838,10 +3838,10 @@ fn middle_click_opens_pages_in_background_tabs(cx: &mut TestAppContext) {
         );
     });
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_recycle_in_background_for_test(window, cx)
+        ws.open_recycle_in_background_for_test(window, cx);
     });
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_settings_in_background_for_test(window, cx)
+        ws.open_settings_in_background_for_test(window, cx);
     });
     cx.run_until_parked();
     assert_eq!(active(&ws, cx), 0);
