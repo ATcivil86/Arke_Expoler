@@ -7,7 +7,7 @@
 
 use nucleo::Matcher;
 use nucleo::Utf32Str;
-use nucleo::pattern::{CaseMatching, Normalization, Pattern};
+use nucleo::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 
 use crate::entry::Entry;
 use crate::index_query::Query;
@@ -72,6 +72,56 @@ pub fn entry_accepted(query: &Query, entry: &Entry) -> bool {
         return false;
     }
     query.accepts(&entry.name, is_dir, entry.size, modified)
+}
+
+/// How one field of a row given to [`filter_fields`] matches the query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldMatch {
+    /// Fuzzily, with the same syntax as [`filter_entries`]: for names.
+    Fuzzy,
+    /// Every word of the query somewhere in the field as typed (smart case): for paths, where a
+    /// fuzzy match would find nearly anything.
+    Words,
+}
+
+/// Indexes of the rows the query matches, in input order: a row matches when any of its fields
+/// does, each field as `how` says at its place (fields past its end match fuzzily). For pages whose
+/// items aren't folder entries (the Recycle Bin: name and original location). `None` for a blank
+/// query, meaning "no filter". Like [`filter_entries`], large lists belong in the background.
+pub fn filter_fields<R, F>(rows: &[R], how: &[FieldMatch], query: &str) -> Option<Vec<usize>>
+where
+    R: AsRef<[F]>,
+    F: AsRef<str>,
+{
+    if query.trim().is_empty() {
+        return None;
+    }
+    let fuzzy = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+    let words = Pattern::new(
+        query,
+        CaseMatching::Smart,
+        Normalization::Smart,
+        AtomKind::Substring,
+    );
+    let mut matcher = Matcher::default();
+    let mut buf = Vec::new();
+    Some(
+        rows.iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                row.as_ref().iter().enumerate().any(|(at, field)| {
+                    let pattern = match how.get(at) {
+                        Some(FieldMatch::Words) => &words,
+                        Some(FieldMatch::Fuzzy) | None => &fuzzy,
+                    };
+                    pattern
+                        .score(Utf32Str::new(field.as_ref(), &mut buf), &mut matcher)
+                        .is_some()
+                })
+            })
+            .map(|(ix, _)| ix)
+            .collect(),
+    )
 }
 
 /// One path match: index in the input list and the matched **byte** ranges for highlighting.
@@ -178,6 +228,34 @@ mod tests {
         }
         assert_eq!(rank_paths(&list, "gardplan")[0].index, 3);
         assert!(rank_paths(&list, "zzz").is_empty());
+    }
+
+    /// Names match fuzzily, locations by the words typed: "ure" finds the item from Pictures, not
+    /// the one from C:\Users\me\Documents that a fuzzy match would also take (u…r…e).
+    #[test]
+    fn fields_match_by_name_or_by_location() {
+        let rows = [
+            ["report.docx", r"C:\Users\me\Documents"],
+            ["photo.jpg", r"C:\Users\me\Pictures"],
+            ["notes.txt", r"D:\work\docs"],
+        ];
+        let how = [FieldMatch::Fuzzy, FieldMatch::Words];
+        assert_eq!(filter_fields(&rows, &how, " "), None, "blank: no filter");
+        assert_eq!(
+            filter_fields(&rows, &how, "rpt"),
+            Some(vec![0]),
+            "fuzzy name"
+        );
+        assert_eq!(filter_fields(&rows, &how, "pictures"), Some(vec![1]));
+        assert_eq!(filter_fields(&rows, &how, "ure"), Some(vec![1]));
+        assert_eq!(
+            filter_fields(&rows, &how, "D:"),
+            Some(vec![2]),
+            "smart case"
+        );
+        assert_eq!(filter_fields(&rows, &how, "zzz"), Some(Vec::new()));
+        // Fields past `how` match fuzzily.
+        assert_eq!(filter_fields(&rows, &[], "ure"), Some(vec![0, 1]));
     }
 
     fn names(list: &[Entry]) -> Vec<&str> {

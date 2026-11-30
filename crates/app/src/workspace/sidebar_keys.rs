@@ -278,6 +278,9 @@ impl Workspace {
         if self.sidebar_focus.is_focused(window) {
             return Region::Sidebar;
         }
+        if self.page_search_focused(window, cx) {
+            return Region::Search;
+        }
         let view = self.active_view().read(cx);
         if view.toolbar_held(window) {
             return Region::Toolbar;
@@ -335,6 +338,9 @@ impl Workspace {
         if self.sidebar_focus.is_focused(window) {
             return Some(Stop::Sidebar);
         }
+        if self.page_search_focused(window, cx) {
+            return Some(Stop::Search);
+        }
         let view = self.active_view().read(cx);
         if view.toolbar_held(window) {
             return Some(Stop::Toolbar);
@@ -372,11 +378,18 @@ impl Workspace {
             ring.push(Stop::Sidebar);
         }
         // A page replaces the panes, the path bar, the pane row and the search box with it: they
-        // aren't drawn, so the keyboard can't be left on them.
+        // aren't drawn, so the keyboard can't be left on them. A page's own search box (#559) is
+        // reached with Ctrl+F and F6, and isn't in the round either (see `step_stop`).
         if !page {
             ring.extend([Stop::PathBar, Stop::Toolbar, Stop::Search]);
         }
         ring
+    }
+
+    /// Whether the keyboard is in the search box of the page the active tab shows.
+    fn page_search_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.shown_page_search(cx)
+            .is_some_and(|search| search.read(cx).is_focused(window, cx))
     }
 
     /// Tab (`forward`) or Shift+Tab: one stop on. `false` when the keyboard isn't on a stop, so
@@ -403,6 +416,17 @@ impl Workspace {
             return true;
         }
         let ring = self.stops(cx);
+        // From a page's own search box: Tab goes on into the page, Shift+Tab to the stop before
+        // it, as from the folder's box.
+        if now == Stop::Search && self.page_focus(cx).is_some() {
+            let next = if forward {
+                ring[0]
+            } else {
+                ring[ring.len() - 1]
+            };
+            self.focus_stop(next, forward, window, cx);
+            return true;
+        }
         let at = ring.iter().position(|s| *s == now).unwrap_or(0);
         let next = if forward {
             ring[(at + 1) % ring.len()]
@@ -493,9 +517,13 @@ impl Workspace {
                 e.focus_path_bar(&crate::explorer::FocusPathBar, window, cx);
             }),
             Region::Toolbar => view.update(cx, |e, cx| e.focus_toolbar(window, cx)),
-            Region::Search => view.update(cx, |e, cx| {
-                e.focus_filter(&crate::explorer::FocusFilter, window, cx);
-            }),
+            Region::Search => {
+                if !self.focus_page_search(window, cx) {
+                    view.update(cx, |e, cx| {
+                        e.focus_filter(&crate::explorer::FocusFilter, window, cx);
+                    });
+                }
+            }
             Region::List => self.focus_active(window, cx),
         }
     }

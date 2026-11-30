@@ -6,6 +6,10 @@
 //! Cancel in a toast, listed in the operation center, items that fail named in an error toast while
 //! the rest go. Name conflicts on restore are left to Windows. Listing, restore and delete run in
 //! the background.
+//!
+//! The search box in the page's title row filters the list by name and by original location
+//! (#559), through the interface every page's box goes through (`page_filter.rs`). Restore all and
+//! Empty still act on the whole bin, as their confirmations say.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -14,20 +18,22 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnimationExt, AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable,
-    KeyBinding, MouseButton, MouseDownEvent, Pixels, Point, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window, actions, anchored, deferred, div, point,
-    prelude::*, px, svg, uniform_list,
+    AnimationExt, AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point, ScrollStrategy,
+    SharedString, Subscription, UniformListScrollHandle, Window, actions, anchored, deferred, div,
+    point, prelude::*, px, svg, uniform_list,
 };
 use rust_i18n::t;
 
 use arke_core::filetype::{FileKind, kind_for_extension};
+use arke_core::filter::FieldMatch;
 use arke_core::format::{format_count, format_size};
 
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::{Explorer, kind_icon, spawn_thread};
 use crate::op_center::OpCenter;
+use crate::page_filter::{FilterItems, FilterPage, FilterTarget, ItemFilter, SearchBox};
 use crate::scrollbar::ScrollbarDrag;
 use crate::shell::WindowRef;
 use crate::shell::{OpOutcome, OpProgress, RecycledItem, Shell, ShellError};
@@ -154,9 +160,16 @@ pub(crate) struct RecycleBin {
     failure: Option<SharedString>,
     /// Listing request counter; older results are dropped
     serial: u32,
+    /// The search box in the page's title row, and the filter it drives (#559).
+    search: Entity<SearchBox>,
+    filter: ItemFilter,
+    /// The rows the filter shows: indexes into `items`, ascending. `None` shows every item.
+    shown: Option<Arc<[usize]>>,
+    /// Changes with `items` (a new listing or order), so the filter matches the new list.
+    revision: u64,
     /// Redraws the progress toast as the operation center polls the job, and follows a restore or
-    /// permanent delete starting and ending (also one started by an earlier page)
-    _subscriptions: [Subscription; 2],
+    /// permanent delete starting and ending (also one started by an earlier page); the search box.
+    _subscriptions: [Subscription; 3],
 }
 
 /// The restore or permanent delete running now, with its progress. Kept by the operation rather
@@ -191,6 +204,9 @@ impl RecycleBin {
             }
             cx.notify();
         });
+        let page = cx.weak_entity();
+        let search = cx.new(|cx| SearchBox::new(page, window, cx));
+        let searched = cx.subscribe_in(&search, window, ItemFilter::on_box_event::<Self>);
         let mut this = Self {
             shell,
             focus,
@@ -209,7 +225,11 @@ impl RecycleBin {
             notice: None,
             failure: None,
             serial: 0,
-            _subscriptions: [ops, running],
+            search,
+            filter: ItemFilter::default(),
+            shown: None,
+            revision: 0,
+            _subscriptions: [ops, running, searched],
         };
         this.reload(cx);
         this
@@ -251,7 +271,7 @@ impl RecycleBin {
                 match result {
                     Ok(items) => {
                         this.error = None;
-                        this.replace_items(items);
+                        this.replace_items(items, cx);
                     }
                     Err(why) => this.error = Some(why.into()),
                 }
@@ -261,8 +281,10 @@ impl RecycleBin {
         .detach();
     }
 
-    /// Swap in new items sorted by the current order, keeping selections that still exist.
-    fn replace_items(&mut self, items: Vec<RecycledItem>) {
+    /// Swap in new items sorted by the current order, keeping selections that still exist. While
+    /// filtered, the rows shown follow their items into the new list until the filter has matched
+    /// it (at once for a short list), so a row never stands for another item.
+    fn replace_items(&mut self, items: Vec<RecycledItem>, cx: &mut Context<Self>) {
         let chosen: BTreeSet<String> = self
             .selected
             .iter()
@@ -271,8 +293,14 @@ impl RecycleBin {
         let cursor = self
             .cursor
             .and_then(|ix| self.items.get(ix).map(|item| item.now.clone()));
+        let shown: Option<std::collections::HashSet<String>> = self.shown.as_ref().map(|rows| {
+            rows.iter()
+                .filter_map(|&ix| self.items.get(ix).map(|item| item.now.clone()))
+                .collect()
+        });
         self.items = items;
         self.sort_items();
+        self.revision = self.revision.wrapping_add(1);
         self.selected = self
             .items
             .iter()
@@ -281,6 +309,46 @@ impl RecycleBin {
             .map(|(ix, _)| ix)
             .collect();
         self.cursor = cursor.and_then(|now| self.items.iter().position(|item| item.now == now));
+        self.shown = shown.map(|shown| {
+            self.items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| shown.contains(&item.now))
+                .map(|(ix, _)| ix)
+                .collect()
+        });
+        if self.filter.is_active() {
+            ItemFilter::refilter(self, cx);
+        }
+    }
+
+    /// Rows in the list: every item, or the ones the filter shows.
+    fn row_count(&self) -> usize {
+        match &self.shown {
+            Some(rows) => rows.len(),
+            None => self.items.len(),
+        }
+    }
+
+    /// The item shown at `row`.
+    fn item_at(&self, row: usize) -> Option<usize> {
+        match &self.shown {
+            Some(rows) => rows.get(row).copied(),
+            None => (row < self.items.len()).then_some(row),
+        }
+    }
+
+    /// The row item `ix` is shown at (`None`: filtered out).
+    fn row_of(&self, ix: usize) -> Option<usize> {
+        match &self.shown {
+            Some(rows) => rows.binary_search(&ix).ok(),
+            None => (ix < self.items.len()).then_some(ix),
+        }
+    }
+
+    /// The items shown, in order.
+    fn shown_items(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.row_count()).filter_map(|row| self.item_at(row))
     }
 
     fn sort_items(&mut self) {
@@ -308,19 +376,22 @@ impl RecycleBin {
         self.sort = (column, ascending);
         // Keep the same items selected after re-sorting.
         let items = self.items.clone();
-        self.replace_items(items);
+        self.replace_items(items, cx);
         cx.notify();
     }
 
     fn click_row(&mut self, ix: usize, event: &ClickEvent, cx: &mut Context<Self>) {
         let m = event.modifiers();
         if m.shift {
-            let from = self.cursor.unwrap_or(ix);
-            let (lo, hi) = (from.min(ix), from.max(ix));
+            // Over the rows shown: items filtered out between the two stay out.
+            let to = self.row_of(ix).unwrap_or(0);
+            let from = self.cursor.and_then(|c| self.row_of(c)).unwrap_or(to);
+            let (lo, hi) = (from.min(to), from.max(to));
             if !m.control {
                 self.selected.clear();
             }
-            self.selected.extend(lo..=hi);
+            let range: Vec<usize> = (lo..=hi).filter_map(|row| self.item_at(row)).collect();
+            self.selected.extend(range);
         } else if m.control {
             if !self.selected.remove(&ix) {
                 self.selected.insert(ix);
@@ -356,33 +427,40 @@ impl RecycleBin {
     }
 
     fn move_cursor(&mut self, down: bool, cx: &mut Context<Self>) {
-        if self.items.is_empty() || self.ask.is_some() {
+        let rows = self.row_count();
+        if rows == 0 || self.ask.is_some() {
             return;
         }
-        let last = self.items.len() - 1;
-        let next = match (self.cursor, down) {
+        let last = rows - 1;
+        let next = match (self.cursor.and_then(|ix| self.row_of(ix)), down) {
             (None, _) => 0,
-            (Some(ix), true) => (ix + 1).min(last),
-            (Some(ix), false) => ix.saturating_sub(1),
+            (Some(row), true) => (row + 1).min(last),
+            (Some(row), false) => row.saturating_sub(1),
         };
-        self.cursor = Some(next);
-        self.selected = BTreeSet::from([next]);
+        let Some(ix) = self.item_at(next) else {
+            return;
+        };
+        self.cursor = Some(ix);
+        self.selected = BTreeSet::from([ix]);
         self.scroll.scroll_to_item(next, ScrollStrategy::Top);
         cx.notify();
     }
 
+    /// Ctrl+A: every item shown.
     fn select_all(&mut self, cx: &mut Context<Self>) {
-        self.selected = (0..self.items.len()).collect();
+        self.selected = self.shown_items().collect();
         cx.notify();
     }
 
-    /// Esc unwinds one level at a time (dialog -> menu -> selection -> leave the page).
+    /// Esc unwinds one level at a time (dialog -> menu -> selection -> filter -> leave the page).
     fn close(&mut self, cx: &mut Context<Self>) {
         if self.ask.take().is_some() || self.menu.take().is_some() {
             cx.notify();
         } else if !self.selected.is_empty() {
             self.selected.clear();
             cx.notify();
+        } else if self.filter.is_active() {
+            self.search.update(cx, SearchBox::clear);
         } else {
             cx.emit(RecycleEvent::Close);
         }
@@ -515,6 +593,29 @@ impl RecycleBin {
         self.items.iter().map(|item| item.name.clone()).collect()
     }
 
+    /// Tests: the names in the rows shown (the filter's, or every item).
+    #[cfg(test)]
+    pub(crate) fn shown_for_test(&self) -> Vec<String> {
+        self.shown_items()
+            .map(|ix| self.items[ix].name.clone())
+            .collect()
+    }
+
+    /// Tests: the names selected, in list order.
+    #[cfg(test)]
+    pub(crate) fn selected_for_test(&self) -> Vec<String> {
+        self.selected
+            .iter()
+            .map(|&ix| self.items[ix].name.clone())
+            .collect()
+    }
+
+    /// Tests: whether the list has the keyboard.
+    #[cfg(test)]
+    pub(crate) fn list_focused_for_test(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
     #[cfg(test)]
     pub(crate) fn select_for_test(&mut self, names: &[&str]) {
         self.selected = self
@@ -577,10 +678,12 @@ impl Render for RecycleBin {
                 t!("recycle.empty").into_owned().into(),
                 Some(t!("recycle.empty_hint").into_owned().into()),
             )
+        } else if self.row_count() == 0 {
+            message(Icon::Search, t!("list.no_match").into_owned().into(), None)
         } else {
             let list = uniform_list(
                 "recycle-rows",
-                self.items.len(),
+                self.row_count(),
                 cx.processor(move |this, range: Range<usize>, _, cx| {
                     this.render_rows(range, wide, cx)
                 }),
@@ -603,7 +706,7 @@ impl Render for RecycleBin {
         };
         div()
             .id("recycle-bin")
-            .a11y_list(|| t!("recycle.title").into_owned(), self.items.len())
+            .a11y_list(|| t!("recycle.title").into_owned(), self.row_count())
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &RecycleClose, _, cx| this.close(cx)))
@@ -631,7 +734,8 @@ impl Render for RecycleBin {
 impl RecycleBin {
     /// Command bar status: what's running or just finished, otherwise item count and size.
     fn status(&self, cx: &App) -> SharedString {
-        let total: u64 = self.items.iter().map(|item| item.size).sum();
+        // While filtered: the items shown.
+        let total: u64 = self.shown_items().map(|ix| self.items[ix].size).sum();
         let chosen: u64 = self
             .selected
             .iter()
@@ -645,7 +749,7 @@ impl RecycleBin {
             (None, None) if !self.loaded || self.items.is_empty() => SharedString::default(),
             (None, None) if self.selected.is_empty() => tn!(
                 "recycle.summary",
-                self.items.len(),
+                self.row_count(),
                 size = format_size(total)
             )
             .into_owned()
@@ -880,7 +984,8 @@ impl RecycleBin {
     ) -> Vec<AnyElement> {
         let full_dates = crate::prefs::full_dates();
         range
-            .filter_map(|ix| {
+            .filter_map(|row| {
+                let ix = self.item_at(row)?;
                 let item = self.items.get(ix)?;
                 let selected = self.selected.contains(&ix);
                 let kind = if item.is_dir {
@@ -910,7 +1015,7 @@ impl RecycleBin {
                 let label = || item_a11y_label(item, &deleted, &size);
                 let row = div()
                     .id(("recycle-row", ix))
-                    .a11y_item(ix, selected, self.cursor == Some(ix), label)
+                    .a11y_item(row, selected, self.cursor == Some(ix), label)
                     .relative()
                     .w_full()
                     .h(theme::h_row())
@@ -1154,6 +1259,88 @@ impl RecycleBin {
             .with_priority(3)
             .into_any_element(),
         )
+    }
+}
+
+/// The search box on the Recycle Bin filters it, by name and by original location.
+impl FilterPage for RecycleBin {
+    fn filter_target(&self) -> Option<FilterTarget> {
+        Some(FilterTarget::Items)
+    }
+
+    fn search_scope(&self) -> (Icon, SharedString) {
+        (Icon::Trash, t!("recycle.title").into_owned().into())
+    }
+
+    fn search_placeholder(&self) -> SharedString {
+        t!("recycle.search_placeholder").into_owned().into()
+    }
+
+    fn search_box(&self) -> Option<Entity<SearchBox>> {
+        Some(self.search.clone())
+    }
+}
+
+impl FilterItems for RecycleBin {
+    /// The name fuzzily, as a folder's names; the original location by the words typed.
+    const FIELDS: &'static [FieldMatch] = &[FieldMatch::Fuzzy, FieldMatch::Words];
+
+    fn item_filter(&mut self) -> &mut ItemFilter {
+        &mut self.filter
+    }
+
+    fn filter_revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn filter_rows(&self) -> Vec<Box<[String]>> {
+        self.items
+            .iter()
+            .map(|item| vec![item.name.clone(), item.from.display().to_string()].into_boxed_slice())
+            .collect()
+    }
+
+    /// Items filtered out leave the selection and the cursor, as in a folder, so Restore and
+    /// Delete only ever act on rows that show.
+    fn show_filtered(
+        &mut self,
+        shown: Option<Arc<[usize]>>,
+        new_query: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(rows) = &shown {
+            self.selected.retain(|ix| rows.binary_search(ix).is_ok());
+            if self
+                .cursor
+                .is_some_and(|ix| rows.binary_search(&ix).is_err())
+            {
+                self.cursor = None;
+            }
+        }
+        self.shown = shown;
+        if new_query {
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        }
+        self.notice = None;
+        cx.notify();
+    }
+
+    /// Enter: on to the list, like Down (there is nothing to open here).
+    fn filter_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter_to_list(true, window, cx);
+    }
+
+    fn filter_to_list(&mut self, select_first: bool, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        if select_first
+            && self.cursor.is_none()
+            && let Some(first) = self.item_at(0)
+        {
+            self.cursor = Some(first);
+            self.selected = BTreeSet::from([first]);
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        }
+        cx.notify();
     }
 }
 

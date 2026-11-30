@@ -263,8 +263,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
 /// Delay before showing "loading" for a pending listing, so fast folders don't flash blank.
 const LOADING_DELAY: Duration = Duration::from_millis(150);
 /// Up to this many items, filter inline on the UI thread (microseconds) to avoid an extra frame of
-/// flicker.
-const INLINE_FILTER_MAX: usize = 3_000;
+/// flicker. Pages that filter their own items do the same (`page_filter.rs`).
+pub(crate) const INLINE_FILTER_MAX: usize = 3_000;
 
 /// Button on the error banner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1274,9 +1274,18 @@ impl Explorer {
             .is_some_and(arke_core::remote::is_remote)
     }
 
-    /// Tab title: the folder name (`C:\` for drive roots, the share name for `\server\share`), or the
-    /// name given to a mapped drive or network place.
+    /// Tab title: the folder's ([`Self::folder_title`]), or "Search results in …" while search
+    /// results show in its place, as File Explorer names a search tab (#562).
     pub(crate) fn tab_title(&self) -> SharedString {
+        match self.search_place() {
+            Some(place) => t!("search.results_in", place = place).into_owned().into(),
+            None => self.folder_title(),
+        }
+    }
+
+    /// The folder's name for its tab: the folder name (`C:\` for drive roots, the share name for
+    /// `\server\share`), or the name given to a mapped drive or network place.
+    pub(crate) fn folder_title(&self) -> SharedString {
         match self.display_path() {
             Some(p) => crate::place_names::shown_name(&self.display.place_names, p)
                 .unwrap_or_else(|| tab_title_for(p))
