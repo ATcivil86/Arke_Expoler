@@ -434,12 +434,15 @@ struct Settle {
     scale: f32,
 }
 
+/// Where each item was drawn (its top left corner, with its slide).
+type Spots<K> = std::collections::HashMap<K, (f32, f32)>;
+
 struct FlipState<K> {
     on: bool,
-    /// Where each item was drawn last frame (its top left corner, with its slide).
-    drawn: std::collections::HashMap<K, (f32, f32)>,
+    /// Where each item was drawn last frame.
+    drawn: Spots<K>,
     /// Taken by [`Flip::moved`]: where the items were before the change. Kept for one frame.
-    before: Option<(std::collections::HashMap<K, (f32, f32)>, bool)>,
+    before: Option<(Spots<K>, bool)>,
     slides: std::collections::HashMap<K, Slide<(f32, f32)>>,
     /// The item let go ([`Flip::settle`]): it glides in when it is next drawn. Kept for one frame.
     settle: Option<(K, Settle, bool)>,
