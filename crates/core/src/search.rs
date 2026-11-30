@@ -514,8 +514,8 @@ fn snapshot(nucleo: &Nucleo<Arc<SearchHit>>, a: &Active, searching: bool) -> Sea
         (Vec::new(), 0)
     } else {
         let mut matched = snap.matched_item_count();
-        let spelled = a.walk.progress.spelled.load(Ordering::Relaxed) > 0;
-        let mut hits: Vec<Arc<SearchHit>> = if spelled {
+        let spelled = a.walk.progress.spelled.load(Ordering::Relaxed);
+        let mut hits: Vec<Arc<SearchHit>> = if spelled > 0 {
             // A hit can match through its own item and its spellings' (`push_hit`): the best
             // one stays, in the same order. A window twice as wide leaves room for those.
             let take = matched.min(2 * MAX_HITS as u32);
@@ -527,8 +527,13 @@ fn snapshot(nucleo: &Nucleo<Arc<SearchHit>>, a: &Active, searching: bool) -> Sea
                     hits.push(Arc::clone(item.data));
                 }
             }
-            // The items seen twice don't count again (an estimate past the window).
-            matched -= take - u32::try_from(seen.len()).unwrap_or(take);
+            matched = if a.query.text.trim().is_empty() {
+                // No name text: every item matches, each spelling's with its hit's.
+                matched.saturating_sub(u32::try_from(spelled).unwrap_or(u32::MAX))
+            } else {
+                // The items seen twice don't count again (an estimate past the window).
+                matched - (take - u32::try_from(seen.len()).unwrap_or(take))
+            };
             hits
         } else {
             let take = matched.min(MAX_HITS as u32);
@@ -607,15 +612,15 @@ fn spawn_walk(
 fn push_hit(injector: &Injector<Arc<SearchHit>>, progress: &Progress, hit: SearchHit) {
     let spellings = crate::pinyin::spellings(&hit.entry.name);
     let hit = Arc::new(hit);
-    if !spellings.is_empty() {
-        progress
-            .spelled
-            .fetch_add(spellings.len() as u64, Ordering::Relaxed);
-        for text in spellings {
-            injector.push(Arc::clone(&hit), move |_, cols| {
-                cols[COL_NAME] = text.as_str().into();
-            });
-        }
+    let extra = spellings.len() as u64;
+    for text in spellings {
+        injector.push(Arc::clone(&hit), move |_, cols| {
+            cols[COL_NAME] = text.as_str().into();
+        });
+    }
+    if extra > 0 {
+        // After the items are in, so the count never runs ahead of them.
+        progress.spelled.fetch_add(extra, Ordering::Relaxed);
     }
     injector.push(hit, |hit, cols| {
         cols[COL_NAME] = hit.entry.name.as_ref().into();
@@ -1090,6 +1095,11 @@ mod tests {
         assert_eq!(rels(&settle(&rx, g)), ["文档"]);
         let g = svc.set_query("报告", Clock::default());
         assert_eq!(rels(&settle(&rx, g)), [r"文档\报告.docx"]);
+        // Filters alone match every item, spellings' too: still counted once.
+        let g = svc.set_query("ext:pdf", Clock::default());
+        let r = settle(&rx, g);
+        assert_eq!(rels(&r), [r"文档\報告.pdf"]);
+        assert_eq!(r.matched, 1);
     }
 
     /// #396: an exact search lists the names as typed; a similar one lists them first and the
