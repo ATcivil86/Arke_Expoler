@@ -314,6 +314,14 @@ filter.computer_placeholder:
   es: Buscar en este equipo
   pt-BR: Pesquisar neste computador
   ja: PC を検索
+search.results_in:
+  en: "Search results in %{place}"
+  zh-TW: "「%{place}」的搜尋結果"
+  zh-CN: "“%{place}”的搜索结果"
+  de: "Suchergebnisse in %{place}"
+  es: "Resultados de búsqueda en %{place}"
+  pt-BR: "Resultados da pesquisa em %{place}"
+  ja: "%{place} の検索結果"
 scope.here:
   en: This folder
   zh-TW: 這個資料夾
@@ -7801,6 +7809,14 @@ recycle.title:
   es: Papelera de reciclaje
   pt-BR: Lixeira
   ja: ごみ箱
+recycle.search_placeholder:
+  en: "Search Recycle Bin (Ctrl+F)"
+  zh-TW: "搜尋資源回收筒（Ctrl+F）"
+  zh-CN: "搜索回收站（Ctrl+F）"
+  de: "Papierkorb durchsuchen (Strg+F)"
+  es: "Buscar en la Papelera de reciclaje (Ctrl+F)"
+  pt-BR: "Pesquisar na Lixeira (Ctrl+F)"
+  ja: "ごみ箱を検索 (Ctrl+F)"
 recycle.loading:
   en: "Loading…"
   zh-TW: "載入中…"

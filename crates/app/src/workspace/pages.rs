@@ -180,6 +180,40 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The page the active tab shows, as its search box sees it (`None`: a folder shows, or a
+    /// page without a box: Settings has its own search, What's new none).
+    pub(super) fn shown_filter_page<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> Option<&'a dyn crate::page_filter::FilterPage> {
+        self.recycle_filter_page(cx)
+            .or_else(|| self.home_filter_page(cx))
+    }
+
+    /// The search box of the page the active tab shows, while the page can be searched.
+    pub(super) fn shown_page_search(
+        &self,
+        cx: &App,
+    ) -> Option<gpui::Entity<crate::page_filter::SearchBox>> {
+        let page = self.shown_filter_page(cx)?;
+        page.filter_target()?;
+        page.search_box()
+    }
+
+    /// Ctrl+F on a page: the page's own search box takes it (#559), whatever the page; returns
+    /// `false` when the page has none, so the key goes to the folder under it as before (#77).
+    pub(super) fn focus_page_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(search) = self.shown_page_search(cx) else {
+            return false;
+        };
+        search.update(cx, |search, cx| search.focus(window, cx));
+        true
+    }
+
     /// History stepped to `page` in `view`: shows it over the tab. Every tab has its own Home
     /// page; only one Recycle Bin page exists, so one open in another tab moves here.
     pub(super) fn show_history_page(
@@ -480,6 +514,14 @@ impl Workspace {
 
     pub(crate) fn close_settings_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_settings(&super::settings_panel::CloseSettings, window, cx);
+    }
+
+    /// The search box of the page the active tab shows, if it has one.
+    pub(crate) fn page_search_for_test(
+        &self,
+        cx: &App,
+    ) -> Option<gpui::Entity<crate::page_filter::SearchBox>> {
+        self.shown_page_search(cx)
     }
 
     /// Page shown in the active tab, if any.

@@ -129,6 +129,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     crate::archive_password::bind_keys(cx);
     crate::recycle_bin::bind_keys(cx);
     crate::home::bind_keys(cx);
+    crate::page_filter::bind_keys(cx);
     let ctx = Some("Workspace");
     cx.bind_keys([
         KeyBinding::new("ctrl-t", OpenPalette, ctx),
@@ -3090,7 +3091,11 @@ impl Render for Workspace {
                 this.page_key(window, cx, |e, window, cx| e.focus_search(a, window, cx));
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusFilter, window, cx| {
-                this.page_key(window, cx, |e, window, cx| e.focus_filter(a, window, cx));
+                // A page with a search box of its own (the Recycle Bin, Home) keeps the key
+                // (#559); otherwise the page steps aside for the folder under it (#77).
+                if !this.focus_page_search(window, cx) {
+                    this.page_key(window, cx, |e, window, cx| e.focus_filter(a, window, cx));
+                }
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusPathBar, window, cx| {
                 this.page_key(window, cx, |e, window, cx| e.focus_path_bar(a, window, cx));

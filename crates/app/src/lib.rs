@@ -77,6 +77,7 @@ mod net_dialog;
 mod onboarding;
 mod op_center;
 mod op_queue;
+mod page_filter;
 mod palette;
 // Where Arke keeps its files; part of the platform layer (`platform/src/paths.rs`)
 use platform::paths;

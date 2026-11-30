@@ -55,6 +55,7 @@ mod menu_customize;
 mod menu_parts;
 mod motion;
 mod ops_panel;
+mod page_filter;
 mod place_names;
 mod popup_menus;
 mod preview_info;

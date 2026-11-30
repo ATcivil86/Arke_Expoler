@@ -11,6 +11,7 @@ use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::home::{Favorite, HomeEvent, HomePage};
+use crate::page_filter::FilterPage as _;
 use crate::settings::SettingsStore;
 use crate::theme;
 
@@ -86,6 +87,35 @@ impl Workspace {
         }
     }
 
+    /// The Home page the active tab shows, as the search box's interface sees it.
+    pub(super) fn home_filter_page<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> Option<&'a dyn crate::page_filter::FilterPage> {
+        let page = self.home_here()?;
+        Some(page.view.read(cx) as &dyn crate::page_filter::FilterPage)
+    }
+
+    /// Something was typed in Home's search box: Home gives way in this tab, even one opened for
+    /// it (results show where the search began, as on File Explorer's Home), and the folder under
+    /// it searches `scope` with the keyboard in its box to go on typing (#559). Back returns to
+    /// Home.
+    fn search_from_home(
+        &mut self,
+        scope: crate::explorer::scope::Scope,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.take_home_here().is_none() {
+            return;
+        }
+        self.focus_active(window, cx);
+        let view = self.active_view().clone();
+        view.update(cx, |e, cx| e.search_from_page(scope, text, window, cx));
+        cx.notify();
+    }
+
     pub(super) fn home_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
         use gpui::Focusable as _;
         self.home_here().map(|p| p.view.focus_handle(cx))
@@ -152,7 +182,7 @@ impl Workspace {
             .net_places
             .clone();
         let favorites = sidebar_favorites(&places, cx);
-        let view = cx.new(|cx| HomePage::new(shell, places, favorites, shares, cx));
+        let view = cx.new(|cx| HomePage::new(shell, places, favorites, shares, window, cx));
         let events = cx.subscribe_in(&view, window, Self::on_home_event);
         let owner = self.owner_here(new_tab, cx);
         // One page per tab: a page this tab already has is replaced.
@@ -215,6 +245,10 @@ impl Workspace {
                 self.move_pin(path, crate::settings::PinSlot::Tile(*to), cx);
                 return;
             }
+            HomeEvent::Search { scope, text } => {
+                self.search_from_home(*scope, text.clone(), window, cx);
+                return;
+            }
             _ => {}
         }
         self.run_home_event(event, window, cx);
@@ -252,7 +286,8 @@ impl Workspace {
             | HomeEvent::PlaceMenu { .. }
             | HomeEvent::FavoriteMenu { .. }
             | HomeEvent::FileMenu { .. }
-            | HomeEvent::MoveFavorite { .. } => {}
+            | HomeEvent::MoveFavorite { .. }
+            | HomeEvent::Search { .. } => {}
             HomeEvent::Reveal(path) => {
                 let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
                     return;
@@ -288,7 +323,8 @@ impl Workspace {
             | HomeEvent::PlaceMenu { .. }
             | HomeEvent::FavoriteMenu { .. }
             | HomeEvent::FileMenu { .. }
-            | HomeEvent::MoveFavorite { .. } => {
+            | HomeEvent::MoveFavorite { .. }
+            | HomeEvent::Search { .. } => {
                 return false;
             }
         };
@@ -452,6 +488,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let page = self.home_here()?;
+        // The search box, where a folder's is (#559).
+        let search = page.view.read(cx).search_box();
         let top_bar = div()
             .h(theme::h_bar())
             .flex_none()
@@ -479,6 +517,8 @@ impl Workspace {
                     ),
             )
             .child(super::drag_area("home-drag", cx).flex_1().h_full())
+            .children(search.map(crate::page_filter::title_slot))
+            .child(super::drag_area("home-drag-end", cx).flex_1().h_full())
             .child(crate::explorer::caption_buttons(window));
         Some(
             div()

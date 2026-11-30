@@ -763,6 +763,27 @@ impl Explorer {
         (widths, more)
     }
 
+    /// While search results show in place of the folder: the tag after the breadcrumbs saying so
+    /// (#562), with the place searched.
+    fn search_tag_label(&self) -> Option<String> {
+        self.search_place()
+            .map(|place| t!("search.results_in", place = place).into_owned())
+    }
+
+    /// The room [`search_tag`] takes after the breadcrumbs (none without search results).
+    fn search_tag_width(&self, window: &Window) -> Pixels {
+        self.search_tag_label().map_or(Pixels::ZERO, |label| {
+            let text = super::top_bar::text_width(
+                &label,
+                theme::fs_12(),
+                gpui::FontWeight::NORMAL,
+                window,
+            )
+            .ceil();
+            theme::s_4() + theme::s_6() * 2. + theme::icon_sm() + theme::s_4() + text
+        })
+    }
+
     /// The path bar's room outside its breadcrumbs: the bar's padding, the leading and trailing ›
     /// and the blank area for clicking to edit.
     fn path_chrome() -> Pixels {
@@ -847,8 +868,9 @@ impl Explorer {
             return Some(0..crumbs.len() - 1);
         }
         // The slot is the bar's share of the pane row and what the rest left over, the same in
-        // every folder (`Explorer::row_layout`, #528): the levels fold to fit it.
-        let avail = slot - Self::path_chrome();
+        // every folder (`Explorer::row_layout`, #528): the levels fold to fit it. Search results
+        // shown here take the room of their tag too (#562).
+        let avail = slot - Self::path_chrome() - self.search_tag_width(window);
         let (widths, more) = Self::crumb_widths(crumbs, window);
         super::layout::collapse_crumbs(&widths, avail, more)
     }
@@ -990,10 +1012,13 @@ impl Explorer {
         // shrunk).
         let lead = (current_dir.is_some() && !compact)
             .then(|| Self::roots_chevron(open_menu == Some(Menu::Roots), cx));
+        // Search results shown in place of the folder: a tag saying so takes the place of the
+        // trailing › (#562), as File Explorer's address bar ends in "Search results in …".
+        let search_tag = self.search_tag_label().map(search_tag);
         // Trailing ›: subfolders of the current folder (left out while the bar is shrunk).
         let tail_open = open_menu == Some(Menu::Tail);
         let tail = current_dir
-            .filter(|_| !compact)
+            .filter(|_| !compact && search_tag.is_none())
             .map(|dir| Self::tail_chevron(dir, tail_open, cx));
         // The bar fills its slot, so its highlight covers all of it.
         bar.cursor_text()
@@ -1011,6 +1036,7 @@ impl Explorer {
             )
             .children(lead)
             .child(div().flex().items_center().min_w_0().children(crumbs))
+            .children(search_tag)
             .children(tail)
             // The blank end: a click edits the path. Tooltip only here, so it doesn't cover the
             // menus from segments and ›.
@@ -1402,6 +1428,34 @@ fn more_piece(i: usize, hidden: Vec<(String, PathBuf)>, cx: &mut Context<Explore
                 cx,
             );
         }))
+        .into_any_element()
+}
+
+/// The tag after the breadcrumbs while search results show in place of the folder (#562): the
+/// scope chip's look, so it reads as the search box's.
+fn search_tag(label: String) -> AnyElement {
+    div()
+        .debug_selector(|| "path-search-tag".to_owned())
+        .flex()
+        .flex_shrink()
+        .min_w_0()
+        .items_center()
+        .gap(theme::s_4())
+        .ml(theme::s_4())
+        .h(theme::s_20())
+        .px(theme::s_6())
+        .rounded(theme::r_4())
+        .bg(theme::signal_wash())
+        .text_size(theme::fs_12())
+        .text_color(theme::text())
+        .child(
+            svg()
+                .path(Icon::Search.path())
+                .size(theme::icon_sm())
+                .flex_none()
+                .text_color(theme::signal()),
+        )
+        .child(div().min_w_0().truncate().child(label))
         .into_any_element()
 }
 

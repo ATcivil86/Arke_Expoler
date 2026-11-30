@@ -9,6 +9,10 @@
 //! Down go on into the next section at its edge), Home and End to the first and last card, Enter
 //! opens it (whatever the click setting is) and Shift+F10 or the Menu key opens its menu. The card
 //! under the ring is reported to screen readers as the focused item.
+//!
+//! The search box in the title row (Ctrl+F) searches this PC (#559): Home lists places from all
+//! over it, so that is the scope its box names. What is typed there goes on in the tab's own box,
+//! with Home giving way to the results (`page_filter.rs`).
 
 use std::cell::{Cell, RefCell};
 use std::path::{Component, Path, PathBuf};
@@ -28,7 +32,9 @@ use arke_core::format::format_size;
 
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::explorer::scope::Scope;
 use crate::explorer::{kind_icon, spawn_thread};
+use crate::page_filter::{FilterPage, FilterTarget, SearchBox, SearchBoxEvent};
 use crate::press_guard::is_double_click;
 use crate::settings::{SettingsStore, SidebarSection};
 use crate::shell::{Place, PlaceKind, Shell};
@@ -332,6 +338,8 @@ pub(crate) enum HomeEvent {
     /// A favorite card dragged over another: the favorite goes to slot `to` of the favorites, as
     /// a tile dragged in the sidebar (Home shows the same favorites).
     MoveFavorite { path: PathBuf, to: usize },
+    /// Something was typed in Home's search box: the tab searches `scope` for it (#559).
+    Search { scope: Scope, text: String },
 }
 
 /// How much bigger a dragged card is drawn under the pointer: lifted off the grid, as the
@@ -475,9 +483,34 @@ pub(crate) struct HomePage {
     reveal: Rc<Cell<bool>>,
     /// Shift+Tab brought the keyboard in: pick the first card of the last section once drawn.
     enter_last: bool,
+    /// The search box in the page's title row (#559).
+    search: Entity<SearchBox>,
+    _search: gpui::Subscription,
 }
 
 impl EventEmitter<HomeEvent> for HomePage {}
+
+/// Home has nothing to filter: its search box searches this PC, the scope of what it lists.
+impl FilterPage for HomePage {
+    fn filter_target(&self) -> Option<FilterTarget> {
+        Some(FilterTarget::Search(Scope::Computer))
+    }
+
+    fn search_scope(&self) -> (Icon, SharedString) {
+        (
+            Scope::Computer.icon(),
+            Scope::Computer.label().into_owned().into(),
+        )
+    }
+
+    fn search_placeholder(&self) -> SharedString {
+        t!("filter.computer_placeholder").into_owned().into()
+    }
+
+    fn search_box(&self) -> Option<Entity<SearchBox>> {
+        Some(self.search.clone())
+    }
+}
 
 impl Focusable for HomePage {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -575,8 +608,12 @@ impl HomePage {
         places: Arc<[Place]>,
         favorites: Vec<Favorite>,
         shares: Vec<PathBuf>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let page = cx.weak_entity();
+        let search = cx.new(|cx| SearchBox::new(page, window, cx));
+        let searched = cx.subscribe_in(&search, window, Self::on_search);
         let mut this = Self {
             shell,
             recent: None,
@@ -599,9 +636,37 @@ impl HomePage {
             ring: Ring::Off,
             enter_last: false,
             reveal: Rc::new(Cell::new(false)),
+            search,
+            _search: searched,
         };
         this.reload(cx);
         this
+    }
+
+    /// Typing in Home's box hands the text on to the tab's search (the workspace does that);
+    /// Esc, × or Down bring the keyboard back to the page.
+    fn on_search(
+        &mut self,
+        search: &Entity<SearchBox>,
+        event: &SearchBoxEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            SearchBoxEvent::Changed | SearchBoxEvent::Confirm => {
+                let text = search.read(cx).query(cx);
+                if text.trim().is_empty() {
+                    return;
+                }
+                if let Some(FilterTarget::Search(scope)) = self.filter_target() {
+                    cx.emit(HomeEvent::Search { scope, text });
+                }
+            }
+            SearchBoxEvent::ToList { .. } => {
+                window.focus(&self.focus, cx);
+                cx.notify();
+            }
+        }
     }
 
     /// Reload recent files (when the home page opens or Arke regains focus).

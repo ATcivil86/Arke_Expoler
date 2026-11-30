@@ -12,6 +12,7 @@ use super::Workspace;
 use super::sidebar::SidebarAction;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::page_filter::FilterPage as _;
 use crate::recycle_bin::{RecycleBin, RecycleEvent};
 use crate::settings::SettingsStore;
 use crate::theme;
@@ -129,6 +130,20 @@ impl Workspace {
         }
     }
 
+    /// The Recycle Bin page as the search box's interface sees it, while the active tab shows
+    /// it.
+    pub(super) fn recycle_filter_page<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> Option<&'a dyn crate::page_filter::FilterPage> {
+        let page = self
+            .pages
+            .recycle
+            .as_ref()
+            .filter(|p| self.shows(&p.owner))?;
+        Some(page.view.read(cx) as &dyn crate::page_filter::FilterPage)
+    }
+
     #[cfg(test)]
     pub(crate) fn recycle_for_test(&self) -> Option<Entity<RecycleBin>> {
         self.pages.recycle.as_ref().map(|page| page.view.clone())
@@ -238,6 +253,8 @@ impl Workspace {
             .as_ref()
             .filter(|p| self.shows(&p.owner))?;
         let pinned = SettingsStore::global(cx).read(cx).settings.recycle_pinned;
+        // The search box, where a folder's is (#559).
+        let search = page.view.read(cx).search_box();
         let top_bar = div()
             .h(theme::h_bar())
             .flex_none()
@@ -265,6 +282,8 @@ impl Workspace {
                     ),
             )
             .child(super::drag_area("recycle-drag", cx).flex_1().h_full())
+            .children(search.map(crate::page_filter::title_slot))
+            .child(super::drag_area("recycle-drag-end", cx).flex_1().h_full())
             // Unpinned from the sidebar: offer to pin it back.
             .when(!pinned, |d| {
                 d.child(crate::explorer::ghost_button(

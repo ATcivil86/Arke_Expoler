@@ -223,12 +223,14 @@ Sections that expand and dropdowns open with Enter, or with the screen reader's 
 
 | Keys | Action |
 | --- | --- |
+| Ctrl+F | Filter the Recycle Bin by name or original location; on Home, search this PC |
+| Down, Enter | From the page's search box, into the list (Recycle Bin) |
 | Up, Down | Move through the items (Recycle Bin) |
-| Ctrl+A | Select all (Recycle Bin) |
+| Ctrl+A | Select all the items shown (Recycle Bin) |
 | Enter | Confirm the highlighted choice |
 | Delete | Delete the selected items permanently (Recycle Bin) |
 | F5 | Reload (Recycle Bin) |
-| Esc | Close the page or dialog (also the Properties window and the network connection dialog) |
+| Esc | Close the dialog, clear the selection, then the Recycle Bin's filter, then close the page (also the Properties window and the network connection dialog) |
 
 ## Text boxes
 

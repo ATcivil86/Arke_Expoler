@@ -220,7 +220,7 @@ pub(crate) enum Scope {
 impl Scope {
     const ALL: [Self; 3] = [Self::Here, Self::Subfolders, Self::Computer];
 
-    fn label(self) -> Cow<'static, str> {
+    pub(crate) fn label(self) -> Cow<'static, str> {
         match self {
             Self::Here => t!("scope.here"),
             Self::Subfolders => t!("scope.subfolders"),
@@ -228,7 +228,7 @@ impl Scope {
         }
     }
 
-    const fn icon(self) -> Icon {
+    pub(crate) const fn icon(self) -> Icon {
         match self {
             Self::Here => Icon::Folder,
             Self::Subfolders => Icon::Subfolders,
@@ -921,6 +921,34 @@ impl Explorer {
         folder.unwrap_or_else(|| scope.label().to_string())
     }
 
+    /// While search results show in place of the folder (subfolders or this PC, with something
+    /// typed): where they come from, which the tab and the path bar name (#562). The folder
+    /// searched is named as its tab would be.
+    pub(crate) fn search_place(&self) -> Option<String> {
+        if !self.search.mode || self.query.trim().is_empty() {
+            return None;
+        }
+        Some(match self.scope() {
+            Scope::Computer => Scope::Computer.label().into_owned(),
+            Scope::Here | Scope::Subfolders => self
+                .search_in_name()
+                .unwrap_or_else(|| self.folder_title().to_string()),
+        })
+    }
+
+    /// A search Home started: this pane searches `scope` for `text`, with the keyboard in its box
+    /// to go on typing (#559).
+    pub(crate) fn search_from_page(
+        &mut self,
+        scope: Scope,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_scope(scope, cx);
+        self.write_query(text, None, true, window, cx);
+    }
+
     /// The name of the folder this pane shows (a drive's full path).
     pub(super) fn folder_label(&self) -> Option<String> {
         self.display_path().map(|p| {
@@ -1181,6 +1209,27 @@ impl Explorer {
             box_width,
             crate::motion::appear(panel, "search-panel-appear", 0., -crate::motion::NUDGE),
         )
+    }
+}
+
+/// The folder list and its search results, as the search box's interface sees them
+/// (`page_filter.rs`): the box filters the folder or searches the scope it names. Their box and
+/// matching are drawn and run in this module and `filters.rs`.
+impl crate::page_filter::FilterPage for Explorer {
+    fn filter_target(&self) -> Option<crate::page_filter::FilterTarget> {
+        Some(crate::page_filter::FilterTarget::Items)
+    }
+
+    fn search_scope(&self) -> (Icon, SharedString) {
+        (self.scope().icon(), self.scope_chip_label().into())
+    }
+
+    fn search_placeholder(&self) -> SharedString {
+        self.filter_placeholder(&rust_i18n::locale(), false).into()
+    }
+
+    fn search_box(&self) -> Option<gpui::Entity<crate::page_filter::SearchBox>> {
+        None
     }
 }
 
