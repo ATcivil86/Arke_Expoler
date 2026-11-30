@@ -47,7 +47,7 @@ pub(crate) use arke_platform::windows::{
     cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy, fast_recycle,
     fileops, folder_visit, hotkey, http, icons, jumplist, menu, menu_parts, net, openinfolder,
     optical, packaged, pdf, picker, process, quick_access, recycle, redirection_guard, registry,
-    takeover, text, tray, viewsite, virtual_drop,
+    shell_drop, takeover, text, tray, viewsite, virtual_drop,
 };
 #[cfg(test)]
 pub(crate) use arke_platform::windows::{long_tempdir, set_file_times};
@@ -226,6 +226,38 @@ pub(crate) fn pointer_is_touch_or_pen() -> bool {
 /// over as a marker path.
 pub(crate) fn is_virtual_drop(paths: &[PathBuf]) -> bool {
     gpui_windows::is_virtual_drop(paths)
+}
+
+/// Whether dropped paths stand for a drop for the shell (`shell_drop.rs`): a source that lists
+/// files but names none (#553). GPUI hands such a drop over as a marker path.
+pub(crate) fn is_shell_drop(paths: &[PathBuf]) -> bool {
+    gpui_windows::is_shell_drop(paths)
+}
+
+/// Hands the drop being handled to `dest`'s drop target in the shell, in the menu host, with the
+/// keys held as it was dropped; returns once that drop target has taken it or turned it down.
+/// `None` when the drop carries no data object (nothing to do). UI thread, while the drop is
+/// handled: the source waits for the drop to return before it looks at the outcome.
+pub(crate) fn drop_for_shell(
+    dest: &Path,
+    modifiers: gpui::Modifiers,
+) -> Option<Result<(), ShellError>> {
+    use crate::platform::DropEffect;
+    use arke_platform::windows::shell_drop;
+    let data = gpui_windows::take_dropped_data_object()?;
+    let marshaled = match shell_drop::marshal(&data) {
+        Ok(marshaled) => marshaled,
+        Err(error) => return Some(Err(error.into())),
+    };
+    let keys = shell_drop::held_keys(modifiers.control, modifiers.shift, modifiers.alt);
+    let allowed = shell_drop::allowed_effects(
+        drop_allows(DropEffect::Copy),
+        drop_allows(DropEffect::Move),
+        drop_allows(DropEffect::Link),
+    );
+    Some(crate::shell_host::drop_on_folder(
+        dest, marshaled, keys, allowed,
+    ))
 }
 
 /// The virtual files of the drop being handled, read from its source now; `None` when the drop

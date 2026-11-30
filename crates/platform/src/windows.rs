@@ -38,6 +38,7 @@ pub mod quick_access;
 pub mod recycle;
 pub mod redirection_guard;
 pub mod registry;
+pub mod shell_drop;
 pub mod takeover;
 pub mod text;
 pub mod tray;

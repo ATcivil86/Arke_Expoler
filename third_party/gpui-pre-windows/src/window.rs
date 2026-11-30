@@ -1366,13 +1366,21 @@ impl WindowsDragDropHandler {
 }
 
 /// The files a data object lists (`CF_HDROP`); else, when it describes virtual files, the marker
-/// path of those (see `virtual_drop.rs`); else `None`.
+/// path of those; else, when it lists files but names none, the marker of a drop for the shell
+/// to take (see `virtual_drop.rs`); else `None`.
 pub(crate) unsafe fn dropped_paths(idata_obj: &IDataObject) -> Option<SmallVec<[PathBuf; 2]>> {
-    unsafe { listed_paths(idata_obj) }.or_else(|| {
-        crate::virtual_drop::offers_virtual_files(idata_obj).then(|| {
-            SmallVec::from_elem(PathBuf::from(crate::virtual_drop::VIRTUAL_DROP_ROOT), 1)
-        })
-    })
+    let listed = unsafe { listed_paths(idata_obj) };
+    let marker = |root: &str| SmallVec::from_elem(PathBuf::from(root), 1);
+    match listed {
+        Some(paths) if !paths.is_empty() => Some(paths),
+        listed => {
+            if crate::virtual_drop::offers_virtual_files(idata_obj) {
+                Some(marker(crate::virtual_drop::VIRTUAL_DROP_ROOT))
+            } else {
+                listed.map(|_| marker(crate::virtual_drop::SHELL_DROP_ROOT))
+            }
+        }
+    }
 }
 
 /// The files a data object lists (`CF_HDROP`), or `None` if it lists none.
@@ -1560,8 +1568,11 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         self.2.set(None);
         let input = PlatformInput::FileDrop(FileDropEvent::Submit { position });
         crate::drop_effect::dropping(allowed, || {
-            if crate::virtual_drop::is_virtual_drop(&self.1.borrow()) {
-                // Virtual files: the drop handler takes the data object to read them from.
+            let paths = self.1.borrow().clone();
+            if crate::virtual_drop::is_virtual_drop(&paths)
+                || crate::virtual_drop::is_shell_drop(&paths)
+            {
+                // Virtual files, or a drop for the shell: the drop handler takes the data object.
                 crate::virtual_drop::offered_while(idata_obj, || self.handle_drag_drop(input));
             } else {
                 self.handle_drag_drop(input);

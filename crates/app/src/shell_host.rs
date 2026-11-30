@@ -107,6 +107,16 @@ enum HostRequest {
         session: u64,
         index: u32,
     },
+    /// A drop for the shell (#553): the drop's data object, marshaled, dropped on `folder`'s drop
+    /// target (`platform/src/windows/shell_drop.rs`). The host retires after it, as after a
+    /// command: the folder's drag-and-drop handlers may go on working in it.
+    DropOn {
+        id: u64,
+        folder: PathBuf,
+        data: Vec<u8>,
+        keys: u32,
+        allowed: u32,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -121,6 +131,8 @@ enum Reply {
     },
     /// A submenu filled as it is opened.
     Submenu(Vec<ShellMenuEntry>),
+    /// A drop for the shell was taken.
+    Dropped,
 }
 
 /// One reply on the wire. Errors cross the process boundary as their display text and come
@@ -210,6 +222,23 @@ where
                 HostRequest::Release { session } => {
                     crate::platform::context_menu::release(session);
                     continue;
+                }
+                HostRequest::DropOn {
+                    id,
+                    folder,
+                    data,
+                    keys,
+                    allowed,
+                } => {
+                    invoked = true;
+                    HostReply {
+                        id,
+                        result: crate::platform::sys::drop_marshaled_on_folder(
+                            data, folder, keys, allowed,
+                        )
+                        .map(|()| Reply::Dropped)
+                        .map_err(|e| ShellError::from(e).to_string()),
+                    }
                 }
                 HostRequest::Handlers { .. }
                 | HostRequest::QueryHandler { .. }
@@ -1148,6 +1177,56 @@ pub(crate) fn invoke(
     };
     // Closing stdin retires the host; it exits once its windows are gone.
     drop(host);
+    result
+}
+
+/// Drops a drop for the shell on `folder` in the host (`platform/src/windows/shell_drop.rs`):
+/// `data` is the drop's data object, marshaled. That host then retires, as after a command, and
+/// the spare takes its place. Waits for the drop target, at most [`QUERY_TIMEOUT`]: called on the
+/// UI thread while the drop is handled, since the source looks at the outcome once the drop
+/// returns.
+pub(crate) fn drop_on_folder(
+    folder: &std::path::Path,
+    data: Vec<u8>,
+    keys: u32,
+    allowed: u32,
+) -> Result<(), ShellError> {
+    if !isolated() {
+        return crate::platform::sys::drop_marshaled_on_folder(
+            data,
+            folder.to_path_buf(),
+            keys,
+            allowed,
+        )
+        .map_err(ShellError::from);
+    }
+    let (generation, wait) = with_host(|h| {
+        // A handler may show a window of its own; let it come to the front.
+        crate::platform::sys::allow_foreground(h.child.id());
+        let wait = submit(h, |id| HostRequest::DropOn {
+            id,
+            folder: folder.to_path_buf(),
+            data,
+            keys,
+            allowed,
+        })?;
+        Ok((h.generation, wait))
+    })?;
+    let result = match wait.recv_timeout(QUERY_TIMEOUT) {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => Err(e),
+        Err(flume::RecvTimeoutError::Timeout) => Err(ShellError::HostTimeout),
+        Err(flume::RecvTimeoutError::Disconnected) => Err(ShellError::HostGone),
+    };
+    // Closing its stdin retires the host; it exits once its windows are gone. Starting the next
+    // one stays off the UI thread.
+    drop(HOST.lock().take_if(|h| h.generation == generation));
+    let _ = std::thread::Builder::new()
+        .name("shell-host-next".into())
+        .spawn(|| {
+            prewarm();
+            ensure_spare();
+        });
     result
 }
 

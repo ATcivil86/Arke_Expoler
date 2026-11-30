@@ -98,6 +98,12 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   is dispatched the app takes the data object with `take_dropped_data_object` to read the files
   (Arke's `platform/windows/virtual_drop.rs`). `CF_HDROP` still wins when a source offers both. A drag offering
   neither logs its formats, so a report says what the source offered.
+- `src/virtual_drop.rs` and `src/window.rs` `dropped_paths` and `Drop`: a source whose `CF_HDROP`
+  names no files (Bandizip's "fast drag and drop", which extracts straight into the folder its
+  shell drag-and-drop handler is told about) lists the marker `SHELL_DROP_ROOT`, and its data
+  object is taken the same way, for Arke to hand to the folder's drop target in the shell (#553;
+  Arke's `platform/windows/shell_drop.rs`). Upstream entered such a drag with no paths, so the
+  drop did nothing.
 - `src/drop_effect.rs` (new) and `src/window.rs` `WindowsDragDropHandler` (`report_keys`,
   `DragEnter`, `DragOver`, `DragLeave`, `Drop`): drags from other programs follow the keys held
   and say what a drop would do. Upstream ignored the key state OLE passes and always answered

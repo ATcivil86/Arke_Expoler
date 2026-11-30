@@ -213,7 +213,9 @@ impl PinDrag for super::sidebar::DraggedPin {
 
 impl PinDrag for ExternalPaths {
     fn edges(&self, _: &Workspace, cx: &App) -> Option<bool> {
-        if crate::platform::sys::is_virtual_drop(self.paths()) {
+        if crate::platform::sys::is_virtual_drop(self.paths())
+            || crate::platform::sys::is_shell_drop(self.paths())
+        {
             return None;
         }
         // Once checked, files are not added: the whole item takes them into its folder. Until
@@ -229,7 +231,10 @@ impl PinDrag for ExternalPaths {
 
     fn to_check(&self) -> Option<&[PathBuf]> {
         let paths = self.paths();
-        (paths.len() <= CHECK_CAP && !crate::platform::sys::is_virtual_drop(paths)).then_some(paths)
+        (paths.len() <= CHECK_CAP
+            && !crate::platform::sys::is_virtual_drop(paths)
+            && !crate::platform::sys::is_shell_drop(paths))
+        .then_some(paths)
     }
 }
 

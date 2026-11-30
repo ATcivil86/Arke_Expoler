@@ -6004,6 +6004,14 @@ ops.virtual_none:
   es: El programa de origen de los archivos no los entregó
   pt-BR: O programa de origem dos arquivos não os entregou
   ja: ファイルの取得元のプログラムがファイルを渡しませんでした
+ops.drop_refused:
+  en: "This folder doesn't take what was dropped"
+  zh-TW: "這個資料夾不接受拖進來的內容"
+  zh-CN: "这个文件夹不接受拖进来的内容"
+  de: Dieser Ordner nimmt das Abgelegte nicht an
+  es: Esta carpeta no acepta lo que se soltó
+  pt-BR: Esta pasta não aceita o que foi solto
+  ja: このフォルダーはドロップされた内容を受け付けません
 ops.virtual_failed:
   en: "Couldn't get “%{name}” from the program it came from: %{error}"
   zh-TW: "無法從來源程式取得「%{name}」：%{error}"

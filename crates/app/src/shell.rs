@@ -481,6 +481,9 @@ impl From<PlatformError> for ShellError {
             PlatformError::VirtualNone => {
                 std::io::Error::other(t!("ops.virtual_none").into_owned()).into()
             }
+            PlatformError::DropRefused => {
+                std::io::Error::other(t!("ops.drop_refused").into_owned()).into()
+            }
             PlatformError::VirtualFailed { name, error } => {
                 let error = Self::from(*error);
                 let message = t!("ops.virtual_failed", name = name, error = error).into_owned();

@@ -648,8 +648,11 @@ pub(crate) fn report_external_target(
         return;
     };
     let paths = e.drag(cx).paths();
-    let effect = if crate::platform::sys::is_virtual_drop(paths) {
-        // Read from the source and written here: always a copy.
+    let effect = if crate::platform::sys::is_virtual_drop(paths)
+        || crate::platform::sys::is_shell_drop(paths)
+    {
+        // Read from the source and written here, or handed to the shell, which says what it does
+        // only once dropped: shown as a copy.
         Some(crate::platform::DropEffect::Copy)
     } else if !useful_drop(paths, &target) {
         None
@@ -916,6 +919,10 @@ pub(crate) fn drop_external_into(
         drop_virtual_into(dest, target, cx);
         return;
     }
+    if crate::platform::sys::is_shell_drop(paths.paths()) {
+        drop_for_shell_into(&dest, target, window, cx);
+        return;
+    }
     // The keys held as the button was released; Windows reports them to the window before the
     // drop, since the program the files come from has the keyboard while they are dragged (#609).
     let modifiers = window.modifiers();
@@ -957,6 +964,36 @@ fn drop_virtual_into(dest: PathBuf, target: &gpui::Entity<Explorer>, cx: &mut Ap
             e.error = Some(error.to_string());
             cx.notify();
         }),
+    }
+}
+
+/// A source that lists files but names none (#553): the drop goes to the folder's drop target in
+/// the shell, which runs the folder's drag-and-drop handlers as File Explorer does (Bandizip
+/// extracts straight into the folder this way). Waits for it: the source looks at the outcome
+/// once the drop returns.
+fn drop_for_shell_into(
+    dest: &Path,
+    target: &gpui::Entity<Explorer>,
+    window: &Window,
+    cx: &mut App,
+) {
+    let modifiers = window.modifiers();
+    log::info!(
+        "drop for the shell into {} (Alt {}, Ctrl {}, Shift {})",
+        dest.display(),
+        modifiers.alt,
+        modifiers.control,
+        modifiers.shift,
+    );
+    let Some(result) = crate::platform::sys::drop_for_shell(dest, modifiers) else {
+        return;
+    };
+    if let Err(error) = result {
+        log::warn!("drop for the shell into {}: {error}", dest.display());
+        target.update(cx, |e, cx| {
+            e.error = Some(error.to_string());
+            cx.notify();
+        });
     }
 }
 
