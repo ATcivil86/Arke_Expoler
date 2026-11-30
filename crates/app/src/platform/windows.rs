@@ -45,9 +45,9 @@ pub(crate) use arke_platform::windows::{
 };
 pub(crate) use arke_platform::windows::{
     cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy, fast_recycle,
-    fileops, folder_visit, hotkey, http, icons, jumplist, menu, menu_parts, net, openinfolder, optical,
-    packaged, pdf, picker, process, quick_access, recycle, redirection_guard, registry, takeover,
-    text, tray, viewsite, virtual_drop,
+    fileops, folder_visit, hotkey, http, icons, jumplist, menu, menu_parts, net, openinfolder,
+    optical, packaged, pdf, picker, process, quick_access, recycle, redirection_guard, registry,
+    takeover, text, tray, viewsite, virtual_drop,
 };
 #[cfg(test)]
 pub(crate) use arke_platform::windows::{long_tempdir, set_file_times};

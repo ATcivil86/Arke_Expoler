@@ -95,7 +95,11 @@ fn the_list_agrees_with_the_keys_bound_by_default(cx: &mut TestAppContext) {
             assert!(ids.insert(command.id), "{} is listed twice", command.id);
             // Registered with the system, not bound in the key map (`global_hotkey.rs`).
             if command.global {
-                assert!(command.default_keys().is_empty(), "{} has a key", command.id);
+                assert!(
+                    command.default_keys().is_empty(),
+                    "{} has a key",
+                    command.id
+                );
                 continue;
             }
             let bound: BTreeSet<String> = map

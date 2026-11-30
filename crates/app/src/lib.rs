@@ -787,6 +787,11 @@ fn follow_autostart_setting(
     services: &Services,
     cx: &mut App,
 ) {
+    // Portable mode writes nothing to the system (#345).
+    if paths::is_portable() {
+        log::info!("portable: no startup shortcut");
+        return;
+    }
     let shell = Arc::clone(&services.shell);
     let mut applied: Option<bool> = None;
     cx.observe(store, move |store, cx| {
@@ -825,6 +830,11 @@ fn follow_start_menu_setting(
 ) {
     // The installer made its own shortcut and removes it with Arke; the setting is hidden then.
     if update::installed_by_setup() {
+        return;
+    }
+    // Portable mode writes nothing to the system (#345).
+    if paths::is_portable() {
+        log::info!("portable: no Start menu shortcut");
         return;
     }
     let shell = Arc::clone(&services.shell);
@@ -877,7 +887,10 @@ fn follow_takeover_setting(
         if !store.loaded {
             return;
         }
-        let wanted = store.settings.open_folders_in_arke && store.settings.keep_running;
+        // Not in portable mode: it is the folder registration's half (#345).
+        let wanted = store.settings.open_folders_in_arke
+            && store.settings.keep_running
+            && !paths::is_portable();
         platform::tray::set_takeover(wanted);
         let mut watcher = watcher.borrow_mut();
         if wanted && watcher.is_none() {
@@ -1466,6 +1479,10 @@ fn select_items(cx: &mut App, services: &Services, folder: &Path, items: &[PathB
 /// Keep the taskbar jump list in sync with pinned and recent folders. One background thread handles
 /// only the latest request, so quick folder changes don't queue.
 fn follow_jump_list(store: &gpui::Entity<settings::SettingsStore>, cx: &mut App) {
+    // The jump list lives in the user's profile; portable mode writes nothing there (#345).
+    if paths::is_portable() {
+        return;
+    }
     type Lists = (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>);
     let (tx, rx) = flume::unbounded::<Lists>();
     explorer::spawn_thread("jump-list", move || {

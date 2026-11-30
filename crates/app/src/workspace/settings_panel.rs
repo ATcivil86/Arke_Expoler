@@ -1866,10 +1866,38 @@ impl Workspace {
                 }),
             ),
         ];
+        // Portable mode writes nothing outside its folder: what would is off (#345).
+        let portable = crate::paths::is_portable();
+        if portable {
+            startup = startup
+                .into_iter()
+                .enumerate()
+                .map(|(ix, row)| {
+                    if [0, 1, 5, 6].contains(&ix) {
+                        needs(false, row)
+                    } else {
+                        row
+                    }
+                })
+                .collect();
+        }
         // The installer made its own Start menu shortcut; Arke's would only duplicate it.
         if crate::update::installed_by_setup() {
             startup.remove(0);
             search::forget(&t!("settings.start_menu"));
+        }
+        let mut startup_order = vec![3, 4, 5, 6, 7, 0, 1, 2];
+        if portable {
+            startup_order.insert(0, startup.len());
+            startup.push(
+                div()
+                    .px(theme::s_16())
+                    .py(theme::s_8())
+                    .text_size(theme::fs_12())
+                    .text_color(theme::text_subtle())
+                    .child(t!("settings.portable").to_string())
+                    .into_any_element(),
+            );
         }
         search::page(SEARCH);
         let search = search_page(s, ui, cx);
@@ -1954,8 +1982,11 @@ impl Workspace {
                 cx,
             ),
         ];
-        #[cfg(windows)]
-        about.push(super::uninstall_page::uninstall_card(cx));
+        // A portable copy has nothing to uninstall: deleting its folder removes it (#345).
+        if !portable {
+            #[cfg(windows)]
+            about.push(super::uninstall_page::uninstall_card(cx));
+        }
         // Theme and colors first (material is Windows 11 only); the last five are layout.
         // The groups' headings are noted too.
         search::page(APPEARANCE);
@@ -1991,7 +2022,7 @@ impl Workspace {
             ],
         );
         search::page(STARTUP);
-        let startup = regroup(startup, &[(None, &[3, 4, 5, 6, 7, 0, 1, 2])]);
+        let startup = regroup(startup, &[(None, &startup_order[..])]);
         search::page(ABOUT);
         let about = vec![about_header(), group(None, about)];
         search::page(CONTEXT_MENU);
@@ -4432,11 +4463,14 @@ fn search_page(s: &Settings, ui: &Ui, cx: &mut Context<Workspace>) -> Vec<AnyEle
                     st.search_skip_build_dirs = !st.search_skip_build_dirs;
                 }),
             ),
-            card(
-                Icon::Bolt,
-                t!("settings.service"),
-                Some(service_desc(cx)),
-                service_control(cx),
+            needs(
+                !crate::paths::is_portable(),
+                card(
+                    Icon::Bolt,
+                    t!("settings.service"),
+                    Some(service_desc(cx)),
+                    service_control(cx),
+                ),
             ),
         ],
     );
