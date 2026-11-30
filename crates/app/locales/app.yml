@@ -900,14 +900,6 @@ sel.count:
   es: "%{count} seleccionados"
   pt-BR: "%{count} selecionados"
   ja: "%{count} 個選択"
-sel.count_short:
-  en: "%{count}"
-  zh-TW: "%{count} 個"
-  zh-CN: "%{count} 个"
-  de: "%{count}"
-  es: "%{count}"
-  pt-BR: "%{count}"
-  ja: "%{count}"
 sel.copy_to:
   en: Copy to %{name}
   zh-TW: 複製到 %{name}
@@ -972,14 +964,6 @@ sel.delete:
   es: Eliminar
   pt-BR: Excluir
   ja: 削除
-sel.clear:
-  en: Deselect
-  zh-TW: 取消選取
-  zh-CN: 取消选择
-  de: Auswahl aufheben
-  es: Deseleccionar
-  pt-BR: Desmarcar
-  ja: 選択解除
 info.matched_one:
   en: "1 match"
   zh-TW: "符合 %{count} 個"
@@ -1628,6 +1612,14 @@ settings.checkboxes_desc:
   es: Seleccione varios elementos sin mantener Ctrl
   pt-BR: Selecione vários itens sem segurar Ctrl
   ja: Ctrl キーを押さずに複数の項目を選択
+settings.status_chip:
+  en: "Item count in the list's corner"
+  zh-TW: "在清單角落顯示項目數"
+  zh-CN: "在列表角落显示项目数"
+  de: Elementanzahl in der Ecke der Liste
+  es: Número de elementos en la esquina de la lista
+  pt-BR: Número de itens no canto da lista
+  ja: 一覧の隅に項目数を表示
 checks.select_all:
   en: Select all
   zh-TW: 全選

@@ -1529,14 +1529,26 @@ impl Workspace {
                     st.hide_dotfiles = !st.hide_dotfiles;
                 }),
             ),
-            card(
-                Icon::Check,
-                t!("settings.checkboxes"),
-                Some(t!("settings.checkboxes_desc")),
-                switch("show-checkboxes", s.show_checkboxes, |st| {
-                    st.show_checkboxes = !st.show_checkboxes;
-                }),
-            ),
+            // One card: what the list shows of the selection, the check boxes and the item count
+            // with the selection's summary at its corner (#528).
+            div()
+                .flex()
+                .flex_col()
+                .child(card(
+                    Icon::Check,
+                    t!("settings.checkboxes"),
+                    Some(t!("settings.checkboxes_desc")),
+                    switch("show-checkboxes", s.show_checkboxes, |st| {
+                        st.show_checkboxes = !st.show_checkboxes;
+                    }),
+                ))
+                .child(sub_row(
+                    t!("settings.status_chip"),
+                    switch("status-chip", s.status_chip, |st| {
+                        st.status_chip = !st.status_chip;
+                    }),
+                ))
+                .into_any_element(),
             single_click_card(s),
             card(
                 Icon::FileExt,

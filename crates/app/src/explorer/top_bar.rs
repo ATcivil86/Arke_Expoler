@@ -12,9 +12,11 @@
 //!   double click there maximizes it.
 //!
 //! Pane row (the first row of each pane's paper): Up, the path bar, a chip while the pane is
-//! filtered, the item count or the selection's actions, and the view buttons. The path bar keeps
-//! a share of the row set by the pane's width, and takes what the rest leaves over; what folds
-//! beside it depends on the width alone, never on the folder shown (see `explorer/fold.rs`).
+//! filtered, the folder's or the selection's buttons, and the view buttons. The item count and
+//! the selection's summary are in the status chip at the list's corner
+//! (`explorer/status_chip.rs`, #528). The path bar keeps a share of the row set by the pane's
+//! width, and takes what the rest leaves over; what folds beside it depends on the width alone,
+//! never on the folder shown (see `explorer/fold.rs`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -53,7 +55,7 @@ pub(super) fn path_compact_below() -> gpui::Pixels {
     crate::theme::scaled_px(200.)
 }
 /// The path bar keeps at least this much of the pane row even when the row has no room for its
-/// share; the item count and the selection's actions give way first.
+/// share; the selection's buttons give way first.
 fn path_min() -> gpui::Pixels {
     crate::theme::scaled_px(160.)
 }
@@ -377,8 +379,8 @@ impl Explorer {
 
     // ───────────────────────── Pane row ─────────────────────────
 
-    /// The pane's first row: Up, the path bar, the filter chip, the item count or the selection's
-    /// actions, and the view buttons.
+    /// The pane's first row: Up, the path bar, the filter chip, the folder's or the selection's
+    /// buttons, and the view buttons.
     pub(super) fn render_pane_row(
         &mut self,
         window: &Window,
@@ -391,7 +393,7 @@ impl Explorer {
         // How the row fits (#388, #474, #528), from the pane's width alone: the path bar keeps
         // its share whatever folder it shows, and collapses levels to fit its box.
         let selecting = !self.search.mode && !self.selection.is_empty();
-        let fold = self.row_layout(selecting, window, cx);
+        let fold = self.row_layout(selecting, window);
         self.row_fold.row = Some(fold);
         // A path bar squeezed narrow (as laid out on the last frame) keeps only the current
         // folder.
@@ -415,7 +417,7 @@ impl Explorer {
         let chip = self.render_filter_chip(cx);
         let info = match fold.selection {
             Some(layout) if selecting => self.render_selection_actions(layout, cx),
-            _ => self.render_folder_actions(self.compact_bar(), !fold.count_hidden(), cx),
+            _ => self.render_folder_actions(self.compact_bar(), cx),
         };
         let view = self
             .render_view_controls(&fold, window, cx)

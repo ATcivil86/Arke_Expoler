@@ -62,6 +62,7 @@ mod shelf_ops;
 pub(crate) mod similar;
 mod sizes;
 mod sortopts;
+mod status_chip;
 mod toolbar;
 mod top_bar;
 mod tree;
@@ -801,6 +802,8 @@ pub(crate) struct Explorer {
     list_bounds: marquee::ListBounds,
     /// What the pane row measured of itself on the last frame (`view.rs` keeps it).
     row_slots: view::RowSlots,
+    /// The item count and the selection's summary at the list's corner (`status_chip.rs`).
+    status_chip: status_chip::StatusChip,
     /// Where the pane row's folded Sort went (#474).
     pub(crate) row_fold: RowFold,
     /// The title row's search box width and the press-to-drag on the path bar.
@@ -931,6 +934,8 @@ pub(crate) struct DisplayPrefs {
     pub(crate) show_extensions: bool,
     /// Checkboxes next to items (settings).
     pub(crate) show_checkboxes: bool,
+    /// The item count and the selection's summary at the list's corner (settings).
+    pub(crate) status_chip: bool,
     /// Group details view by sort column (settings).
     pub(crate) group_rows: bool,
     /// Show thumbnails in the grid (settings).
@@ -955,6 +960,7 @@ impl DisplayPrefs {
         Self {
             show_extensions: settings.show_extensions,
             show_checkboxes: settings.show_checkboxes,
+            status_chip: settings.status_chip,
             group_rows: settings.group_rows,
             show_thumbnails: settings.show_thumbnails,
             network_thumbnails: settings.network_thumbnails,
@@ -1126,6 +1132,7 @@ impl Explorer {
             marquee: None,
             list_bounds: marquee::ListBounds::default(),
             row_slots: view::RowSlots::new(),
+            status_chip: status_chip::StatusChip::default(),
             row_fold: RowFold::default(),
             top_row: top_bar::TopRow::default(),
             toolbar: toolbar::ToolbarKeys::new(cx.focus_handle()),
@@ -3127,6 +3134,7 @@ impl Explorer {
         self.display.preview_pane = settings.preview_pane;
         self.display.show_extensions = settings.show_extensions;
         self.display.show_checkboxes = settings.show_checkboxes;
+        self.display.status_chip = settings.status_chip;
         if self.display.group_rows != settings.group_rows {
             self.display.group_rows = settings.group_rows;
             self.ensure_sorted(cx);
