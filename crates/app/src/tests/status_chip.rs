@@ -176,8 +176,8 @@ fn open_long(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestConte
 
 /// The last row, whole, above the status row.
 fn assert_last_row_clear(cx: &mut VisualTestContext, how: &str) {
-    let last: &'static str = Box::leak(format!("row-{}", 59).into_boxed_str());
-    let row = bounds(cx, last);
+    let last_row: &'static str = Box::leak(format!("row-{}", 59).into_boxed_str());
+    let row = bounds(cx, last_row);
     let list = bounds(cx, "file-list");
     let status = bounds(cx, "status-row");
     assert!(
@@ -194,8 +194,8 @@ fn assert_last_row_clear(cx: &mut VisualTestContext, how: &str) {
 #[gpui::test]
 fn the_last_row_is_whole_at_the_end_by_the_wheel(cx: &mut TestAppContext) {
     let (_view, cx) = open_long(cx);
-    let last: &'static str = Box::leak(format!("row-{}", 59).into_boxed_str());
-    assert!(cx.debug_bounds(last).is_none(), "60 rows don't fit");
+    let last_row: &'static str = Box::leak(format!("row-{}", 59).into_boxed_str());
+    assert!(cx.debug_bounds(last_row).is_none(), "60 rows don't fit");
     let list = bounds(cx, "file-list").center();
     for _ in 0..10 {
         cx.simulate_event(gpui::ScrollEvent {
