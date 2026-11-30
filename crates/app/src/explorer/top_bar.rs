@@ -25,8 +25,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, Focusable as _, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, div, prelude::*, px,
+    AnyElement, Bounds, ClickEvent, Context, FocusHandle, Focusable as _, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, div, prelude::*,
+    px,
 };
 use rust_i18n::t;
 
@@ -390,6 +391,8 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The bar is the pane's own again, not Home's.
+        self.path_bar.home = None;
         let can_up = self
             .display_path()
             .and_then(arke_core::path::parent)
@@ -465,6 +468,39 @@ impl Explorer {
             .child(info)
             .child(super::view::vertical_divider())
             .child(view)
+            .into_any_element()
+    }
+
+    /// The Home page's first row (#479), drawn by the workspace over this pane: the pane row's Up
+    /// (off, as Home has no parent) and its path bar, reading "Home", at the same place and
+    /// height. Typing a path there and pressing Enter opens it in this tab, as a folder picked
+    /// on Home does; leaving the bar gives the keyboard back to the page (its focus is `home`).
+    /// With the bar's menus and suggestions, which the pane draws with its list otherwise.
+    pub(crate) fn render_home_path_row(
+        &mut self,
+        home: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.path_bar.home = Some(home);
+        let path = self.render_path_slot(false, window, cx);
+        let overlays = self.render_path_overlays(window, cx);
+        let up = super::ghost_button("up", Icon::ArrowUp, false, t!("nav.up"), |_, _, _| {})
+            .into_any_element();
+        div()
+            .id("home-path-row")
+            .debug_selector(|| "home-path-row".to_owned())
+            .a11y(gpui::Role::Toolbar, t!("a11y.toolbar"))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_4())
+            .h(theme::h_ctx())
+            .pl(theme::s_8())
+            .pr(theme::s_12())
+            .child(up)
+            .child(div().flex().flex_1().min_w(path_min()).h_full().child(path))
+            .children(overlays)
             .into_any_element()
     }
 

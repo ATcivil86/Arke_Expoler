@@ -1332,6 +1332,7 @@ impl Workspace {
                 self.on_history_page(source, event, window, cx);
             }
             ExplorerEvent::OpenHome => self.open_home(false, window, cx),
+            ExplorerEvent::PathFromHome(path) => self.path_from_home(source, path, window, cx),
             ExplorerEvent::Navigated {
                 path,
                 stepped,
@@ -3153,6 +3154,12 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusPathBar, window, cx| {
+                // Home has the path bar too (#479): the key edits it there, and Home stays.
+                if let Some(home) = this.home_focus(cx) {
+                    let view = this.active_view().clone();
+                    view.update(cx, |e, cx| e.edit_path_on_home(home, window, cx));
+                    return;
+                }
                 this.page_key(window, cx, |e, window, cx| e.focus_path_bar(a, window, cx));
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::GoUp, window, cx| {

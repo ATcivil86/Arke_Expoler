@@ -154,6 +154,9 @@ keyboard starts on its first button, which a screen reader announces.
 | Enter | Go to the path (or to the highlighted suggestion) |
 | Esc | Close the suggestions or leave the path bar |
 
+The Home page has the path bar too: Ctrl+L there (or a click on the bar) gives an empty box, Enter
+opens the path in the same tab, and Esc goes back to Home.
+
 ## Search and filter
 
 | Keys | Action |

@@ -300,6 +300,23 @@ impl Workspace {
         }
     }
 
+    /// A folder typed or picked in Home's path bar (#479): it opens as a folder picked on Home
+    /// does (in this tab, or beside a pinned one). Home already gone: the pane just goes there.
+    pub(super) fn path_from_home(
+        &mut self,
+        source: &Entity<crate::explorer::Explorer>,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.home_open() && self.active_view().entity_id() == source.entity_id() {
+            self.run_home_event(&HomeEvent::OpenFolder(path.to_path_buf()), window, cx);
+        } else {
+            let path = path.to_path_buf();
+            source.update(cx, |e, cx| e.navigate(path, arke_core::NavKind::New, cx));
+        }
+    }
+
     /// A folder picked on Home that doesn't open under it: in a pinned tab, which keeps Home, it
     /// opens in a new tab; on Home in a tab of its own (Ctrl+T), a tab already showing it comes
     /// forward and the Home tab closes (one tab per folder). Returns whether it was handled.
@@ -484,12 +501,17 @@ impl Workspace {
     /// Home page for the content area, or `None` when closed.
     pub(super) fn render_home_page(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let page = self.home_here()?;
         // The search box, where a folder's is (#559).
         let search = page.view.read(cx).search_box();
+        // The path bar, where a folder's is (#479): the pane under Home draws it, and gives the
+        // keyboard back to the page when done.
+        let focus = self.home_focus(cx)?;
+        let view = self.active_view().clone();
+        let path_row = view.update(cx, |e, cx| e.render_home_path_row(focus, window, cx));
         let top_bar = div()
             .h(theme::h_bar())
             .flex_none()
@@ -543,7 +565,8 @@ impl Workspace {
                         .bg(theme::paper())
                         .shadow(theme::elev_2())
                         .overflow_hidden()
-                        .child(page.view.clone()),
+                        .child(path_row)
+                        .child(div().flex().flex_1().min_h_0().child(page.view.clone())),
                 )
                 .into_any_element(),
         )

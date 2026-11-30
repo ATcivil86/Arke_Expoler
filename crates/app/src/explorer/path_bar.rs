@@ -11,6 +11,8 @@
 //!   and the network shares opened before (#354). The menu opens under the bar, or above it when
 //!   there is no room below.
 //! - While typing, matching folders show below: Up/Down to pick, Tab to complete, Enter to go.
+//! - The Home page has the bar too, reading "Home" (#479, `Explorer::render_home_path_row`): it
+//!   edits the same way, and Esc gives the keyboard back to the page.
 //!
 //! Folder listing always runs on a background thread; results carry a request id and stale ones are
 //! dropped.
@@ -145,6 +147,12 @@ pub(super) struct PathBar {
     bounds: PathBounds,
     /// A path is being typed in the box (it shows instead of the breadcrumbs).
     pub(super) editing: bool,
+    /// Set while the bar is drawn on the Home page shown over this pane rather than in the
+    /// pane's own row (#479): the page's focus, where the keyboard goes back to instead of the
+    /// list. The bar reads "Home" then, and a folder it opens goes through the workspace, which
+    /// closes the page as for a folder picked on it. Set by whichever row draws the bar, and by
+    /// Ctrl+L on Home.
+    pub(super) home: Option<FocusHandle>,
     /// Width of the title bar slot the bar fills.
     pub(super) slot: SlotWidth,
 }
@@ -159,8 +167,14 @@ impl PathBar {
             suggest: Suggest::default(),
             bounds: PathBounds::default(),
             editing: false,
+            home: None,
             slot: SlotWidth::default(),
         }
+    }
+
+    /// The bar is drawn on the Home page (#479).
+    pub(super) const fn on_home(&self) -> bool {
+        self.home.is_some()
     }
 
     /// Starts editing with `text` in the box, all of it selected; Tab completes once it changes.
@@ -428,8 +442,12 @@ impl Explorer {
         self.list_folders(dir, request);
     }
 
-    /// The first segment of the current path (the drive, or `\\server`).
+    /// The first segment of the current path (the drive, or `\\server`). None on Home, which is
+    /// on no drive.
     fn current_root(&self) -> Option<PathBuf> {
+        if self.path_bar.on_home() {
+            return None;
+        }
         self.display_path()
             .map_or_default(arke_core::path::breadcrumbs)
             .into_iter()
@@ -528,8 +546,24 @@ impl Explorer {
 
     pub(super) fn close_path_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.path_bar.popup.take().is_some() {
-            window.focus(&self.list_focus, cx);
+            self.path_bar_done(window, cx);
             cx.notify();
+        }
+    }
+
+    /// The keyboard leaves the path bar or its menu: back to the list, or on Home to the page.
+    pub(super) fn path_bar_done(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.path_bar.home.as_ref().unwrap_or(&self.list_focus);
+        window.focus(focus, cx);
+    }
+
+    /// Opens `target` picked or typed in the path bar: here, or on Home through the workspace,
+    /// which closes the page as for a folder picked on it (#479).
+    pub(super) fn open_from_path_bar(&mut self, target: PathBuf, cx: &mut Context<Self>) {
+        if self.path_bar.on_home() {
+            cx.emit(ExplorerEvent::PathFromHome(target));
+        } else {
+            self.navigate(target, NavKind::New, cx);
         }
     }
 
@@ -575,7 +609,7 @@ impl Explorer {
             .and_then(|p| p.items.as_ref()?.get(ix).map(|item| item.go.clone()));
         self.close_path_popup(window, cx);
         match target {
-            Some(Go::Folder(target)) => self.navigate(target, NavKind::New, cx),
+            Some(Go::Folder(target)) => self.open_from_path_bar(target, cx),
             Some(Go::Home) => cx.emit(super::ExplorerEvent::OpenHome),
             None => {}
         }
@@ -1016,17 +1050,28 @@ impl Explorer {
                 .child(div().flex_1().min_w_0().child(self.path_bar.input.clone()))
                 .into_any_element();
         }
-        let crumbs = self.crumb_elements(compact, window, cx);
-        let current_dir = self.display_path().map(Path::to_path_buf);
+        // On Home (#479) the bar reads "Home": no folder, so no levels, no trailing › and no
+        // tag; the leading › still lists the drives and places to jump to.
+        let on_home = self.path_bar.on_home();
+        let crumbs = if on_home {
+            vec![home_crumb()]
+        } else {
+            self.crumb_elements(compact, window, cx)
+        };
+        let current_dir = self
+            .display_path()
+            .filter(|_| !on_home)
+            .map(Path::to_path_buf);
         let open_menu = self.path_bar.popup.as_ref().map(|p| p.menu);
         // Leading ›: Home, Documents, the drives and network shares (left out while the bar is
         // shrunk).
-        let lead = (current_dir.is_some() && !compact)
+        let lead = ((on_home || current_dir.is_some()) && !compact)
             .then(|| Self::roots_chevron(open_menu == Some(Menu::Roots), cx));
         // Search results shown in place of the folder: a tag saying so takes the place of the
         // trailing › (#562), as File Explorer's address bar ends in "Search results in …".
         let search_tag = self
             .path_tag()
+            .filter(|_| !on_home)
             .map(|(label, filter)| path_tag_element(label, filter, cx));
         // Trailing ›: subfolders of the current folder (left out while the bar is shrunk).
         let tail_open = open_menu == Some(Menu::Tail);
@@ -1039,14 +1084,17 @@ impl Explorer {
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.start_edit_path(window, cx);
             }))
-            // Right click: copy address, copy path, edit address, clear history
-            .on_mouse_down(
-                gpui::MouseButton::Right,
-                cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_path_menu(e.position, window, cx);
-                }),
-            )
+            // Right click: copy address, copy path, edit address, clear history. Not on Home,
+            // which has no address to copy (and the menu is drawn with the pane's list).
+            .when(!on_home, |bar| {
+                bar.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_path_menu(e.position, window, cx);
+                    }),
+                )
+            })
             .children(lead)
             .child(div().flex().items_center().min_w_0().children(crumbs))
             .children(search_tag)
@@ -1370,7 +1418,7 @@ impl Explorer {
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.stop_edit_path(window, cx);
-                        this.navigate(path.clone(), NavKind::New, cx);
+                        this.open_from_path_bar(path.clone(), cx);
                     }),
                 )
             });
@@ -1528,6 +1576,29 @@ fn path_tag_element(label: String, filter: bool, cx: &mut Context<Explorer>) -> 
                     this.reset_filter(cx);
                     cx.notify();
                 })),
+        )
+        .into_any_element()
+}
+
+/// Home's one breadcrumb (#479), drawn as the current folder's is. It is no link: a click on it
+/// edits the path, as on the bar's blank end.
+fn home_crumb() -> AnyElement {
+    div()
+        .debug_selector(|| "crumb-home".to_owned())
+        .flex()
+        .items_center()
+        .min_w_0()
+        .child(
+            div()
+                .px(theme::s_6())
+                .py(theme::s_2())
+                .whitespace_nowrap()
+                .min_w_0()
+                .truncate()
+                .text_size(theme::fs_15())
+                .font_weight(theme::FW_STRONG)
+                .text_color(theme::text())
+                .child(t!("home.title").into_owned()),
         )
         .into_any_element()
 }

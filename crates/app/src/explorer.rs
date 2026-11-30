@@ -508,6 +508,9 @@ pub(crate) enum ExplorerEvent {
     },
     /// Home picked from the path bar's drive menu: the workspace shows the Home page.
     OpenHome,
+    /// A folder typed or picked in the path bar on the Home page (#479): the workspace opens it
+    /// as a folder picked on Home.
+    PathFromHome(PathBuf),
     /// An operation changed this remote folder (servers send no change notifications; panes
     /// showing it relist).
     RemoteChanged(PathBuf),
@@ -3858,9 +3861,23 @@ impl Explorer {
         self.start_edit_path(window, cx);
     }
 
+    /// Ctrl+L (or F6) on the Home page shown over this pane, whose focus is `home`: edits Home's
+    /// path bar (#479). Enter goes where was typed, Esc back to the page.
+    pub(crate) fn edit_path_on_home(
+        &mut self,
+        home: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.path_bar.home = Some(home);
+        self.start_edit_path(window, cx);
+    }
+
     fn start_edit_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Home is no folder: its box starts empty rather than with the folder under it.
         let text = self
             .display_path()
+            .filter(|_| !self.path_bar.on_home())
             .map_or_default(|p| p.display().to_string());
         self.path_bar.editing = true;
         self.path_bar.begin_edit(text, cx);
@@ -3922,7 +3939,7 @@ impl Explorer {
     fn stop_edit_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.path_bar.editing = false;
         self.clear_suggestions();
-        window.focus(&self.list_focus, cx);
+        self.path_bar_done(window, cx);
         cx.notify();
     }
 
@@ -3930,11 +3947,15 @@ impl Explorer {
         // An autocomplete item was picked with the arrow keys: go there.
         if let Some(target) = self.chosen_suggestion() {
             self.stop_edit_path(window, cx);
-            self.navigate(target, NavKind::New, cx);
+            self.open_from_path_bar(target, cx);
             return;
         }
         let text = self.path_bar.input.read(cx).text().to_owned();
         self.stop_edit_path(window, cx);
+        // Nothing typed on Home: Home stays, as with Esc (the folder under it isn't "here").
+        if self.path_bar.on_home() && text.trim().is_empty() {
+            return;
+        }
         // Not a path (cmd, powershell, wt, `code .`, ...): run it in the current folder, like
         // Explorer.
         if let Some(command) = self.command_in_path_bar(&text) {
@@ -3950,7 +3971,7 @@ impl Explorer {
             if self.locked_elsewhere(&target) {
                 self.locked_nav(target, Vec::new(), cx);
             } else {
-                self.navigate(target, NavKind::New, cx);
+                self.open_from_path_bar(target, cx);
             }
         }
     }
