@@ -1472,6 +1472,12 @@ impl Shell for RemoteShell {
     fn set_start_menu(&self, on: bool) -> Result<(), ShellError> {
         self.inner.set_start_menu(on)
     }
+    fn taskbar_app_id(&self) -> Option<String> {
+        self.inner.taskbar_app_id()
+    }
+    fn update_pinned_shortcuts(&self) -> Result<usize, ShellError> {
+        self.inner.update_pinned_shortcuts()
+    }
     fn map_drive_dialog(&self, owner: Option<WindowRef>) -> Result<bool, ShellError> {
         self.inner.map_drive_dialog(owner)
     }

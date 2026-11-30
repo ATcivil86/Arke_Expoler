@@ -1148,6 +1148,17 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = on;
         Ok(())
     }
+    /// The ID Arke's windows go by on the taskbar (Windows: the AppUserModelID), `None` where
+    /// there is none.
+    fn taskbar_app_id(&self) -> Option<String> {
+        None
+    }
+    /// Gives Arke's pinned shortcuts [`Self::taskbar_app_id`] (Windows: those made before Arke
+    /// had it, #589), so they share the taskbar button of its windows; how many changed.
+    /// Background thread.
+    fn update_pinned_shortcuts(&self) -> Result<usize, ShellError> {
+        Ok(0)
+    }
     /// Windows "Map network drive" dialog. Returns `true` if a drive was mapped, `false` on cancel. Background thread.
     fn map_drive_dialog(&self, owner: Option<WindowRef>) -> Result<bool, ShellError> {
         let _ = owner;

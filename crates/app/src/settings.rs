@@ -774,6 +774,10 @@ pub(crate) struct Settings {
     /// (`platform/src/windows/redirection_guard.rs`). Cleared by a start without it. Per machine:
     /// not exported.
     pub(crate) redirection_guard_by_policy: bool,
+    /// The AppUserModelID Arke last gave the user's pinned shortcuts to it (#589,
+    /// `platform/src/windows/app_id.rs`); done again only for another ID. Per machine: not
+    /// exported.
+    pub(crate) taskbar_pins_id: Option<String>,
     /// What's new (`whats_new.rs`): open it after an update, and the version it last saw (`None`
     /// before Arke 0.4 recorded it).
     pub(crate) whats_new_auto: bool,
@@ -910,6 +914,7 @@ impl Default for Settings {
             update_dismissed: None,
             update_route: String::new(),
             redirection_guard_by_policy: false,
+            taskbar_pins_id: None,
             whats_new_auto: true,
             whats_new_seen: None,
             open_with_extra: Vec::new(),
@@ -1677,6 +1682,7 @@ impl Settings {
         out.window = None;
         out.recent.clear();
         out.redirection_guard_by_policy = false;
+        out.taskbar_pins_id = None;
         out
     }
 
@@ -1687,6 +1693,7 @@ impl Settings {
         from.window = self.window;
         from.recent.clone_from(&self.recent);
         from.redirection_guard_by_policy = self.redirection_guard_by_policy;
+        from.taskbar_pins_id.clone_from(&self.taskbar_pins_id);
         from
     }
 }

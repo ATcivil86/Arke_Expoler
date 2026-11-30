@@ -14,8 +14,16 @@
 //!
 //! A window's properties must be taken off before it is gone, or Windows keeps them: that is done
 //! as it is destroyed ([`forget_window`]).
+//!
+//! Pins made before Arke had its ID are shortcuts without one: Windows would show them as a
+//! button apart from Arke's windows. Once per ID, Arke gives its ID to the user's pinned shortcuts
+//! that start this very exe ([`update_shortcuts`]), as Chromium does when its ID changes: the
+//! taskbar's own pins and the shortcuts Windows made for pins of programs that had none, plus
+//! Arke's Start menu shortcut. A pin of a window that took `--background` along loses it there,
+//! so it opens a window again. Shortcuts of anything else are never opened for writing, and no
+//! pin is made or removed.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use arke_core::wide;
 use parking_lot::Mutex;
@@ -158,9 +166,384 @@ pub fn forget_window(hwnd: isize) {
     }
 }
 
+// ───────────────────────── Pins made before the ID ─────────────────────────
+
+/// Where Windows keeps the user's taskbar pins, under `appdata` (`%APPDATA%`): the pins, and the
+/// shortcuts it made for programs pinned without one of their own (a folder per program).
+pub fn pin_folders(appdata: &Path) -> [PathBuf; 2] {
+    let pinned = appdata
+        .join("Microsoft")
+        .join("Internet Explorer")
+        .join("Quick Launch")
+        .join("User Pinned");
+    [pinned.join("TaskBar"), pinned.join("ImplicitAppShortcuts")]
+}
+
+/// How deep [`shortcuts_in`] looks into subfolders: Windows puts one folder per program.
+const PIN_DEPTH: usize = 2;
+
+/// The `.lnk` files in `folder`, and with `deep` in its subfolders too (two levels). A folder that
+/// isn't there, or can't be read, has none.
+pub fn shortcuts_in(folder: &Path, deep: bool) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut pending = vec![(folder.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            // Not followed: a link to a folder elsewhere isn't Windows' own.
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if deep && depth < PIN_DEPTH {
+                    pending.push((path, depth + 1));
+                }
+            } else if kind.is_file() && is_lnk(&path) {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// A `.lnk` file, by its name.
+fn is_lnk(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+}
+
+/// Whether a shortcut whose target is `target` starts the exe `exe`: the same path however it is
+/// spelled (case, `/`, `\\?\`). An empty target (a shortcut to something that isn't a file) never
+/// is.
+pub fn starts_exe(target: &Path, exe: &Path) -> bool {
+    use arke_core::path::{compare_key, unverbatim};
+    !target.as_os_str().is_empty()
+        && compare_key(&unverbatim(target)) == compare_key(&unverbatim(exe))
+}
+
+/// What [`update_shortcuts`] did.
+#[derive(Debug, Default)]
+pub struct ShortcutsUpdated {
+    /// The shortcuts that now carry the ID.
+    pub updated: Vec<PathBuf>,
+    /// Arke's shortcuts that couldn't be read or written (read-only, say); each is logged.
+    pub failed: usize,
+}
+
+/// Gives each of `shortcuts` that starts the exe `exe` the ID `id`, when it doesn't carry it yet,
+/// and saves it. Arguments that `process_flags` says are only the flags of one of Arke's own
+/// processes (`--background`: what a pin of a window took along before the ID) go too, as such a
+/// pin started Arke with no window. Any other shortcut is only read. Background thread;
+/// initializes COM.
+pub fn update_shortcuts(
+    shortcuts: &[PathBuf],
+    exe: &Path,
+    id: &str,
+    process_flags: &dyn Fn(&str) -> bool,
+) -> Result<ShortcutsUpdated, crate::error::PlatformError> {
+    let _com = crate::windows::fileops::Com::init()?;
+    let mut done = ShortcutsUpdated::default();
+    for path in shortcuts {
+        match update_shortcut(path, exe, id, process_flags) {
+            Ok(true) => done.updated.push(path.clone()),
+            Ok(false) => {}
+            Err(err) => {
+                log::info!("{} keeps its AppUserModelID: {err}", path.display());
+                done.failed += 1;
+            }
+        }
+    }
+    Ok(done)
+}
+
+/// [`update_shortcuts`] for one shortcut: whether it was changed. COM must be initialized on this
+/// thread.
+fn update_shortcut(
+    path: &Path,
+    exe: &Path,
+    id: &str,
+    process_flags: &dyn Fn(&str) -> bool,
+) -> windows::core::Result<bool> {
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ,
+    };
+    use windows::Win32::UI::Shell::ShellLink;
+    use windows::core::Interface as _;
+    // SAFETY: COM is initialized on this thread (the caller's word). ShellLink is a built-in
+    // Windows component, not a third-party extension.
+    let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }?;
+    let file: IPersistFile = link.cast()?;
+    let path_w = wide(path.as_os_str());
+    // Read only: the file is written below only if it is Arke's.
+    // SAFETY: a COM call on the link; path_w is NUL-terminated and outlives it.
+    unsafe { file.Load(PCWSTR(path_w.as_ptr()), STGM_READ) }?;
+    if !target_of(&link).is_some_and(|target| starts_exe(&target, exe)) {
+        return Ok(false);
+    }
+    let store: IPropertyStore = link.cast()?;
+    let key = PKEY_AppUserModel_ID;
+    // SAFETY: a COM call on the link's property store; key outlives it.
+    let now = unsafe { store.GetValue(&raw const key) }?;
+    let args = arguments_of(&link);
+    let flags_only = !args.trim().is_empty() && process_flags(&args);
+    let has_id = now.to_string() == id;
+    if has_id && !flags_only {
+        return Ok(false);
+    }
+    if !has_id {
+        set_for_link(&link, id)?;
+    }
+    if flags_only {
+        let none = wide("");
+        // SAFETY: a COM call on the link; the empty string is NUL-terminated and outlives it.
+        unsafe { link.SetArguments(PCWSTR(none.as_ptr())) }?;
+    }
+    // SAFETY: a COM call on the link; path_w is NUL-terminated and outlives it.
+    unsafe { file.Save(PCWSTR(path_w.as_ptr()), true) }?;
+    Ok(true)
+}
+
+/// The arguments a shortcut starts its file with (empty when none or unreadable).
+fn arguments_of(link: &IShellLinkW) -> String {
+    let mut buf = vec![0u16; 32_768];
+    // SAFETY: a COM call on the link; the buffer is writable for its whole length.
+    if unsafe { link.GetArguments(&mut buf) }.is_err() {
+        return String::new();
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len])
+}
+
+/// The file a shortcut starts, `None` when it starts no file (a shell item, a URL).
+fn target_of(link: &IShellLinkW) -> Option<PathBuf> {
+    let mut buf = vec![0u16; 32_768];
+    // Flags 0: the long path, environment variables expanded.
+    // SAFETY: a COM call on the link; the buffer is writable for its whole length, and no find
+    // data is asked for.
+    unsafe { link.GetPath(&mut buf, std::ptr::null_mut(), 0) }.ok()?;
+    let len = buf.iter().position(|&c| c == 0)?;
+    (len > 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+}
+
+/// Tells the shell the shortcuts in `updated` changed, so the taskbar reads them again: each one
+/// (`SHCNE_UPDATEITEM`), then, when there were any, that associations changed
+/// (`SHCNE_ASSOCCHANGED`), what Chromium sends after it rewrites shortcuts. That happens once per
+/// ID at most. Background thread.
+pub fn announce(updated: &[PathBuf]) {
+    use windows::Win32::UI::Shell::{
+        SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_IDLIST, SHChangeNotify,
+    };
+    if updated.is_empty() {
+        return;
+    }
+    for path in updated {
+        crate::windows::fast_recycle::send(SHCNE_UPDATEITEM, path);
+    }
+    // SAFETY: an event without items, as the documentation asks for SHCNE_ASSOCCHANGED.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pins_are_where_windows_keeps_them() {
+        let [taskbar, implicit] = pin_folders(Path::new(r"C:\Users\me\AppData\Roaming"));
+        assert_eq!(
+            taskbar,
+            Path::new(
+                r"C:\Users\me\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+            )
+        );
+        assert_eq!(
+            implicit,
+            Path::new(
+                r"C:\Users\me\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch\User Pinned\ImplicitAppShortcuts"
+            )
+        );
+    }
+
+    #[test]
+    fn only_this_exe_counts() {
+        let exe = Path::new(r"C:\Program Files\Arke\arke.exe");
+        for same in [
+            r"C:\Program Files\Arke\arke.exe",
+            r"c:\program files\arke\ARKE.EXE",
+            r"C:/Program Files/Arke/arke.exe",
+            r"\\?\C:\Program Files\Arke\arke.exe",
+        ] {
+            assert!(starts_exe(Path::new(same), exe), "{same}");
+        }
+        for other in [
+            r"C:\Program Files\Arke\unins000.exe",
+            r"D:\Tools\Arke\arke.exe",
+            r"C:\Program Files\Arke\arke.exe.bak",
+            r"C:\Windows\explorer.exe",
+            "",
+        ] {
+            assert!(!starts_exe(Path::new(other), exe), "{other}");
+        }
+    }
+
+    /// A folder under %TEMP% for one test; only it is ever touched.
+    fn scratch(tag: &str) -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix(&format!("arke-test-pins-{tag}-"))
+            .tempdir()
+            .unwrap()
+    }
+
+    #[test]
+    fn shortcuts_are_found_in_the_pin_folders_only() {
+        let root = scratch("find");
+        let taskbar = root.path().join("TaskBar");
+        let implicit = root.path().join("ImplicitAppShortcuts");
+        std::fs::create_dir_all(taskbar.join("sub")).unwrap();
+        std::fs::create_dir_all(implicit.join("abc").join("deeper").join("too deep")).unwrap();
+        for file in [
+            taskbar.join("Arke.lnk"),
+            taskbar.join("notes.txt"),
+            taskbar.join("sub").join("Nested.lnk"),
+            implicit.join("abc").join("Program.LNK"),
+            implicit.join("abc").join("deeper").join("Two.lnk"),
+            implicit
+                .join("abc")
+                .join("deeper")
+                .join("too deep")
+                .join("Three.lnk"),
+        ] {
+            std::fs::write(&file, b"").unwrap();
+        }
+        assert_eq!(shortcuts_in(&taskbar, false), [taskbar.join("Arke.lnk")]);
+        assert_eq!(
+            shortcuts_in(&implicit, true),
+            [
+                implicit.join("abc").join("Program.LNK"),
+                implicit.join("abc").join("deeper").join("Two.lnk"),
+            ]
+        );
+        assert!(shortcuts_in(&root.path().join("missing"), true).is_empty());
+    }
+
+    /// Writes a shortcut at `path` to `target` with `args`, and the ID `id` if given.
+    fn make_link(path: &Path, target: &Path, args: &str, id: Option<&str>) {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
+        use windows::Win32::UI::Shell::ShellLink;
+        use windows::core::Interface as _;
+        // SAFETY: the test initialized COM on this thread.
+        let link: IShellLinkW =
+            unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.unwrap();
+        let target_w = wide(target.as_os_str());
+        // SAFETY: a COM call on the link; the string outlives it.
+        unsafe { link.SetPath(PCWSTR(target_w.as_ptr())) }.unwrap();
+        let args_w = wide(args);
+        // SAFETY: as above.
+        unsafe { link.SetArguments(PCWSTR(args_w.as_ptr())) }.unwrap();
+        if let Some(id) = id {
+            set_for_link(&link, id).unwrap();
+        }
+        let file: IPersistFile = link.cast().unwrap();
+        let path_w = wide(path.as_os_str());
+        // SAFETY: as above.
+        unsafe { file.Save(PCWSTR(path_w.as_ptr()), true) }.unwrap();
+    }
+
+    /// The ID and the arguments of the shortcut at `path`.
+    fn read_link(path: &Path) -> (String, String) {
+        use windows::Win32::System::Com::{
+            CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ,
+        };
+        use windows::Win32::UI::Shell::ShellLink;
+        use windows::core::Interface as _;
+        // SAFETY: the test initialized COM on this thread.
+        let link: IShellLinkW =
+            unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.unwrap();
+        let file: IPersistFile = link.cast().unwrap();
+        let path_w = wide(path.as_os_str());
+        // SAFETY: a COM call on the link; the string outlives it.
+        unsafe { file.Load(PCWSTR(path_w.as_ptr()), STGM_READ) }.unwrap();
+        let store: IPropertyStore = link.cast().unwrap();
+        let key = PKEY_AppUserModel_ID;
+        // SAFETY: a COM call on the store; key outlives it.
+        let id = unsafe { store.GetValue(&raw const key) }
+            .unwrap()
+            .to_string();
+        (id, arguments_of(&link))
+    }
+
+    /// Shortcuts in a temp folder, to stand-ins for the exe (text files: nothing is started).
+    #[test]
+    fn arkes_shortcuts_take_the_id_and_others_are_left_alone() {
+        let _com = crate::windows::fileops::Com::init().unwrap();
+        let dir = scratch("update");
+        // In long form, as a shortcut gives its target: %TEMP% can be an 8.3 path (`RUNNER~1`).
+        let root = arke_core::path::unverbatim(&std::fs::canonicalize(dir.path()).unwrap());
+        let exe = root.join("arke.txt");
+        let other = root.join("other.txt");
+        std::fs::write(&exe, b"").unwrap();
+        std::fs::write(&other, b"").unwrap();
+        let link = |name: &str| root.join(name);
+        make_link(&link("plain.lnk"), &exe, "", None);
+        make_link(&link("old.lnk"), &exe, "", Some("Koimsurai.Arke.old"));
+        make_link(&link("background.lnk"), &exe, "--background", None);
+        make_link(&link("folder.lnk"), &exe, r#""C:\Work""#, None);
+        make_link(&link("current.lnk"), &exe, "", Some(INSTALLED));
+        make_link(&link("other.lnk"), &other, "--background", None);
+        let other_written = std::fs::metadata(link("other.lnk"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        let shortcuts = [
+            "plain.lnk",
+            "old.lnk",
+            "background.lnk",
+            "folder.lnk",
+            "current.lnk",
+            "other.lnk",
+        ]
+        .map(link);
+        let flags = |args: &str| args.trim() == "--background";
+
+        let done = update_shortcuts(&shortcuts, &exe, INSTALLED, &flags).unwrap();
+        assert_eq!(
+            done.updated,
+            ["plain.lnk", "old.lnk", "background.lnk", "folder.lnk"].map(link)
+        );
+        assert_eq!(done.failed, 0);
+        assert_eq!(
+            read_link(&link("plain.lnk")),
+            (INSTALLED.to_owned(), String::new())
+        );
+        assert_eq!(read_link(&link("old.lnk")).0, INSTALLED);
+        assert_eq!(
+            read_link(&link("background.lnk")),
+            (INSTALLED.to_owned(), String::new()),
+            "a pin that started Arke with no window starts a plain one"
+        );
+        assert_eq!(
+            read_link(&link("folder.lnk")),
+            (INSTALLED.to_owned(), r#""C:\Work""#.to_owned()),
+            "a folder argument stays"
+        );
+        assert_eq!(
+            read_link(&link("other.lnk")),
+            (String::new(), "--background".to_owned()),
+            "another program's shortcut is not changed"
+        );
+        let still = std::fs::metadata(link("other.lnk"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(still, other_written, "nor written");
+
+        let again = update_shortcuts(&shortcuts, &exe, INSTALLED, &flags).unwrap();
+        assert!(again.updated.is_empty(), "nothing left to do");
+    }
 
     #[test]
     fn the_installed_copy_has_the_installers_id() {

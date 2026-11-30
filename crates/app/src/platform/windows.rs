@@ -226,6 +226,55 @@ fn taskbar_identity() -> (&'static str, &'static Path) {
     (id.as_str(), exe.as_path())
 }
 
+/// Gives the user's pinned shortcuts to this exe Arke's AppUserModelID (#589,
+/// `platform/src/windows/app_id.rs`): the taskbar's pins, the shortcuts Windows made for pins, and
+/// Arke's Start menu shortcut. Follows `%APPDATA%`, so a test profile stays in its temp folder.
+/// Background thread.
+fn update_pinned_shortcuts() -> Result<usize, ShellError> {
+    let appdata = appdata()?;
+    let [taskbar, implicit] = app_id::pin_folders(&appdata);
+    let mut shortcuts = app_id::shortcuts_in(&taskbar, false);
+    shortcuts.extend(app_id::shortcuts_in(&implicit, true));
+    let start_menu = start_menu_shortcut(&appdata);
+    if start_menu.is_file() {
+        shortcuts.push(start_menu);
+    }
+    let (id, exe) = taskbar_identity();
+    let done = app_id::update_shortcuts(&shortcuts, exe, id, &only_process_flags)?;
+    app_id::announce(&done.updated);
+    log::info!(
+        "taskbar pins: {} of {} shortcuts given {id}, {} could not be",
+        done.updated.len(),
+        shortcuts.len(),
+        done.failed
+    );
+    Ok(done.updated.len())
+}
+
+/// Whether a pinned shortcut's arguments `args` are only flags of one of Arke's own processes,
+/// which a pin of a window took along before #589: `--background` (it started Arke with no
+/// window), the flags of a copy started again or after an update, COM's start. Never a folder.
+fn only_process_flags(args: &str) -> bool {
+    let mut words = args
+        .split_whitespace()
+        .map(|w| w.trim_matches('"'))
+        .peekable();
+    let mut any = false;
+    while let Some(word) = words.next() {
+        if word == crate::update::AFTER_UPDATE_ARG {
+            // The old process's pid.
+            words.next_if(|pid| pid.parse::<u32>().is_ok());
+        } else if word != "--background"
+            && word != crate::platform::sys::RELAUNCHED_ARG
+            && !crate::platform::takeover::is_server_start_arg(word)
+        {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
 /// Arke's AppUserModelID ([`taskbar_identity`]), for the uninstaller's jump list step.
 pub(crate) fn taskbar_app_id() -> &'static str {
     taskbar_identity().0
@@ -1560,6 +1609,15 @@ impl Shell for WinShell {
         set_start_menu(on)
     }
 
+    fn taskbar_app_id(&self) -> Option<String> {
+        Some(taskbar_identity().0.to_owned())
+    }
+
+    fn update_pinned_shortcuts(&self) -> Result<usize, ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        update_pinned_shortcuts()
+    }
+
     fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<(), ShellError> {
         debug_assert!(!arke_core::fs::is_ui_thread());
         Ok(crate::platform::windows::net::connect(request)?)
@@ -2444,6 +2502,34 @@ fn parse_wsl_list(bytes: &[u8]) -> Vec<String> {
         .filter(|l| !l.is_empty() && !l.contains(['\\', '/', ':']))
         .map(str::to_string)
         .collect()
+}
+
+#[cfg(test)]
+mod pin_flag_tests {
+    use super::only_process_flags;
+
+    #[test]
+    fn only_the_flags_of_arkes_own_processes_go() {
+        for flags in [
+            "--background",
+            " --background ",
+            "--relaunched --background",
+            "--after-update 1234",
+            "--after-update 0 --background",
+            "-Embedding",
+        ] {
+            assert!(only_process_flags(flags), "{flags}");
+        }
+        for kept in [
+            "",
+            r#""C:\Work""#,
+            r"--background C:\Work",
+            "--new-window",
+            "--search notes",
+        ] {
+            assert!(!only_process_flags(kept), "{kept}");
+        }
+    }
 }
 
 #[cfg(test)]
