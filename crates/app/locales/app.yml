@@ -7524,6 +7524,22 @@ preview.dimensions:
   es: Dimensiones
   pt-BR: Dimensões
   ja: サイズ
+preview.duration:
+  en: Length
+  zh-TW: 長度
+  zh-CN: 时长
+  de: Länge
+  es: Duración
+  pt-BR: Duração
+  ja: 長さ
+preview.bitrate:
+  en: Bit rate
+  zh-TW: 位元速率
+  zh-CN: 比特率
+  de: Bitrate
+  es: Velocidad de bits
+  pt-BR: Taxa de bits
+  ja: ビット レート
 preview.nothing_selected:
   en: Select an item to preview it
   zh-TW: "選取要預覽的項目"

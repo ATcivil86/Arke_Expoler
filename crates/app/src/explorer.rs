@@ -366,6 +366,11 @@ pub(crate) enum AppEvent {
         generation: u64,
         created: std::time::SystemTime,
     },
+    /// A previewed video's or audio file's details (frame size, length, bitrate).
+    PreviewMedia {
+        generation: u64,
+        details: arke_core::media_info::MediaDetails,
+    },
     /// High-resolution image for Quick Look's actual-size mode.
     ZoomImage {
         generation: u64,
@@ -2114,6 +2119,10 @@ impl Explorer {
                 generation,
                 created,
             } => self.handle_preview_created(generation, created, cx),
+            AppEvent::PreviewMedia {
+                generation,
+                details,
+            } => self.handle_preview_media(generation, details, cx),
             AppEvent::ZoomImage { generation, image } => {
                 self.handle_zoom_image(generation, image, cx);
             }

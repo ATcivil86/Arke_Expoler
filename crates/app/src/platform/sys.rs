@@ -150,6 +150,10 @@ pub(crate) use super::windows::process::{in_helper_job, process_alive};
 pub(crate) use super::windows::icons::video_thumbnail as make_video_thumbnail;
 #[cfg(all(windows, not(test)))]
 pub(crate) use super::windows::pdf::render_page as render_pdf_page;
+// A video's or audio file's details (frame size, length, bitrate) from the system's property
+// handlers, which `thumb_host.rs` also keeps out of Arke's process.
+#[cfg(all(windows, not(test)))]
+pub(crate) use super::windows::media_info::media_details as read_media_details;
 
 // Arke's own pipe: the resident process listens on it, later launches send it what to open
 #[cfg(windows)]

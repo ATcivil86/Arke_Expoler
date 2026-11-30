@@ -931,6 +931,30 @@ pub(crate) trait Shell: Send + Sync + 'static {
         Ok(None)
     }
 
+    /// A video's or audio file's details (frame size, length, bitrate), from the system's
+    /// property handlers in a separate process, like [`Shell::video_thumbnail`]. Background
+    /// thread. `Ok(None)`: nothing known. `Err`: the process can't start.
+    fn media_details(
+        &self,
+        path: &Path,
+    ) -> Result<Option<arke_core::media_info::MediaDetails>, ShellError> {
+        let _ = path;
+        Ok(None)
+    }
+
+    /// The icon at `index` in an icon file or a program's resources (a folder's custom icon from
+    /// its `desktop.ini`; a negative index is a resource id), `px` pixels wide: the frame made for
+    /// that size, else the nearest larger one shrunk. Reads the file as data. Background thread.
+    fn icon_resource(
+        &self,
+        path: &Path,
+        index: i32,
+        px: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        let _ = (path, index, px);
+        None
+    }
+
     /// "More options": reads the Windows context menu entries (including third-party shell extensions) for Arke to draw.
     /// With `background`, `paths` is one folder and the menu is its empty-space menu (New, Open in Terminal, ...).
     /// Shell extensions are loaded in a separate process (`shell_host.rs`), never in Arke itself. Background thread.
