@@ -711,6 +711,76 @@ mod tests {
         assert!(unrelated.exists(), "only the cache's own leftovers");
     }
 
+    /// Disk speed of the cache through its public calls only, so the same test runs on every
+    /// branch and runs compare (`cargo test --release -p arke-core -- --ignored --nocapture
+    /// thumb_cache_disk_speed`): 5,000 thumbnails of a photo written, then a fresh cache (a new
+    /// start) counts its files and reads them all back. With the memory layer off, what differs
+    /// between branches is the disk: encoding and decoding alone are timed too, to subtract. The
+    /// folder is made under `%TEMP%` (`ARKE_THUMB_BENCH_DIR` for another disk) and removed.
+    #[test]
+    #[ignore = "benchmark; run manually"]
+    #[expect(
+        clippy::print_stdout,
+        reason = "a benchmark run by hand prints its timings"
+    )]
+    fn thumb_cache_disk_speed() {
+        const COUNT: usize = 5000;
+        let base =
+            std::env::var_os("ARKE_THUMB_BENCH_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        let guard = tempfile::Builder::new()
+            .prefix("arke-thumb-bench-")
+            .tempdir_in(&base)
+            .unwrap();
+        let dir = guard.path().join("thumbs");
+        let keys: Vec<ThumbKey> = (0..COUNT)
+            .map(|i| key(&format!("{i:05}.jpg"), 192))
+            .collect();
+        let thumb = photo(192, 128, 255);
+        let per = |d: std::time::Duration| d / COUNT as u32;
+
+        let cache = ThumbCache::new(0, Some((dir.clone(), 1 << 30)));
+        let t = std::time::Instant::now();
+        for k in &keys {
+            cache.load(k, || Some(thumb.clone()));
+        }
+        let write = t.elapsed();
+        drop(cache);
+
+        let t = std::time::Instant::now();
+        let fresh = ThumbCache::new(0, Some((dir, 1 << 30)));
+        let bytes = fresh.disk_bytes();
+        let open = t.elapsed();
+        let t = std::time::Instant::now();
+        let hits = keys
+            .iter()
+            .filter(|k| fresh.load(k, || None).is_some())
+            .count();
+        let read = t.elapsed();
+
+        let t = std::time::Instant::now();
+        let mut encoded = Vec::new();
+        for _ in 0..COUNT {
+            encoded = encode(&thumb).unwrap();
+        }
+        let encoding = t.elapsed();
+        let t = std::time::Instant::now();
+        for _ in 0..COUNT {
+            std::hint::black_box(decode(&encoded));
+        }
+        let decoding = t.elapsed();
+        println!(
+            "{COUNT} thumbnails of {} bytes: write {write:.2?} ({:.1?} each, encoding {:.1?} of \
+             it), new start counts {bytes} bytes in {open:.2?}, read {hits} in {read:.2?} \
+             ({:.1?} each, decoding {:.1?} of it)",
+            encoded.len(),
+            per(write),
+            per(encoding),
+            per(read),
+            per(decoding),
+        );
+        drop(fresh);
+    }
+
     #[test]
     fn a_failed_source_stores_nothing() {
         let tmp = TempDir::new("fail");
