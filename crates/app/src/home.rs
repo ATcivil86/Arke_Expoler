@@ -1769,7 +1769,8 @@ impl Render for HomePage {
                 div()
                     .w_full()
                     .px(theme::s_32())
-                    .pt(theme::s_24())
+                    // The first section's own top space is enough below the path bar.
+                    .pt(theme::s_4())
                     .pb(theme::s_32())
                     .flex()
                     .justify_center()
@@ -1779,13 +1780,7 @@ impl Render for HomePage {
                             .max_w(page_max_w())
                             .flex()
                             .flex_col()
-                            .child(
-                                div()
-                                    .px(theme::s_4())
-                                    .text_size(theme::fs_24())
-                                    .font_weight(theme::FW_STRONG)
-                                    .child(t!("home.title").into_owned()),
-                            )
+                            // No heading: the path bar above the page already says "Home" (#479).
                             .when(has_quick, |d| {
                                 d.child(Self::section(t!("sidebar.favorites")))
                                     .child(cards(quick))
