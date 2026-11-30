@@ -57,6 +57,7 @@ mod preview;
 pub(crate) mod scope;
 mod search;
 pub(crate) mod search_select;
+mod search_tokens;
 mod selection_totals;
 mod shelf_ops;
 pub(crate) mod similar;
@@ -811,8 +812,12 @@ pub(crate) struct Explorer {
     /// The keyboard in the row's flyouts, Sort and View options.
     flyout: toolbar::FlyoutKeys,
     filter_input: Entity<TextInput>,
-    /// Filter box text, excluding uncommitted IME composition.
+    /// What the search box holds: its tokens, then its text (without an uncommitted IME
+    /// composition).
     pub(crate) query: String,
+    /// The conditions shown as tokens in the search box (Type, Size, Date terms,
+    /// `search_tokens.rs`); the box's text input holds the rest of the query.
+    filter_terms: Vec<String>,
     /// The query's result over this folder and the filter computing it (`filters.rs` keeps
     /// it).
     filter: filters::ListFilter,
@@ -1136,6 +1141,7 @@ impl Explorer {
             flyout: toolbar::FlyoutKeys::new(cx.focus_handle()),
             filter_input,
             query: String::new(),
+            filter_terms: Vec::new(),
             filter: filters::ListFilter::default(),
             panel: scope::SearchPanel::new(cx.focus_handle()),
             search_pick: search_select::SearchPick::default(),
@@ -2779,7 +2785,8 @@ impl Explorer {
     ) {
         match event {
             InputEvent::Changed => {
-                let query = self.filter_input.read(cx).committed_text();
+                self.take_typed_conditions(cx);
+                let query = self.box_query(cx);
                 if query != self.query {
                     self.query = query;
                     self.panel.strip_open = false;
@@ -2841,6 +2848,7 @@ impl Explorer {
                 .update(cx, |input, cx| input.set_text("", cx));
         }
         self.query.clear();
+        self.filter_terms.clear();
         self.set_search_mode(false, cx);
         self.ensure_filtered(cx);
     }

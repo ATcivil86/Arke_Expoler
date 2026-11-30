@@ -292,7 +292,8 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         files "delete",
         EXPLORER,
-        ["delete"],
+        // Ctrl+D as in File Explorer.
+        ["delete", "ctrl-d"],
         crate::explorer::ops::DeleteFiles
     ),
     command!(

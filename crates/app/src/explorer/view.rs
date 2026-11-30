@@ -99,7 +99,8 @@ impl Explorer {
     // ───────────────────────── Top bar (on the frame) ─────────────────────────
 
     /// The search box at `width` (see [`super::top_bar`]). At the width of a button it shows only
-    /// its magnifier until clicked (or Ctrl+F).
+    /// its magnifier until clicked (or Ctrl+F). Its conditions are tokens before the text, counted
+    /// in one when the box is too narrow for them (`search_tokens.rs`).
     pub(super) fn render_filter_box(
         &mut self,
         state: layout::SearchBox,
@@ -113,11 +114,28 @@ impl Explorer {
         // Not in use but holding text: it shows from its start and ends in "…"; the tooltip has
         // all of it.
         let summary = !focused && !collapsed && !self.query.is_empty();
+        // The text after the tokens.
+        let typed = SharedString::from(self.filter_input.read(cx).text().to_owned());
+        let counted = !self.filter_terms.is_empty()
+            && !self.tokens_fit(width, self.search_chrome_width(window), window, cx);
+        let tokens = if collapsed {
+            None
+        } else {
+            self.render_tokens(counted, cx)
+        };
         let filter_box = div()
             .id("filter-box")
             .debug_selector(|| "filter-box".to_owned())
             .key_context("FilterBar")
             .on_action(cx.listener(Self::filter_to_list))
+            // Backspace at the start of the text takes the last token.
+            .capture_action(
+                cx.listener(|this, _: &crate::text_input::Backspace, _, cx| {
+                    if this.backspace_into_tokens(cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
             .w_full()
             .map(|d| Self::search_box_presses(d, collapsed, summary, cx))
             .overflow_hidden()
@@ -158,6 +176,7 @@ impl Explorer {
                         theme::text_subtle()
                     }),
             )
+            .children(tokens)
             // Clip overflowing text so it doesn't draw under the scope chip.
             .when(!collapsed, |d| {
                 d.child(
@@ -170,7 +189,7 @@ impl Explorer {
                                 .truncate()
                                 .text_color(theme::text())
                                 .child(self.search_summary_measure())
-                                .child(SharedString::from(self.query.clone()))
+                                .child(typed)
                         })
                         .when(!summary, |d| d.child(self.filter_input.clone())),
                 )
