@@ -9,7 +9,7 @@ When gpui-pre is upgraded:
 2. Re-apply each change below.
 3. Drop a change once upstream has it.
 
-## gpui-pre-windows 0.3.11
+## gpui-pre-windows 0.3.14
 
 Zed's Windows platform crate (Apache-2.0), unchanged except for:
 
@@ -21,19 +21,36 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   `bidiLevel` and `baselineOriginX`, so Arabic, Hebrew and Persian came out reversed. A
   right-to-left run is now laid out leftwards from its baseline origin, glyphs are sorted left
   to right, the run width ignores glyph offsets, and UTF-16 positions map to UTF-8 through a
-  table (none for ASCII) because such runs report their clusters in descending order. The
-  PR's tab-advance hunk is left out: 0.3.11 predates the code it changes. Our copy keeps
-  `slice_from_nullable` around DirectWrite's arrays. Drop this once upstream has it; see
+  table (none for ASCII) because such runs report their clusters in descending order. Since
+  0.3.14 the PR's tab hunk is in too: a tab's invisible glyph sits where the layout's hit test
+  puts it (`metrics.left`) instead of at the end of the line so far, and the width is the
+  furthest right edge. Its tests come along: the pure ones (`test_cluster_map`,
+  `test_cluster_map_handles_rtl_clusters` and
+  `test_string_index_converter_handles_descending_utf16_indices`) and
+  `rtl_runs_are_laid_out_in_visual_order` (DirectWrite with Segoe UI); as in the PR, the Hebrew
+  strings leave `tabs_preserve_native_advances_and_cursor`. Drop this once upstream has it; see
   `LineLayout::split_at` under gpui-pre for the other half. (#277)
 - `src/platform.rs` `Platform::drag_threshold`: reports `SM_CXDRAG` and `SM_CYDRAG` (at 96 DPI, so
   logical pixels) for the drag threshold of gpui-pre (see there). Usually 4 px; GPUI's own was 2 px,
   twice as sensitive as File Explorer.
-- `src/directx_renderer.rs`: the two path intermediate textures (one of them 4x MSAA) are made on
-  the first frame that draws a path, and dropped when the window is resized or on the next frame
-  without paths, instead of being kept for every window at all times. Together they take 20 of the
-  28 bytes per window pixel. On GPUs that share system memory (integrated graphics), that memory
-  counts as the process's private bytes: about 70 MB for a maximized window on a 2880x1800 screen.
-  Arke itself draws no paths (the progress ring is SVG layers). (#95)
+- `src/directx_renderer.rs` `DirectXResources::depth_stencil_texture`, `ensure_depth_buffer`,
+  `is_opaque_rectangle`, `render`, `pre_draw`: a window's depth buffer is made on the first frame
+  that has an opaque rectangle, and dropped when the window is resized or on the next frame
+  without one, instead of being kept for every window at all times. The depth buffer
+  (`D32_FLOAT`, 4 bytes per window pixel) came with 0.3.14: opaque rectangles (solid, fully
+  opaque, square corners, no border) are drawn first, front to back, writing depth, and every
+  later pass skips the pixels they cover. That pass is the only one that writes depth, so a frame
+  without such a quad skips it and binds no depth buffer, which turns the depth test off and
+  changes nothing; `is_opaque_rectangle` is the shader's test of the same name (a quad it missed
+  would not be drawn, `opaque_rectangles_match_the_shader`). `RUST_LOG=gpui_windows=debug` logs
+  each time the buffer is made or dropped. Per window pixel: the swap chain's 3 buffers take 12
+  bytes. 0.3.11 added 20 for the path intermediate textures (one of them 4x MSAA), which Arke
+  made only while paths were drawn; 0.3.14 draws paths in tiles without them (that half of this
+  patch is gone), and adds the 4 of the depth buffer. So a window now takes 12 bytes per pixel
+  on frames without opaque rectangles and 16 with them (upstream: 16 always). A window that
+  draws an opaque rectangle costs 4 bytes per pixel more than with 0.3.11 and Arke's patch, about
+  21 MB for a maximized window on a 2880x1800 screen. On GPUs that share system memory
+  (integrated graphics), that memory counts as the process's private bytes. (#95)
 - Idle vsync (`src/frame_gate.rs`, new; `src/platform.rs` `begin_vsync_thread`; `src/window.rs`
   `frame_waker`, `schedule_frame` and `draw`; `src/events.rs` `draw_window`, `report_visibility`,
   and the resize failure path). Upstream, the `VSyncProvider` thread invalidates every window on
@@ -161,8 +178,11 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   instead. These windows ask DWM for a dark frame in either theme, or the border is drawn white.
   None of it runs on Windows 11 except the root visual the scene now hangs off. Arke's own
   change to it: anchored popups (menus) are left out, since they have no frame and are never
-  active. Re-apply on every GPUI upgrade until upstream has it, then take upstream's version.
-  (#420)
+  active. The composition target keeps upstream's `CreateTargetForHwnd(hwnd, false)` (0.3.14,
+  zed#66368, so child windows such as a WebView2 show above the scene; the PR was written
+  against `true`): it only orders the tree against child windows, which Arke's windows don't
+  have, and the border visual is in the same tree as the scene. Re-apply on every GPUI upgrade
+  until upstream has it, then take upstream's version. (#420)
 - DirectX devices made ahead on another thread (`src/directx_devices.rs` `PendingDevices`;
   `src/platform.rs` `new`, `pending_devices`, `attach_pending`, `connect_initially`,
   `finish_attach`, `attach_gpu`, `detach_gpu`, `is_windowed`, `run` and `open_window`). Upstream
@@ -173,22 +193,26 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   adapter loop from 0, same flags), hands them over, then makes the renderer's shaders while
   holding the device's shader cache. `run` no longer waits for them: the platform counts as
   windowed, and the first `open_window` (or the end of the launch callback, if it opened none)
-  takes them and does the rest of `attach_gpu` (DirectWrite's GPU state, vsync) as before. So the
-  work overlaps DirectWrite, the platform window and the app's launch callback, and the first
-  window waits only for what isn't ready yet. If the app starts headless after all, the devices
-  are dropped unused; if the thread can't start or panics, they are made on the UI thread. A
+  takes them and does the rest of `attach_gpu` (vsync) as before. Since 0.3.14 DirectWrite keeps
+  no GPU state (color glyph layers are combined on the CPU), so it is no longer told about the
+  devices, here or after a device lost. So the work overlaps DirectWrite, the platform window
+  and the app's launch callback, and the first window waits only for what isn't ready yet. If
+  the app starts headless after all, the devices are dropped unused; if the thread can't start or
+  panics, they are made on the UI thread. A
   failure still panics with "failed to initialize DirectX", now at the first window instead of
   before the launch callback. Device lost is handled as before. The log says how long the devices
   took and how long the UI thread waited for them.
 - Shaders shared per device (`src/directx_renderer.rs` `PipelineShader`, `PipelineShaders`,
-  `ShaderCache`, `PipelineState::new`, `DirectXRenderPipelines::new`, `DirectXRenderer::new`,
-  `handle_device_lost_impl`; `src/directx_devices.rs` `DirectXDevices::shaders`). Upstream every
-  window's renderer made the eight pipelines' sixteen shaders and their blend states again, so
-  each menu level (an `AnchoredPopup` window) did too, and debug builds compiled them from
-  source each time. They are made once per device and shared; each window only makes its
-  instance buffers. New devices after a device lost start with an empty cache, which the first
-  window recovering onto them fills. `RUST_LOG=gpui_windows=debug` logs each window renderer's
-  creation time.
+  `ShaderCache`, `PipelineState::new`, `OpaqueQuadPipeline::new`, `DirectXRenderPipelines::new`,
+  `DirectXRenderer::new`, `handle_device_lost_impl`; `src/directx_devices.rs`
+  `DirectXDevices::shaders`). Upstream every window's renderer made the eight pipelines' sixteen
+  shaders (0.3.14: shadow, quad, opaque quad, path tile, underline and the three sprite kinds)
+  and their blend and depth-stencil states again, so each menu level (an `AnchoredPopup` window)
+  did too, and debug builds compiled them from source each time. They are made once per device
+  and shared; each window only makes its instance buffers (and the path curve and paint
+  buffers). New devices after a device lost start with an empty cache, which the first window
+  recovering onto them fills. `RUST_LOG=gpui_windows=debug` logs each window renderer's creation
+  time.
 
   Both worth offering upstream.
 - Text locale (`src/direct_write.rs` `DirectWriteState::layout_locale`, `set_locale`,
@@ -218,7 +242,7 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   since the recognizer follows one touch at a time and would ignore the others while it waits.
   Touching an anchored popup doesn't activate it (`WM_POINTERACTIVATE`, as `WM_MOUSEACTIVATE`).
 
-## gpui-pre 0.3.11
+## gpui-pre 0.3.14
 
 Zed's GPUI (Apache-2.0), unchanged except for:
 
