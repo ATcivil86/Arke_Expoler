@@ -356,7 +356,7 @@ impl Workspace {
         ];
         let remove = path.clone();
         let reveal = path.clone();
-        let spoken = (name.clone(), folder.clone(), missing);
+        let spoken = (name.clone(), folder, missing);
         let row = div()
             .id(("shelf-item", ix))
             .a11y_lazy(gpui::Role::ListItem, move || {
