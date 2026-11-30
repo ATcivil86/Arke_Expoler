@@ -666,7 +666,73 @@ fn markdown_preview(text: &str) -> PreviewData {
     ))
 }
 
+/// A picture that stands for the file (a video's frame, cover art, a design file's thumbnail),
+/// shown like an image; its size is the picture's.
+fn picture_data(picture: arke_core::thumbs::Thumbnail) -> PreviewData {
+    let (width, height) = (picture.width, picture.height);
+    crate::media::to_render_image(picture).map_or(PreviewData::Nothing, |image| {
+        PreviewData::Image {
+            image,
+            width,
+            height,
+            info: None,
+        }
+    })
+}
+
+/// Whether an image preview's size is the file's own, to show as its dimensions: not for the
+/// picture that stands for a video, an audio file or a design file, nor for a drawing (SVG), which
+/// has no pixel size of its own.
+fn shows_pixel_size(entry: &Entry) -> bool {
+    !matches!(file_kind(entry), FileKind::Video | FileKind::Audio)
+        && entry.extension() != "svg"
+        && arke_core::filetype::design_file(entry.extension()).is_none()
+}
+
+/// Media details already read, per file as listed (path, modified, size): moving back to a video
+/// shows them at once. `None` values are files with none.
+type MediaDetailsCache = std::collections::HashMap<
+    (PathBuf, Option<std::time::SystemTime>, u64),
+    Option<arke_core::media_info::MediaDetails>,
+>;
+static MEDIA_DETAILS: std::sync::LazyLock<parking_lot::Mutex<MediaDetailsCache>> =
+    std::sync::LazyLock::new(parking_lot::Mutex::default);
+/// Forgotten past this many.
+const MEDIA_DETAILS_MAX: usize = 512;
+
+/// A video's or audio file's details (#574), from the shell (Windows: the property system, in the
+/// thumbnail host), cached like the pictures. `None` for other files, files that aren't here
+/// (cloud placeholders, servers) and files the system knows nothing about. Background thread.
+fn media_details_of(
+    shell: &dyn Shell,
+    path: &Path,
+    entry: &Entry,
+) -> Option<arke_core::media_info::MediaDetails> {
+    if !matches!(file_kind(entry), FileKind::Video | FileKind::Audio)
+        || entry.is_cloud_placeholder()
+        || entry.size == 0
+        || arke_core::remote::is_remote(path)
+    {
+        return None;
+    }
+    let key = (path.to_path_buf(), entry.modified, entry.size);
+    let cached = MEDIA_DETAILS.lock().get(&key).copied();
+    if let Some(known) = cached {
+        return known;
+    }
+    // The host couldn't be asked: nothing is remembered, so the next look asks again.
+    let read = shell.media_details(path).ok()?;
+    let mut known = MEDIA_DETAILS.lock();
+    if known.len() >= MEDIA_DETAILS_MAX {
+        known.clear();
+    }
+    known.insert(key, read);
+    drop(known);
+    read
+}
+
 /// Read and decode on a background thread.
+#[expect(clippy::too_many_lines, reason = "each kind of preview, in order")]
 fn load(
     fs: &dyn Fs,
     shell: &dyn Shell,
@@ -715,6 +781,15 @@ fn load(
     if entry.extension() == "gz" {
         return load_gzip(fs, shell, path, entry);
     }
+    // A design file: the thumbnail it carries (#365), as in the icons view. Not on a server,
+    // where opening the file could fetch all of it.
+    if let Some(design) = arke_core::filetype::design_file(entry.extension())
+        .filter(|_| arke_core::filetype::can_design_thumbnail(entry))
+        .filter(|_| !arke_core::remote::is_remote(path))
+    {
+        return arke_core::thumbs::design_thumbnail(fs, path, design, IMAGE_SIDE)
+            .map_or(PreviewData::Nothing, picture_data);
+    }
     match kind {
         FileKind::Image if entry.extension() == "svg" => load_svg(fs, svg, path, size),
         FileKind::Image if size <= arke_core::filetype::MAX_THUMBNAIL_SOURCE => {
@@ -735,22 +810,19 @@ fn load(
             }
         }
         FileKind::Pdf => load_pdf(shell, path, 0, pdf_target),
-        // A frame, as in the icons view (made by Windows in the thumbnail host). The frame's size
-        // is not the video's, so no dimensions are shown for it.
-        FileKind::Video if arke_core::filetype::can_video_thumbnail(entry) => shell
-            .video_thumbnail(path, IMAGE_SIDE)
-            .ok()
-            .flatten()
-            .and_then(|frame| {
-                let (width, height) = (frame.width, frame.height);
-                crate::media::to_render_image(frame).map(|image| PreviewData::Image {
-                    image,
-                    width,
-                    height,
-                    info: None,
-                })
-            })
-            .unwrap_or(PreviewData::Nothing),
+        // A frame, or an audio file's cover art, as in the icons view (made by Windows in the
+        // thumbnail host). The picture's size is not the file's, so no dimensions are shown for
+        // it ([`shows_pixel_size`]).
+        FileKind::Video | FileKind::Audio
+            if arke_core::filetype::can_video_thumbnail(entry)
+                || arke_core::filetype::can_audio_thumbnail(entry) =>
+        {
+            shell
+                .video_thumbnail(path, IMAGE_SIDE)
+                .ok()
+                .flatten()
+                .map_or(PreviewData::Nothing, picture_data)
+        }
         FileKind::Text | FileKind::Code => {
             let Ok(bytes) = fs.read_head(path, TEXT_HEAD) else {
                 return PreviewData::Nothing;
@@ -839,6 +911,8 @@ pub(crate) struct Previewer {
     zoom: Zoom,
     /// Recently rendered PDF pages, so paging back and moving between files is instant.
     pdf_cache: PdfCache,
+    /// The previewed video's or audio file's details, and the read they came from.
+    media: Option<(u64, arke_core::media_info::MediaDetails)>,
     /// Height the pane's frame got at the last layout (less than asked for in a short window), so
     /// a PDF's pages fit what is shown.
     frame_h: Rc<Cell<Option<Pixels>>>,
@@ -867,6 +941,7 @@ impl Previewer {
             drag_start: None,
             zoom: Zoom::default(),
             pdf_cache: PdfCache,
+            media: None,
             frame_h: Rc::default(),
             split: Rc::default(),
             info_scroll: Default::default(),
@@ -993,6 +1068,7 @@ impl Explorer {
 
     /// Shows `entry` as loading and reads it in the background. A result of an earlier read (an
     /// older generation) is dropped when it arrives.
+    #[expect(clippy::too_many_lines, reason = "each kind of preview, in order")]
     fn start_preview(
         &mut self,
         path: PathBuf,
@@ -1099,6 +1175,13 @@ impl Explorer {
                     &svg,
                 );
                 let _ = tx.send(AppEvent::Preview { generation, data });
+                // A video's or audio file's details after its picture, which shows first.
+                if let Some(details) = media_details_of(shell.as_ref(), &path, &target) {
+                    let _ = tx.send(AppEvent::PreviewMedia {
+                        generation,
+                        details,
+                    });
+                }
             });
         }));
     }
@@ -1274,6 +1357,29 @@ impl Explorer {
         self.preview
             .as_ref()
             .map_or_default(|p| self.preview_details(p))
+    }
+
+    /// A video's or audio file's details arrived for the preview (#574).
+    pub(super) fn handle_preview_media(
+        &mut self,
+        generation: u64,
+        details: arke_core::media_info::MediaDetails,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.previewer.generation {
+            return;
+        }
+        self.previewer.media = Some((generation, details));
+        cx.notify();
+    }
+
+    /// The details of the video or audio file previewed, once read.
+    fn media_shown(&self) -> Option<&arke_core::media_info::MediaDetails> {
+        self.previewer
+            .media
+            .as_ref()
+            .filter(|(generation, _)| *generation == self.previewer.generation)
+            .map(|(_, details)| details)
     }
 
     pub(super) fn handle_preview_created(
@@ -1711,6 +1817,7 @@ impl Explorer {
         // In search results the item's folder isn't the one on screen: its location goes there.
         let reveal = self.search.mode;
         let rows = self.preview_details(preview);
+        let label_w = detail_label_w(rows.iter().map(|(key, _)| key.as_str()));
         div()
             .flex()
             .flex_col()
@@ -1752,7 +1859,7 @@ impl Explorer {
                     .gap(theme::s_12())
                     .child(
                         div()
-                            .w(detail_label_w())
+                            .w(label_w)
                             .flex_none()
                             .flex()
                             .items_center()
@@ -1765,7 +1872,9 @@ impl Explorer {
                                     .flex_none()
                                     .text_color(subtle)
                             }))
-                            .child(key),
+                            // Wraps inside the column when a label is longer than it was sized
+                            // for, instead of running over the value (#597).
+                            .child(div().flex_1().min_w_0().child(key)),
                     )
                     .child(div().flex_1().min_w_0().map(|d| {
                         if link {
@@ -1805,9 +1914,7 @@ impl Explorer {
             info,
             ..
         } = &preview.body
-            && file_kind(&preview.entry) != FileKind::Video
-            // A drawing has no pixel size of its own; the render's is not its.
-            && preview.entry.extension() != "svg"
+            && shows_pixel_size(&preview.entry)
         {
             rows.push((
                 t!("preview.dimensions").to_string(),
@@ -1824,6 +1931,27 @@ impl Explorer {
                         rows.push((t!(key).into_owned(), value.clone()));
                     }
                 }
+            }
+        }
+        // A video's or audio file's own details (#574), as File Explorer has them.
+        if let Some(media) = self.media_shown() {
+            if let Some((width, height)) = media.resolution() {
+                rows.push((
+                    t!("preview.dimensions").to_string(),
+                    format!("{width} × {height}"),
+                ));
+            }
+            if let Some(ms) = media.duration_ms {
+                rows.push((
+                    t!("preview.duration").to_string(),
+                    arke_core::media_info::format_duration(ms),
+                ));
+            }
+            if let Some(bitrate) = media.bitrate {
+                rows.push((
+                    t!("preview.bitrate").to_string(),
+                    arke_core::media_info::format_bitrate(bitrate),
+                ));
             }
         }
         if let PreviewBody::Gzip(inner)
@@ -3190,10 +3318,17 @@ impl Explorer {
             _ if entry.is_dir_like() => {}
             body => {
                 parts.push(format_size(entry.size));
+                // A video's frame size and length (#574), once read.
+                if let Some(media) = self.media_shown() {
+                    if let Some((width, height)) = media.resolution() {
+                        parts.push(format!("{width} × {height}"));
+                    }
+                    if let Some(ms) = media.duration_ms {
+                        parts.push(arke_core::media_info::format_duration(ms));
+                    }
+                }
                 match body {
-                    PreviewBody::Image { width, height, .. }
-                        if file_kind(entry) != FileKind::Video =>
-                    {
+                    PreviewBody::Image { width, height, .. } if shows_pixel_size(entry) => {
                         parts.push(format!("{width} × {height}"));
                     }
                     PreviewBody::Pdf(view) => {
@@ -3365,9 +3500,22 @@ fn look_stage(viewport: gpui::Size<Pixels>) -> gpui::Size<Pixels> {
     )
 }
 
-/// Width of the label column in the preview pane's Info list (the icon and the longest label).
-fn detail_label_w() -> gpui::Pixels {
-    crate::theme::scaled_px(96.)
+/// Width of the label column in the preview pane's Info list: the icon and the longest of
+/// `labels` (a language's long ones, "Fecha de modificación", get the room they need, up to a
+/// cap, past which they wrap), and never less than the column the short ones always had.
+fn detail_label_w<'a>(labels: impl Iterator<Item = &'a str>) -> gpui::Pixels {
+    // An estimate by character: wide (CJK) ones take about twice a Latin one's width.
+    let text = labels
+        .map(|label| {
+            label
+                .chars()
+                .map(|c| if c.is_ascii() { 6.4 } else { 12.5 })
+                .sum::<f32>()
+        })
+        .fold(0., f32::max);
+    // The icon and the gap after it.
+    let wanted = text + 20.;
+    crate::theme::scaled_px(wanted.clamp(96., 160.))
 }
 
 /// A path that may wrap after each separator: the line breaker doesn't break after a backslash by
@@ -3389,6 +3537,8 @@ fn detail_icon(key: &str) -> Option<crate::assets::Icon> {
         ("col.modified", Icon::Clock),
         ("col.location", Icon::Folder),
         ("preview.dimensions", Icon::Dimensions),
+        ("preview.duration", Icon::History),
+        ("preview.bitrate", Icon::Bolt),
         ("preview.taken", Icon::Image),
         ("preview.camera", Icon::Camera),
         ("preview.lens", Icon::Lens),

@@ -35,7 +35,7 @@ use rust_i18n::t;
 use super::view::listed_visual;
 use super::{
     AppEvent, DraggedFiles, Explorer, ViewMode, accepts_drop, drop_external_into, drop_into,
-    layout, report_drop_target,
+    layout, report_drop_target, report_external_target,
 };
 use crate::assets::Icon;
 use crate::media::MediaKey;
@@ -815,6 +815,7 @@ pub(super) fn accept_drops<E: InteractiveElement + IntoElement>(
     target: Entity<Explorer>,
 ) -> E {
     let (check, hovered, external) = (dest.clone(), dest.clone(), dest.clone());
+    let hovered_external = dest.clone();
     d.can_drop(move |value, _, cx| accepts_drop(value, &check, cx))
         .when(highlight, |d| {
             d.drag_over::<DraggedFiles>(|s, _, _, _| s.bg(theme::signal_wash()))
@@ -822,6 +823,9 @@ pub(super) fn accept_drops<E: InteractiveElement + IntoElement>(
         })
         .on_drag_move(move |e: &gpui::DragMoveEvent<DraggedFiles>, _, cx| {
             report_drop_target(&hovered, e, cx);
+        })
+        .on_drag_move(move |e: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
+            report_external_target(&hovered_external, e, window, cx);
         })
         .on_drop(move |dragged: &DraggedFiles, window, cx| {
             drop_into(dragged, dest.clone(), window, cx);

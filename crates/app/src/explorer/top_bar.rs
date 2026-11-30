@@ -8,11 +8,13 @@
 //! - The search box rests at about [`SEARCH_SHARE`] of the row, centered on it. Long text grows it
 //!   sideways into the row's empty space, never over the buttons.
 //! - While it has focus, the pane it searches is outlined.
+//! - It holds the conditions as tokens before the text, and the scope on its right.
 //! - Every empty part of the row (between controls, above and below them) drags the window; a
 //!   double click there maximizes it.
 //!
-//! Pane row (the first row of each pane's paper): Up, the path bar, a chip while the pane is
-//! filtered, the folder's or the selection's buttons, and the view buttons. The item count and
+//! Pane row (the first row of each pane's paper): Up, the path bar, the folder's or the
+//! selection's buttons, and the view buttons. What the pane is filtered or searched for shows in
+//! the search box (its tokens and scope, `explorer/search_tokens.rs`), not here. The item count and
 //! the selection's summary are in the status row along the paper's bottom
 //! (`explorer/status_chip.rs`, #528). The path bar keeps a share of the row set by the pane's
 //! width, and takes what the rest leaves over; what folds beside it depends on the width alone,
@@ -24,19 +26,16 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Focusable as _, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, canvas, div, prelude::*, px,
-    svg,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, div, prelude::*, px,
 };
 use rust_i18n::t;
 
 use super::layout::{self, SearchBox};
 use super::scope::Scope;
-use super::toolbar::ToolbarStop as _;
 use super::{Explorer, ExplorerEvent, GoUp};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::theme;
-use crate::workspace::TooltipBelowExt as _;
 
 /// Share of the title row the search box takes at rest.
 const SEARCH_SHARE: f32 = 0.45;
@@ -62,10 +61,6 @@ fn path_min() -> gpui::Pixels {
 /// The same in a split pane, half as wide with more view buttons: still "… › current folder".
 fn path_min_split() -> gpui::Pixels {
     crate::theme::scaled_px(64.)
-}
-/// Widest the filter chip gets (the query is cut off with "…"; its tooltip has all of it).
-fn filter_chip_max() -> gpui::Pixels {
-    crate::theme::scaled_px(180.)
 }
 
 /// Where the title row and the part of it between its buttons were at the last layout. The
@@ -130,27 +125,36 @@ impl Explorer {
         }
     }
 
-    /// Width the search box needs to show all its text with its magnifier, clear button and
-    /// scope chip (zero while empty).
+    /// Width the search box needs to show all its text and tokens with its magnifier, clear
+    /// button and scope chip (zero while empty).
     fn search_content_width(&self, window: &Window, cx: &gpui::App) -> Pixels {
         let input = self.filter_input.read(cx);
         let text = input.text();
-        if text.is_empty() {
+        if text.is_empty() && self.filter_terms.is_empty() {
             return px(0.);
         }
-        let normal = gpui::FontWeight::NORMAL;
+        self.search_chrome_width(window)
+            + self.tokens_width(false, window)
+            + text_width(text, theme::fs_14(), gpui::FontWeight::NORMAL, window)
+    }
+
+    /// The search box's room outside its text and tokens: padding and border, the magnifier, the
+    /// gaps between the parts, the clear button, the scope chip and room for the caret.
+    pub(super) fn search_chrome_width(&self, window: &Window) -> Pixels {
         let chip = theme::s_6() * 2.
             + theme::icon_sm()
             + theme::s_4()
-            + text_width(&self.scope_chip_label(), theme::fs_12(), normal, window);
-        // Padding and border, the magnifier, the gaps between the parts, the clear button and room
-        // for the caret.
+            + text_width(
+                &self.scope_chip_label(),
+                theme::fs_12(),
+                gpui::FontWeight::NORMAL,
+                window,
+            );
         theme::s_12()
             + theme::s_4()
             + px(2.)
             + theme::icon()
             + theme::s_6() * 3.
-            + text_width(text, theme::fs_14(), normal, window)
             + theme::s_20()
             + chip
             + theme::s_8()
@@ -379,8 +383,8 @@ impl Explorer {
 
     // ───────────────────────── Pane row ─────────────────────────
 
-    /// The pane's first row: Up, the path bar, the filter chip, the folder's or the selection's
-    /// buttons, and the view buttons.
+    /// The pane's first row: Up, the path bar, the folder's or the selection's buttons, and the
+    /// view buttons. What the pane is searched for is the search box's (`search_tokens.rs`).
     pub(super) fn render_pane_row(
         &mut self,
         window: &Window,
@@ -405,7 +409,7 @@ impl Explorer {
         let held = self.toolbar.focus.is_focused(window);
         self.toolbar
             .begin(held, held && window.last_input_was_keyboard());
-        // Up, the filter chip, the folder's or the selection's actions, the view buttons.
+        // Up, the folder's or the selection's actions, the view buttons.
         let up = super::ghost_button(
             "up",
             Icon::ArrowUp,
@@ -414,7 +418,6 @@ impl Explorer {
             cx.listener(|this, _: &ClickEvent, w, cx| this.go_up(&GoUp, w, cx)),
         )
         .into_any_element();
-        let chip = self.render_filter_chip(cx);
         let info = match fold.selection {
             Some(layout) if selecting => self.render_selection_actions(layout, cx),
             _ => self.render_folder_actions(self.compact_bar(), cx),
@@ -459,89 +462,10 @@ impl Explorer {
                     .h_full()
                     .child(path),
             )
-            .children(chip)
             .child(info)
             .child(super::view::vertical_divider())
             .child(view)
             .into_any_element()
-    }
-
-    /// While the pane is filtered: its query, which puts it back in the search box (making the
-    /// pane active) when clicked, and × to clear it.
-    fn render_filter_chip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.query.is_empty() {
-            return None;
-        }
-        let query = SharedString::from(self.query.clone());
-        Some(
-            div()
-                .id("filter-chip")
-                .debug_selector(|| "filter-chip".to_owned())
-                // Before its × (the row's buttons go in the order they are built).
-                .toolbar_button(
-                    "filter-chip",
-                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                        if this.pane.split && !this.pane.active {
-                            cx.emit(ExplorerEvent::Activated);
-                        }
-                        this.focus_filter_input(window, cx);
-                    }),
-                )
-                .a11y_button(t!("filter.chip_tip"))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(theme::s_4())
-                .h(theme::s_24())
-                .max_w(filter_chip_max())
-                .pl(theme::s_6())
-                .pr(theme::s_2())
-                .rounded(theme::R_FULL)
-                // Solid, so a filtered pane stands out at a glance, beside the other side of a
-                // split too (#216).
-                .bg(theme::signal())
-                .text_color(theme::on_signal())
-                .font_weight(theme::FW_STRONG)
-                .text_size(theme::fs_12())
-                .cursor_pointer()
-                .tooltip_below(query.clone())
-                .child(
-                    svg()
-                        .path(Icon::Search.path())
-                        .size(theme::icon_sm())
-                        .flex_none()
-                        .text_color(theme::on_signal()),
-                )
-                .child(div().min_w_0().truncate().child(query))
-                .child(
-                    div()
-                        .id("filter-chip-clear")
-                        .debug_selector(|| "filter-chip-clear".to_owned())
-                        .a11y_button(t!("a11y.clear_filter"))
-                        .size(theme::s_20())
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .rounded(theme::R_FULL)
-                        .hover(|s| s.bg(gpui::black().opacity(0.18)))
-                        .child(
-                            svg()
-                                .path(Icon::Close.path())
-                                .size(theme::icon_sm())
-                                .text_color(theme::on_signal()),
-                        )
-                        .toolbar_button(
-                            "filter-chip-clear",
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.reset_filter(cx);
-                                cx.notify();
-                            }),
-                        ),
-                )
-                .into_any_element(),
-        )
     }
 
     // ───────────────────────── The search box holding a query ─────────────────────────

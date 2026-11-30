@@ -20,10 +20,12 @@
 
 pub mod a11y;
 pub mod assets;
+pub mod controls;
 pub mod keynav;
 pub mod motion;
 pub mod popup;
 pub mod press;
+pub mod reorder;
 pub mod scrollbar;
 pub mod slider;
 pub mod splitter;

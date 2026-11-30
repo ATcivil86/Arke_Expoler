@@ -116,6 +116,8 @@ struct Row {
     retry: bool,
     /// A failed job whose refused items can run again as administrator.
     elevate: bool,
+    /// A job that failed on several items: the list of every one, and whether it is open.
+    failures: Option<crate::shell::FailureList>,
     /// Waiting in the queue.
     queued: bool,
 }
@@ -208,6 +210,7 @@ impl Explorer {
                     .filter(|id| crate::explorer::RedoStack::has(cx, *id)),
                 retry: job.retry.is_some(),
                 elevate: job.elevate.is_some(),
+                failures: job.failures.clone(),
                 queued: job.queued(),
             })
             .collect();
@@ -474,7 +477,7 @@ fn rule(selector: String) -> gpui::Div {
 /// One job (`ix`: its place in the list): the icon, then the title, status line and progress
 /// bar, then its button (Cancel, Retry, Undo or Redo) or a check. The icon and the button are
 /// centered on the text between them, so they sit with the job rather than on its first line.
-fn job_row(ix: usize, row: Row, cx: &mut Context<Explorer>) -> AnyElement {
+fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
     let running = row.state == JobState::Running;
     let failed = matches!(row.state, JobState::Failed(_));
     let trailing = match &row.state {
@@ -503,6 +506,8 @@ fn job_row(ix: usize, row: Row, cx: &mut Context<Explorer>) -> AnyElement {
     } else {
         theme::text_muted()
     };
+    let failures = row.failures.take().filter(|_| failed);
+    let job = usize::try_from(row.id).unwrap_or(0);
     div()
         .id(("op-center-job", usize::try_from(row.id).unwrap_or(0)))
         .debug_selector(move || format!("op-center-row-{ix}"))
@@ -541,6 +546,10 @@ fn job_row(ix: usize, row: Row, cx: &mut Context<Explorer>) -> AnyElement {
                         .text_color(tint)
                         .child(row.detail),
                 )
+                .when_some(failures, |d, list| {
+                    d.child(failures_toggle(ix, job, &list, cx))
+                        .when(list.open, |d| d.child(failures_list(job, &list)))
+                })
                 .when(running, |d| {
                     d.child(
                         div()
@@ -565,6 +574,50 @@ fn job_row(ix: usize, row: Row, cx: &mut Context<Explorer>) -> AnyElement {
                 }),
         )
         .children(trailing)
+        .into_any_element()
+}
+
+/// "Show all 12" under a failed row's summary, which opens the list of every failed item.
+fn failures_toggle(
+    ix: usize,
+    job: usize,
+    list: &crate::shell::FailureList,
+    cx: &mut Context<Explorer>,
+) -> AnyElement {
+    let label = if list.open {
+        t!("toast.failures_hide")
+    } else {
+        t!("toast.failures_show", count = list.lines.len())
+    }
+    .into_owned();
+    text_button(
+        div()
+            .id(("op-center-failures", job))
+            .debug_selector(move || format!("op-center-failures-{ix}"))
+            .a11y_button(label.clone())
+            .self_start(),
+        label,
+        true,
+        cx.listener(move |_, _: &ClickEvent, _, cx| {
+            OpCenter::toggle_failures(cx, job as u64);
+            cx.notify();
+        }),
+    )
+    .into_any_element()
+}
+
+/// Every failed item of a row, name and reason each; it scrolls when the list is long.
+fn failures_list(job: usize, list: &crate::shell::FailureList) -> AnyElement {
+    div()
+        .id(("op-center-failure-list", job))
+        .max_h(crate::theme::scaled_px(160.))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(theme::s_2())
+        .text_size(theme::fs_12())
+        .text_color(theme::text_muted())
+        .children(list.lines.iter().map(|line| div().child(line.clone())))
         .into_any_element()
 }
 

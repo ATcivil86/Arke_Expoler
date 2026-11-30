@@ -5,8 +5,9 @@
 //! - A row of its own under the list (and the preview pane beside it), so it never covers a row:
 //!   the list ends above it. Each pane of a split tab has its own; it doesn't reach the sidebar.
 //! - Quiet: small subtle text on the paper itself, starting where the Name column does, nothing
-//!   on the right; a hairline above it sets it off from the list. It has no background, so the
-//!   paper's rounded bottom corners stay as they are.
+//!   on the right. Only spacing sets it off from the list: a hairline sat right under the list's
+//!   sideways scrollbar and looked cramped, in a split pane most of all. It has no background, so
+//!   the paper's rounded bottom corners stay as they are.
 //! - The size is what the selection's totals already know (`selection_totals.rs`): files, and
 //!   folders once their size has been computed; nothing is computed for it.
 //! - Settings › Files and folders hides it and the list takes the room. Screen readers still find
@@ -99,8 +100,6 @@ impl Explorer {
                 // Where the Name column starts (the list's inset and the row's padding).
                 .pl(theme::list_inset() + super::layout::row_pad_l())
                 .pr(theme::s_16())
-                .border_t_1()
-                .border_color(theme::line())
                 .overflow_hidden()
                 .text_size(theme::fs_12())
                 .text_color(theme::text_subtle())

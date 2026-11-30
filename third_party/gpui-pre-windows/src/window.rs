@@ -1333,6 +1333,8 @@ struct WindowsDragDropHandler(
     pub Rc<WindowsWindowInner>,
     /// The files as the source listed them when the drag entered.
     RefCell<SmallVec<[PathBuf; 2]>>,
+    /// Arke: the keys last reported to GPUI from the drag's key state (`drop_effect.rs`).
+    Cell<Option<Modifiers>>,
 );
 
 impl WindowsDragDropHandler {
@@ -1341,6 +1343,25 @@ impl WindowsDragDropHandler {
             func(input);
             self.0.state.callbacks.input.set(Some(func));
         }
+    }
+
+    /// Arke: tells GPUI the keys held during the drag, when they changed. Another program has
+    /// the keyboard while it drags, so the window hears them from nowhere else (#609).
+    fn report_keys(&self, keys: MODIFIERKEYS_FLAGS) {
+        let modifiers = crate::drop_effect::drag_modifiers(keys);
+        if self.2.replace(Some(modifiers)) == Some(modifiers) {
+            return;
+        }
+        let capslock = self
+            .0
+            .state
+            .last_reported_capslock
+            .get()
+            .unwrap_or_else(current_capslock);
+        self.handle_drag_drop(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+            modifiers,
+            capslock,
+        }));
     }
 }
 
@@ -1400,7 +1421,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     fn DragEnter(
         &self,
         pdataobj: windows::core::Ref<IDataObject>,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
+        grfkeystate: MODIFIERKEYS_FLAGS,
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
@@ -1408,7 +1429,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
             let idata_obj = pdataobj.ok()?;
             let cursor_position = POINT { x: pt.x, y: pt.y };
             if let Some(paths) = dropped_paths(idata_obj) {
-                *pdweffect = DROPEFFECT_COPY;
+                // Arke: what the source allows comes in; the effect a drop here would have goes
+                // back, as the app answers with the keys held (`drop_effect.rs`, #609).
+                let allowed = *pdweffect;
                 *self.1.borrow_mut() = paths.clone();
                 let mut cursor_position = cursor_position;
                 ScreenToClient(self.0.hwnd, &mut cursor_position)
@@ -1423,7 +1446,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                     ),
                     paths: ExternalPaths(paths),
                 });
-                self.handle_drag_drop(input);
+                self.2.set(None);
+                self.report_keys(grfkeystate);
+                *pdweffect = crate::drop_effect::ask(allowed, || self.handle_drag_drop(input));
             } else {
                 *pdweffect = DROPEFFECT_NONE;
                 crate::virtual_drop::log_formats(idata_obj);
@@ -1438,17 +1463,13 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
 
     fn DragOver(
         &self,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
+        grfkeystate: MODIFIERKEYS_FLAGS,
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
-        let mut cursor_position = POINT { x: pt.x, y: pt.y };
+        let screen_position = POINT { x: pt.x, y: pt.y };
+        let mut cursor_position = screen_position;
         unsafe {
-            *pdweffect = DROPEFFECT_COPY;
-            self.0
-                .drop_target_helper
-                .DragOver(&cursor_position, *pdweffect)
-                .log_err();
             ScreenToClient(self.0.hwnd, &mut cursor_position)
                 .ok()
                 .log_err();
@@ -1461,7 +1482,17 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 scale_factor,
             ),
         });
-        self.handle_drag_drop(input);
+        // Arke: the keys first, then the move, whose handlers say what a drop would do
+        // (`drop_effect.rs`, #609); the cursor shows that.
+        self.report_keys(grfkeystate);
+        unsafe {
+            let allowed = *pdweffect;
+            *pdweffect = crate::drop_effect::ask(allowed, || self.handle_drag_drop(input));
+            self.0
+                .drop_target_helper
+                .DragOver(&screen_position, *pdweffect)
+                .log_err();
+        }
 
         Ok(())
     }
@@ -1472,6 +1503,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         }
         let input = PlatformInput::FileDrop(FileDropEvent::Exited);
         self.handle_drag_drop(input);
+        self.2.set(None);
+        crate::drop_effect::drag_ended();
 
         Ok(())
     }
@@ -1479,13 +1512,18 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     fn Drop(
         &self,
         pdataobj: windows::core::Ref<IDataObject>,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
+        grfkeystate: MODIFIERKEYS_FLAGS,
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         let idata_obj = pdataobj.ok()?;
         let mut cursor_position = POINT { x: pt.x, y: pt.y };
+        // Arke: what the source allows, for the app to keep to (`drop_effect.rs`).
+        // SAFETY: OLE passes a valid pointer.
+        let allowed = unsafe { *pdweffect };
         unsafe {
+            // Arke: always reported as a copy, whatever Arke does: Arke moves the files itself,
+            // and a source told "moved" may delete them.
             *pdweffect = DROPEFFECT_COPY;
             self.0
                 .drop_target_helper
@@ -1517,13 +1555,18 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
             }));
         }
         crate::virtual_drop::log_drop(idata_obj, &self.1.borrow());
+        // Arke: the keys held as the button was released decide what the drop does (#609).
+        self.report_keys(grfkeystate);
+        self.2.set(None);
         let input = PlatformInput::FileDrop(FileDropEvent::Submit { position });
-        if crate::virtual_drop::is_virtual_drop(&self.1.borrow()) {
-            // Virtual files: the drop handler takes the data object to read them from.
-            crate::virtual_drop::offered_while(idata_obj, || self.handle_drag_drop(input));
-        } else {
-            self.handle_drag_drop(input);
-        }
+        crate::drop_effect::dropping(allowed, || {
+            if crate::virtual_drop::is_virtual_drop(&self.1.borrow()) {
+                // Virtual files: the drop handler takes the data object to read them from.
+                crate::virtual_drop::offered_while(idata_obj, || self.handle_drag_drop(input));
+            } else {
+                self.handle_drag_drop(input);
+            }
+        });
 
         Ok(())
     }
@@ -1924,7 +1967,7 @@ fn get_module_handle() -> HMODULE {
 
 fn register_drag_drop(window: &Rc<WindowsWindowInner>) -> Result<()> {
     let window_handle = window.hwnd;
-    let handler = WindowsDragDropHandler(window.clone(), RefCell::default());
+    let handler = WindowsDragDropHandler(window.clone(), RefCell::default(), Cell::new(None));
     // The lifetime of `IDropTarget` is handled by Windows, it won't release until
     // we call `RevokeDragDrop`.
     // So, it's safe to drop it here.

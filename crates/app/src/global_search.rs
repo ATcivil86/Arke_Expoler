@@ -151,6 +151,8 @@ pub(crate) struct GlobalSearch {
     /// Install or remove in progress (waiting for UAC consent)
     pub(crate) service_busy: bool,
     _settings: Subscription,
+    /// Saves what the index services recorded when Arke quits ([`Self::save_before_quit`]).
+    _quit: Subscription,
     worker: Option<Task<()>>,
 }
 
@@ -200,6 +202,7 @@ impl GlobalSearch {
                 service_outdated: None,
                 service_busy: false,
                 _settings: sub,
+                _quit: cx.on_app_quit(Self::save_before_quit),
                 worker: None,
             };
             this.sync(cx);
@@ -207,6 +210,32 @@ impl GlobalSearch {
         });
         cx.set_global(GlobalSearchHandle(entity.clone()));
         entity
+    }
+
+    /// Quitting: what the index services recorded since their last checkpoint is saved, so what
+    /// was added while Arke ran is found after it starts again, also without the search service
+    /// (whose journal would replay it). Written on a background thread; nothing to write, no
+    /// write.
+    fn save_before_quit(&mut self, cx: &mut Context<Self>) -> impl Future<Output = ()> + use<> {
+        let services: Vec<Arc<IndexService>> = self
+            .service
+            .iter()
+            .chain(self.net.iter().filter_map(|n| n.service.as_ref()))
+            .cloned()
+            .collect();
+        let background = cx.background_executor().clone();
+        async move {
+            if services.is_empty() {
+                return;
+            }
+            background
+                .spawn(async move {
+                    for service in services {
+                        service.save_changes();
+                    }
+                })
+                .await;
+        }
     }
 
     pub(crate) fn global(cx: &App) -> Option<Entity<Self>> {
@@ -630,7 +659,9 @@ impl GlobalSearch {
     /// Install or remove the background service (UAC prompt). Restarts indexing afterwards to use
     /// (or stop using) the journal.
     pub(crate) fn set_service(&mut self, install: bool, cx: &mut Context<Self>) {
-        if self.service_busy {
+        // It installs into Program Files and the service list; a portable copy writes nothing
+        // outside its folder (#345).
+        if self.service_busy || crate::paths::is_portable() {
             return;
         }
         // Single binary: the service is `arke.exe --indexd …` (copied to Program Files on install).

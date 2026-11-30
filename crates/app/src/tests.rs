@@ -161,6 +161,10 @@ struct FakeShell {
     type_icon_sizes: Mutex<Vec<u32>>,
     /// Videos asked for a thumbnail; ones named `broken*` have none.
     video_thumbs: Mutex<Vec<PathBuf>>,
+    /// Files asked for their details; ones named `silent*` have none.
+    detail_reads: Mutex<Vec<PathBuf>>,
+    /// Icon files asked for an icon (file, index, size); only `.ico` files have one.
+    resource_icons: Mutex<Vec<(PathBuf, i32, u32)>>,
     system_menus: Mutex<Vec<Vec<PathBuf>>>,
     shell_invoked: Mutex<Vec<(u64, u32)>>,
     shell_released: Mutex<Vec<u64>>,
@@ -355,7 +359,9 @@ impl Shell for FakeShell {
     }
 
     fn expand_env(&self, input: &str) -> String {
-        input.replace("%HOME%", r"C:\home")
+        input
+            .replace("%HOME%", r"C:\home")
+            .replace("%SystemRoot%", r"C:\Windows")
     }
 
     fn format_time(&self, _: SystemTime) -> String {
@@ -1329,6 +1335,45 @@ impl Shell for FakeShell {
             }),
         )
     }
+
+    fn media_details(
+        &self,
+        path: &Path,
+    ) -> Result<Option<arke_core::media_info::MediaDetails>, ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "media_details called on the UI thread"
+        );
+        self.detail_reads.lock().push(path.to_path_buf());
+        let name = path
+            .file_name()
+            .map_or_default(|n| n.to_string_lossy().into_owned());
+        Ok((!name.starts_with("silent")).then(|| {
+            arke_core::media_info::MediaDetails::from_raw(1920, 1080, 1_870_000_000, 4_500_000)
+        }))
+    }
+
+    fn icon_resource(
+        &self,
+        path: &Path,
+        index: i32,
+        px: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "icon_resource called on the UI thread"
+        );
+        self.resource_icons
+            .lock()
+            .push((path.to_path_buf(), index, px));
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("ico"))
+            .then(|| arke_core::thumbs::Thumbnail {
+                width: px,
+                height: px,
+                rgba: vec![255; (px * px * 4) as usize],
+            })
+    }
 }
 
 fn file(name: &str, size: u64) -> Entry {
@@ -1924,6 +1969,7 @@ fn saved_tab(path: &str, home: bool) -> crate::settings::SessionTab {
         pinned: false,
         synced: false,
         home,
+        page: None,
     }
 }
 

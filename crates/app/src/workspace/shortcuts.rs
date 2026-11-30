@@ -14,6 +14,7 @@ use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::commands::{self, COMMANDS, Command, Overrides};
 use crate::keynav::KeyStop as _;
+use crate::platform::hotkey::HotkeyError;
 use crate::settings::SettingsStore;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
@@ -102,7 +103,7 @@ impl Workspace {
             });
             return;
         }
-        if !commands::assignable(key) {
+        if !commands::find(recording.id).is_some_and(|c| commands::assignable_to(c, key)) {
             return;
         }
         let Some(chord) = commands::chord_of(key) else {
@@ -291,15 +292,26 @@ fn command_row(
             .into_owned()
         });
 
-    let chip = |text: String| {
-        div()
-            .px(theme::s_6())
-            .rounded(theme::r_4())
-            .border_1()
-            .border_color(theme::line_strong())
-            .text_size(theme::fs_12())
-            .child(text)
-    };
+    // A command that works in every program says so, and why its key didn't register.
+    let note = note.or_else(|| {
+        command.global.then(|| {
+            let failed = keys
+                .first()
+                .and_then(|k| crate::global_hotkey::failure(k, cx));
+            match (failed, keys.first()) {
+                (Some(HotkeyError::Taken), Some(key)) => {
+                    t!("shortcuts.global_taken", key = commands::display(key)).into_owned()
+                }
+                (Some(_), Some(key)) => {
+                    t!("shortcuts.global_failed", key = commands::display(key)).into_owned()
+                }
+                _ => t!("shortcuts.global").into_owned(),
+            }
+        })
+    });
+
+    // Keys as filled labels, the button around them a ghost: no outlines at rest, only while
+    // waiting for new keys.
     let key_button = div()
         .id(("shortcut-key", ix))
         .debug_selector(move || format!("shortcut-key-{id}"))
@@ -333,17 +345,20 @@ fn command_row(
                 .bg(theme::signal_wash())
         })
         .when(mine.is_none(), |d| {
-            d.border_color(theme::line()).hover(|s| s.bg(theme::wash()))
+            d.border_color(theme::clear()).hover(|s| s.bg(theme::wash()))
         })
         .when(mine.is_some(), |d| {
             d.child(t!("shortcuts.press").to_string())
         })
         .when(mine.is_none(), |d| {
             if keys.is_empty() {
-                d.text_color(theme::text_subtle())
+                d.text_color(theme::text_muted())
                     .child(t!("shortcuts.none").to_string())
             } else {
-                d.children(keys.iter().map(|k| chip(commands::display(k))))
+                d.children(
+                    keys.iter()
+                        .map(|k| crate::controls::keycap(commands::display(k))),
+                )
             }
         })
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

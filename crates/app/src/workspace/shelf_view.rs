@@ -334,6 +334,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let path = item.path.clone();
+        let path_shown = path.clone();
         let name = file_name(&path);
         let folder = folder_name(&path);
         let missing = item.missing;
@@ -355,7 +356,7 @@ impl Workspace {
         ];
         let remove = path.clone();
         let reveal = path.clone();
-        let spoken = (name.clone(), folder.clone(), missing);
+        let spoken = (name.clone(), folder, missing);
         let row = div()
             .id(("shelf-item", ix))
             .a11y_lazy(gpui::Role::ListItem, move || {
@@ -374,7 +375,7 @@ impl Workspace {
             .items_center()
             .gap(theme::s_8())
             // Lines up under the Shelf label, like a tree child.
-            .pl(theme::s_4() + theme::s_20() + theme::s_4())
+            .pl(item_indent())
             .pr(theme::s_4())
             .rounded(theme::r_8())
             .cursor_pointer()
@@ -398,17 +399,22 @@ impl Workspace {
                             .when(missing, gpui::Styled::line_through)
                             .child(name),
                     )
+                    // Where it is, smaller and fainter than its name; a long path loses its
+                    // middle, keeping the drive and the folder it is in. It gives way long
+                    // before the name does.
                     .child(
                         div()
-                            .flex_shrink(2.)
+                            .flex_shrink(1000.)
                             .min_w_0()
-                            .truncate()
-                            .text_size(theme::fs_12())
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_middle()
+                            .text_size(theme::fs_11())
                             .text_color(theme::text_subtle())
                             .child(if missing {
                                 t!("shelf.missing_short").into_owned()
                             } else {
-                                folder
+                                location(&path_shown)
                             }),
                     ),
             )
@@ -465,51 +471,45 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// "Copy here", "Move here" and "Clear" under the items.
+    /// "Copy here", "Move here" and "Clear" under the items: small ghost buttons with icons in
+    /// one group, their icons lined up with the items' icons above, Clear quieter and a little
+    /// apart.
     fn shelf_actions(&self, held: &crate::shelf::Shelf, cx: &mut Context<Self>) -> AnyElement {
+        use crate::controls::{Ghost, ghost_button, ghost_pad};
         let target = self.shelf_destination(cx);
         let can = target.is_some() && !held.present().is_empty();
         let here = target.as_deref().map(file_name);
-        let button = |id: &'static str, label: String, tip: Option<String>, enabled: bool| {
-            div()
-                .id(id)
-                .a11y_button(label.clone())
-                .a11y_disabled(!enabled)
-                .h(theme::s_24())
-                .px(theme::s_8())
-                .flex()
-                .flex_none()
-                .items_center()
-                .rounded(theme::r_4())
-                .text_size(theme::fs_12())
-                .when(enabled, |d| {
-                    d.cursor_pointer()
-                        .text_color(theme::text_muted())
-                        .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
-                })
-                .when(!enabled, |d| d.text_color(theme::text_disabled()))
-                .when_some(tip, |d, tip| d.tooltip(tooltip_text(tip)))
-                .child(label)
-        };
+        let button =
+            |id: &'static str, icon: Icon, label: String, tip: Option<String>, look: Ghost| {
+                let enabled = look != Ghost::Disabled;
+                ghost_button(id, Some(icon), Some(label.clone().into()), look)
+                    .debug_selector(move || id.to_owned())
+                    .a11y_button(label)
+                    .a11y_disabled(!enabled)
+                    .when_some(tip, |d, tip| d.tooltip(tooltip_text(tip)))
+            };
         let to_here = |is_move: bool| match &here {
             Some(name) if is_move => t!("shelf.move_to", name = name).into_owned(),
             Some(name) => t!("shelf.copy_to", name = name).into_owned(),
             None => t!("shelf.no_folder").into_owned(),
         };
+        let look = if can { Ghost::Normal } else { Ghost::Disabled };
         div()
             .flex()
             .flex_none()
             .flex_wrap()
             .items_center()
             .gap(theme::s_2())
-            .pl(theme::s_4() + theme::s_20())
+            // The buttons' icons start where the items' icons do.
+            .pl(item_indent() - ghost_pad())
             .pb(theme::s_4())
             .child(
                 button(
                     "shelf-copy-here",
+                    Icon::Copy,
                     t!("shelf.copy_here").into_owned(),
                     Some(to_here(false)),
-                    can,
+                    look,
                 )
                 .when(can, |d| {
                     d.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -524,9 +524,10 @@ impl Workspace {
             .child(
                 button(
                     "shelf-move-here",
+                    Icon::Cut,
                     t!("shelf.move_here").into_owned(),
                     Some(to_here(true)),
-                    can,
+                    look,
                 )
                 .when(can, |d| {
                     d.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -538,20 +539,33 @@ impl Workspace {
                     }))
                 }),
             )
-            .child(div().flex_1())
             .child(
-                button(
-                    "shelf-clear",
-                    t!("shelf.clear_short").into_owned(),
-                    None,
-                    true,
-                )
+                // Just its icon, so the three fit one row of the sidebar; the label is the
+                // tooltip and what screen readers say.
+                ghost_button("shelf-clear", Some(Icon::Close), None, Ghost::Quiet)
+                    .debug_selector(|| "shelf-clear".to_owned())
+                    .a11y_button(t!("shelf.clear_short").into_owned())
+                    .tooltip(tooltip_text(t!("shelf.clear_short").into_owned()))
+                // Set a little apart from the two that act on the folder.
+                .ml(theme::s_8())
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.run_shelf_action(&SidebarAction::ShelfClear, window, cx);
                 })),
             )
             .into_any_element()
     }
+}
+
+/// How far in the shelf's items start, under the Shelf label like a tree child: the row's
+/// padding, the chevron's box and the gap after it.
+fn item_indent() -> gpui::Pixels {
+    theme::s_4() + theme::s_20() + theme::s_4()
+}
+
+/// The folder an item is in, as a path (a drive root keeps its full name, `D:\`).
+fn location(path: &Path) -> String {
+    path.parent()
+        .map_or_default(|parent| parent.display().to_string())
 }
 
 #[cfg(test)]
@@ -563,6 +577,8 @@ mod tests {
         assert_eq!(file_name(Path::new(r"C:\a\b.txt")), "b.txt");
         assert_eq!(folder_name(Path::new(r"C:\a\b.txt")), "a");
         assert_eq!(folder_name(Path::new(r"D:\b.txt")), r"D:\");
+        assert_eq!(location(Path::new(r"C:\a\b\c.txt")), r"C:\a\b");
+        assert_eq!(location(Path::new(r"D:\b.txt")), r"D:\");
         let item = ShelfItem {
             path: PathBuf::from(r"C:\a\photo.JPG"),
             is_dir: false,

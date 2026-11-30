@@ -161,15 +161,19 @@ keyboard starts on its first button, which a screen reader announces.
 | Ctrl+F | Filter or search this folder |
 | Ctrl+Shift+F | Search this folder and its subfolders |
 | Ctrl+K | Search this PC |
+| (none by default) | Bring Arke forward from any program, with the cursor in Search this PC: set it in Settings › Keyboard shortcuts (needs Ctrl, Alt or Win in the key) |
 | Alt+S | Switch search mode |
 | Down | From the box, move into the results |
+| Backspace | At the start of the box, remove the last filter token (type, size, date) |
+| Space | After a filter typed in the box (`ext:pdf`, `size:>1mb`...), make it a token |
+| Esc | In the box, clear the text and its filter tokens |
 | Tab, Shift+Tab | From the box into the search panel (scope and filters); inside it, row by row; back to the box |
 | Up, Down, Left, Right, Home, End | Move inside the panel; the scopes are a radio group, Left and Right choose one |
 | Enter or Space | Use the row under the cursor |
 | Delete or Backspace | Remove the filter under the cursor |
 | Esc | Close an open menu, then the panel |
 
-The search syntax is described in the [README](../README.md#search-syntax).
+The search box shows the filters as tokens before the text and the scope on its right; a box too narrow for every token shows one counting them. The search syntax is described in the [README](../README.md#search-syntax).
 
 ## Go to folder and the command palette
 

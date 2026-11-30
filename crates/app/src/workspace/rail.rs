@@ -398,6 +398,12 @@ impl Workspace {
         .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
             this.open_home(e.modifiers().control, window, cx);
         }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                this.open_page_in_background(super::pages::PageKind::Home, window, cx);
+            }),
+        )
         .into_any_element()
     }
 
@@ -417,6 +423,12 @@ impl Workspace {
                 this.open_settings(&super::settings_panel::OpenSettings, window, cx);
             }
         }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                this.open_page_in_background(super::pages::PageKind::Settings, window, cx);
+            }),
+        )
         .into_any_element()
     }
 
@@ -524,8 +536,8 @@ impl Workspace {
             }))
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    this.open_in_background(background.clone(), window, cx);
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    this.open_middle_clicked(background.clone(), e.modifiers, window, cx);
                 }),
             )
             .into_any_element()
@@ -585,7 +597,7 @@ impl Workspace {
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                        this.open_recycle(true, window, cx);
+                        this.open_page_in_background(super::pages::PageKind::Recycle, window, cx);
                     }),
                 )
                 .into_any_element(),

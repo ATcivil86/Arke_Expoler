@@ -264,6 +264,27 @@ pub(crate) fn items_failed_in(failed: &[ItemFailure], roots: &[PathBuf]) -> Stri
     text
 }
 
+/// Every failed item of a summarized failure, one line each ("a.txt is in use by Word"), and
+/// whether the full list is open: the toast and the operation center show a summary and offer
+/// this list behind it (#575).
+#[derive(Clone, Debug)]
+pub(crate) struct FailureList {
+    pub(crate) lines: Arc<[String]>,
+    pub(crate) open: bool,
+}
+
+/// The full list behind the summary of `error`: `None` unless more than one item failed (one
+/// failure is told whole already).
+pub(crate) fn failure_list(error: &ShellError) -> Option<FailureList> {
+    let (ShellError::Items { failed } | ShellError::Stopped { failed, .. }) = error else {
+        return None;
+    };
+    (failed.len() > 1).then(|| FailureList {
+        lines: failed.iter().map(failure_text).collect(),
+        open: false,
+    })
+}
+
 /// Most names a failure summary lists before "and N more".
 const SUMMARY_NAMES: usize = 3;
 
@@ -929,6 +950,30 @@ pub(crate) trait Shell: Send + Sync + 'static {
     ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError> {
         let _ = (path, max_side);
         Ok(None)
+    }
+
+    /// A video's or audio file's details (frame size, length, bitrate), from the system's
+    /// property handlers in a separate process, like [`Shell::video_thumbnail`]. Background
+    /// thread. `Ok(None)`: nothing known. `Err`: the process can't start.
+    fn media_details(
+        &self,
+        path: &Path,
+    ) -> Result<Option<arke_core::media_info::MediaDetails>, ShellError> {
+        let _ = path;
+        Ok(None)
+    }
+
+    /// The icon at `index` in an icon file or a program's resources (a folder's custom icon from
+    /// its `desktop.ini`; a negative index is a resource id), `px` pixels wide: the frame made for
+    /// that size, else the nearest larger one shrunk. Reads the file as data. Background thread.
+    fn icon_resource(
+        &self,
+        path: &Path,
+        index: i32,
+        px: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        let _ = (path, index, px);
+        None
     }
 
     /// "More options": reads the Windows context menu entries (including third-party shell extensions) for Arke to draw.

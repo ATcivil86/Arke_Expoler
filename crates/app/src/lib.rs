@@ -45,7 +45,9 @@
 mod plural;
 
 // The design system and widgets live in arke-ui; they keep their paths here (`crate::theme`).
-use arke_ui::{a11y, keynav, motion, popup, scrollbar, slider, splitter, text_input, theme};
+use arke_ui::{
+    a11y, controls, keynav, motion, popup, reorder, scrollbar, slider, splitter, text_input, theme,
+};
 
 mod api;
 mod archive_password;
@@ -63,6 +65,7 @@ mod explorer;
 mod external;
 mod folder_views;
 mod frame_probe;
+mod global_hotkey;
 mod global_search;
 mod home;
 mod instance;
@@ -636,6 +639,16 @@ fn app_main(mut args: Args) {
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);
         }
+        // The key that brings Arke forward from any program (#293); none is set by default.
+        if bench.is_none() {
+            let services = services.clone();
+            global_hotkey::follow(
+                &store,
+                std::rc::Rc::new(global_hotkey::SystemBackend),
+                move |cx| bring_forward_to_search(cx, &services),
+                cx,
+            );
+        }
         // The shell registration follows the setting in every process that is running, resident
         // or not; only the resident Arke decides whether the folder verbs call it.
         if bench.is_none() {
@@ -776,6 +789,11 @@ fn follow_autostart_setting(
     services: &Services,
     cx: &mut App,
 ) {
+    // Portable mode writes nothing to the system (#345).
+    if paths::is_portable() {
+        log::info!("portable: no startup shortcut");
+        return;
+    }
     let shell = Arc::clone(&services.shell);
     let mut applied: Option<bool> = None;
     cx.observe(store, move |store, cx| {
@@ -814,6 +832,11 @@ fn follow_start_menu_setting(
 ) {
     // The installer made its own shortcut and removes it with Arke; the setting is hidden then.
     if update::installed_by_setup() {
+        return;
+    }
+    // Portable mode writes nothing to the system (#345).
+    if paths::is_portable() {
+        log::info!("portable: no Start menu shortcut");
         return;
     }
     let shell = Arc::clone(&services.shell);
@@ -866,7 +889,10 @@ fn follow_takeover_setting(
         if !store.loaded {
             return;
         }
-        let wanted = store.settings.open_folders_in_arke && store.settings.keep_running;
+        // Not in portable mode: it is the folder registration's half (#345).
+        let wanted = store.settings.open_folders_in_arke
+            && store.settings.keep_running
+            && !paths::is_portable();
         platform::tray::set_takeover(wanted);
         let mut watcher = watcher.borrow_mut();
         if wanted && watcher.is_none() {
@@ -1262,6 +1288,23 @@ fn handle_search(cx: &mut App, services: &Services, text: String, received: Inst
     true
 }
 
+/// The global hotkey (#293): the window used last comes forward with the cursor in "Search this
+/// PC" (what is typed there stays); with no window (Arke in the background) a window of its own
+/// opens for it.
+fn bring_forward_to_search(cx: &mut App, services: &Services) {
+    if let Some(host) = last_window(cx) {
+        let shown = host.update(cx, |workspace, window, cx| {
+            bring_to_front(window, None);
+            workspace.focus_computer_search(window, cx);
+        });
+        if shown.is_ok() {
+            cx.activate(true);
+            return;
+        }
+    }
+    handle_search(cx, services, String::new(), Instant::now());
+}
+
 /// Starts a whole computer search for `text` in the window used last.
 fn search_computer(cx: &mut App, text: String) {
     if let Some(host) = last_window(cx) {
@@ -1439,6 +1482,10 @@ fn select_items(cx: &mut App, services: &Services, folder: &Path, items: &[PathB
 /// only the latest request, so quick folder changes don't queue.
 fn follow_jump_list(store: &gpui::Entity<settings::SettingsStore>, cx: &mut App) {
     type Lists = (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>);
+    // The jump list lives in the user's profile; portable mode writes nothing there (#345).
+    if paths::is_portable() {
+        return;
+    }
     let (tx, rx) = flume::unbounded::<Lists>();
     explorer::spawn_thread("jump-list", move || {
         while let Ok(mut lists) = rx.recv() {

@@ -112,6 +112,8 @@ pub(crate) struct Job {
     /// For a failed job: the items refused for lack of permission, to run again as administrator
     /// ("Continue as administrator", #586).
     pub(crate) elevate: Option<crate::shell::FileOp>,
+    /// For a job that failed on several items: every one of them, behind the summary (#575).
+    pub(crate) failures: Option<crate::shell::FailureList>,
     /// Was waiting in the queue at the last poll; the clock restarts when it starts for real.
     was_queued: bool,
     /// Recent (time, items done, bytes done) samples for speed
@@ -461,6 +463,7 @@ impl OpCenter {
             redo: None,
             retry: None,
             elevate: None,
+            failures: None,
             was_queued: false,
             samples: VecDeque::new(),
         });
@@ -599,6 +602,35 @@ impl OpCenter {
                 .find(|job| job.id == id)
                 .and_then(|job| job.retry.take())
         })
+    }
+
+    /// The failed job has this list of every failed item behind its summary.
+    pub(crate) fn set_failures(cx: &mut App, id: u64, list: crate::shell::FailureList) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        cx.update_global::<Self, _>(|center, _| {
+            if let Some(job) = center.jobs.iter_mut().find(|job| job.id == id) {
+                job.failures = Some(list);
+            }
+        });
+    }
+
+    /// Opens or closes the full list of a failed job's items.
+    pub(crate) fn toggle_failures(cx: &mut App, id: u64) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        cx.update_global::<Self, _>(|center, _| {
+            if let Some(list) = center
+                .jobs
+                .iter_mut()
+                .find(|job| job.id == id)
+                .and_then(|job| job.failures.as_mut())
+            {
+                list.open = !list.open;
+            }
+        });
     }
 
     /// Paste learns its target only after reading the clipboard.
@@ -768,6 +800,7 @@ mod tests {
             redo: None,
             retry: None,
             elevate: None,
+            failures: None,
             was_queued: false,
             samples: VecDeque::new(),
         };
@@ -792,6 +825,7 @@ mod tests {
             redo: None,
             retry: None,
             elevate: None,
+            failures: None,
             was_queued: false,
             samples: VecDeque::new(),
         };
@@ -868,6 +902,7 @@ mod tests {
             redo: None,
             retry: None,
             elevate: None,
+            failures: None,
             was_queued: false,
             samples: VecDeque::new(),
         };
@@ -900,6 +935,7 @@ mod tests {
             redo: None,
             retry: None,
             elevate: None,
+            failures: None,
             was_queued: false,
             samples: VecDeque::new(),
         });
@@ -936,6 +972,7 @@ mod tests {
                 redo: None,
                 retry: None,
                 elevate: None,
+                failures: None,
                 was_queued: false,
                 samples: VecDeque::new(),
             });

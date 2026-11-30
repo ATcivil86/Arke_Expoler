@@ -324,10 +324,6 @@ pub(super) fn set(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 }
 
 impl Workspace {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the page's whole state is made here, field by field"
-    )]
     pub(super) fn open_settings(
         &mut self,
         _: &OpenSettings,
@@ -341,6 +337,16 @@ impl Workspace {
         }
         // Open in a new tab as Files does, keeping the folder tab.
         self.open_page_tab(window, cx);
+        self.show_settings(window, cx);
+    }
+
+    /// Draws the Settings page over the active tab, which was opened for it (a new tab, or one the
+    /// last session had it in).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the page's whole state is made here, field by field"
+    )]
+    pub(super) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         LAST_TOGGLE.set(None);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -1076,6 +1082,13 @@ impl Workspace {
                     this.open_settings(&OpenSettings, window, cx);
                 }
             }))
+            // Middle click opens it in a new tab behind (#599).
+            .on_mouse_down(
+                gpui::MouseButton::Middle,
+                cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+                    this.open_page_in_background(super::pages::PageKind::Settings, window, cx);
+                }),
+            )
     }
 
     /// Settings page for the content area, or `None` when closed.
@@ -1866,13 +1879,41 @@ impl Workspace {
                 }),
             ),
         ];
+        // Portable mode writes nothing outside its folder: what would is off (#345).
+        let portable = crate::paths::is_portable();
+        if portable {
+            startup = startup
+                .into_iter()
+                .enumerate()
+                .map(|(ix, row)| {
+                    if [0, 1, 5, 6].contains(&ix) {
+                        needs(false, row)
+                    } else {
+                        row
+                    }
+                })
+                .collect();
+        }
         // The installer made its own Start menu shortcut; Arke's would only duplicate it.
         if crate::update::installed_by_setup() {
             startup.remove(0);
             search::forget(&t!("settings.start_menu"));
         }
+        let mut startup_order = vec![3, 4, 5, 6, 7, 0, 1, 2];
+        if portable {
+            startup_order.insert(0, startup.len());
+            startup.push(
+                div()
+                    .px(theme::s_16())
+                    .py(theme::s_8())
+                    .text_size(theme::fs_12())
+                    .text_color(theme::text_subtle())
+                    .child(t!("settings.portable").to_string())
+                    .into_any_element(),
+            );
+        }
         search::page(SEARCH);
-        let search = search_page(s, cx);
+        let search = search_page(s, ui, cx);
         search::page(ABOUT);
         let route_focused = page.route_input.focus_handle(cx).is_focused(window);
         let update = super::update_page::update_card(
@@ -1954,8 +1995,11 @@ impl Workspace {
                 cx,
             ),
         ];
-        #[cfg(windows)]
-        about.push(super::uninstall_page::uninstall_card(cx));
+        // A portable copy has nothing to uninstall: deleting its folder removes it (#345).
+        if !portable {
+            #[cfg(windows)]
+            about.push(super::uninstall_page::uninstall_card(cx));
+        }
         // Theme and colors first (material is Windows 11 only); the last five are layout.
         // The groups' headings are noted too.
         search::page(APPEARANCE);
@@ -1991,7 +2035,7 @@ impl Workspace {
             ],
         );
         search::page(STARTUP);
-        let startup = regroup(startup, &[(None, &[3, 4, 5, 6, 7, 0, 1, 2])]);
+        let startup = regroup(startup, &[(None, &startup_order[..])]);
         search::page(ABOUT);
         let about = vec![about_header(), group(None, about)];
         search::page(CONTEXT_MENU);
@@ -4386,18 +4430,40 @@ const LARGE_NETWORK_INDEX: usize = 1_000_000;
 
 /// Settings › Search. The whole-PC switch comes first; everything else only matters while it is
 /// on, so it is dimmed and can't be clicked otherwise.
-fn search_page(s: &Settings, cx: &mut Context<Workspace>) -> Vec<AnyElement> {
+fn search_page(s: &Settings, ui: &Ui, cx: &mut Context<Workspace>) -> Vec<AnyElement> {
+    use crate::explorer::scope::Scope;
     let on = s.global_search;
     let main = group(
         None,
-        vec![card(
-            Icon::Search,
-            t!("settings.global_search"),
-            Some(t!("settings.global_search_desc")),
-            switch("global-search", on, |st| {
-                st.global_search = !st.global_search;
-            }),
-        )],
+        vec![
+            div()
+                .flex()
+                .flex_col()
+                .child(card(
+                    Icon::Search,
+                    t!("settings.global_search"),
+                    Some(t!("settings.global_search_desc")),
+                    switch("global-search", on, |st| {
+                        st.global_search = !st.global_search;
+                    }),
+                ))
+                // Where Ctrl+F searches (#513).
+                .child(sub_row(
+                    t!("settings.search_default"),
+                    choice(
+                        "search-default",
+                        &[
+                            (Scope::Here, Scope::Here.label()),
+                            (Scope::Subfolders, Scope::Subfolders.label()),
+                            (Scope::Computer, Scope::Computer.label()),
+                        ],
+                        s.search_default,
+                        |st, v| st.search_default = v,
+                        ui,
+                    ),
+                ))
+                .into_any_element(),
+        ],
     );
     let index = group(
         Some(t!("settings.search_index")),
@@ -4410,11 +4476,14 @@ fn search_page(s: &Settings, cx: &mut Context<Workspace>) -> Vec<AnyElement> {
                     st.search_skip_build_dirs = !st.search_skip_build_dirs;
                 }),
             ),
-            card(
-                Icon::Bolt,
-                t!("settings.service"),
-                Some(service_desc(cx)),
-                service_control(cx),
+            needs(
+                !crate::paths::is_portable(),
+                card(
+                    Icon::Bolt,
+                    t!("settings.service"),
+                    Some(service_desc(cx)),
+                    service_control(cx),
+                ),
             ),
         ],
     );

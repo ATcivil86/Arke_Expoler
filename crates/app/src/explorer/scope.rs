@@ -210,8 +210,10 @@ pub(super) fn panel_heading(
 /// Max "this PC" results (top matches by score).
 const MAX_COMPUTER_HITS: usize = 1_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Scope {
+    #[default]
     Here,
     Subfolders,
     Computer,
@@ -597,13 +599,14 @@ impl Explorer {
         let Some(text) = keys.key_char.as_deref().filter(|c| !c.trim().is_empty()) else {
             return;
         };
-        let query = format!("{}{text}", self.query);
-        let end = query.len();
+        // Onto the box's text, after its tokens (`search_tokens.rs`).
+        let typed = format!("{}{text}", self.filter_input.read(cx).text());
+        let end = typed.len();
         self.filter_input.update(cx, |input, cx| {
-            input.replace_text(query.clone(), cx);
+            input.replace_text(typed.clone(), cx);
             input.select_range(end..end, cx);
         });
-        self.query = query;
+        self.query = arke_core::index_query::join_conditions(&self.filter_terms, &typed);
         self.panel.menu = None;
         self.panel.strip_open = false;
         self.on_query_changed(cx);
@@ -991,7 +994,8 @@ impl Explorer {
     ) -> Option<AnyElement> {
         let scope = self.scope();
         let here = scope == Scope::Here;
-        if here && (!focused || self.query.is_empty()) {
+        // "This folder" shows while the box holds a query, so the box says where it filters.
+        if here && self.query.is_empty() {
             return None;
         }
         Some(
@@ -1063,7 +1067,6 @@ impl Explorer {
             .items_center()
             .justify_center()
             .gap(theme::s_6())
-            .rounded(theme::r_4())
             .border_1()
             .border_color(if at {
                 theme::signal_line()
@@ -1073,17 +1076,9 @@ impl Explorer {
             .cursor_pointer()
             .text_size(theme::fs_12())
             .whitespace_nowrap()
-            // Same segmented style as the view switcher: raised pill on a recessed track.
-            .when(on, |d| {
-                d.bg(theme::segment_thumb())
-                    .shadow(theme::elev_thumb())
-                    .text_color(theme::text())
-                    .font_weight(theme::FW_STRONG)
-            })
-            .when(!on, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-            })
+            // The shared segmented control: a rounded raised segment inset in the track.
+            .map(|d| crate::controls::segment(d, on, theme::text_muted()))
+            .when(on, |d| d.font_weight(theme::FW_STRONG))
             .child(
                 svg()
                     .path(scope.icon().path())
@@ -1188,14 +1183,9 @@ impl Explorer {
                     .gap(theme::s_8())
                     .child(panel_heading(t!("scope.section"), None))
                     .child(
-                        div()
+                        crate::controls::segmented_track()
                             .id("scope-group")
                             .a11y(gpui::Role::RadioGroup, t!("scope.section"))
-                            .p(theme::s_2())
-                            .flex()
-                            .gap(theme::s_2())
-                            .rounded(theme::r_8())
-                            .bg(theme::segment_track())
                             .children(segments),
                     )
                     .child(status),

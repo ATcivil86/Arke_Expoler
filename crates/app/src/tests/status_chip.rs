@@ -56,9 +56,9 @@ fn set_row(cx: &mut VisualTestContext, on: bool) {
 fn select(cx: &mut VisualTestContext, view: &Entity<Explorer>, names: &[&str]) {
     view.update(cx, |v, cx| {
         v.selection.clear();
-        for name in names {
-            v.selection.select_name(Arc::from(*name));
-        }
+        // `select_name` replaces the selection: several go in at once.
+        v.selection
+            .select_names(names.iter().map(|name| Arc::<str>::from(*name)));
         cx.notify();
     });
     settle(cx);

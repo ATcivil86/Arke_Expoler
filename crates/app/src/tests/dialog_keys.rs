@@ -56,10 +56,15 @@ fn space_confirms_the_permanent_delete_on_release(cx: &mut TestAppContext) {
     release(cx, "space");
     assert!(asking(&view, cx), "a release alone confirms nothing");
     assert!(shell.ops().is_empty());
+    assert!(!view.update(cx, |v, _| v.confirm_pressed_for_test()));
 
     cx.simulate_keystrokes("space");
     cx.run_until_parked();
     assert!(asking(&view, cx), "still asking while Space is down");
+    assert!(
+        view.update(cx, |v, _| v.confirm_pressed_for_test()),
+        "the button is drawn pressed while Space is down"
+    );
     assert!(shell.ops().is_empty(), "nothing is deleted on the press");
     assert!(!quick_look_open(&view, cx));
 

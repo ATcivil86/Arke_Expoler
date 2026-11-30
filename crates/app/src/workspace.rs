@@ -915,6 +915,25 @@ impl Workspace {
                 self.active = tab_ix;
                 self.open_home_fresh(false, false, window, cx);
             }
+            // Settings and the Recycle Bin were tabs of their own: they come back as such, in
+            // their place (#598).
+            match saved.page {
+                Some(crate::settings::SessionPage::Settings) => {
+                    self.active = tab_ix;
+                    self.show_settings(window, cx);
+                }
+                Some(crate::settings::SessionPage::Recycle) => {
+                    self.active = tab_ix;
+                    self.show_recycle(true, window, cx);
+                    let view = self.active_view().clone();
+                    if view.update(cx, |e, _| {
+                        e.enter_page(arke_core::NavPage::RecycleBin, true)
+                    }) {
+                        self.note_navigation(view.entity_id(), cx);
+                    }
+                }
+                None => {}
+            }
         }
         ids
     }
@@ -1097,7 +1116,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Pane {
         let services = self.services.clone();
-        let view = cx.new(|cx| Explorer::new(services, path, bench, started_at, window, cx));
+        // The sidebar and Home draw the active tab's places: a new tab starts with the ones
+        // already known, not an empty list that shows for the frames until its own load ends
+        // (#588).
+        let known = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.panes.get(tab.active_pane))
+            .map(|pane| Arc::clone(&pane.view.read(cx).places));
+        let view = cx.new(|cx| {
+            let mut explorer = Explorer::new(services, path, bench, started_at, window, cx);
+            if let Some(known) = known {
+                explorer.places = known;
+            }
+            explorer
+        });
         let events = cx.subscribe_in(&view, window, Self::on_explorer_event);
         // Tab titles and the sidebar follow the current folder.
         let observe = cx.observe(&view, |_, _, cx| cx.notify());
@@ -2114,6 +2147,17 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The global hotkey (#293): the active pane's search box, set to "Search this PC", with the
+    /// text it has.
+    pub(crate) fn focus_computer_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_shown_page();
+        let view = self.active_view().clone();
+        view.update(cx, |e, cx| {
+            e.focus_computer_search(&crate::explorer::FocusComputerSearch, window, cx);
+        });
+        cx.notify();
+    }
+
     /// The active tab is pinned and `path` isn't its folder (a pinned tab whose folder failed to
     /// open can go elsewhere in place, see [`Explorer::keeps_folder`]).
     pub(super) fn active_pinned_elsewhere(&self, path: &Path, cx: &App) -> bool {
@@ -2126,9 +2170,17 @@ impl Workspace {
                 .is_none_or(|here| !crate::explorer::same_folder(here, path))
     }
 
-    fn open_in_background(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Middle click on a folder in the sidebar: a new tab in the background, in front with Ctrl
+    /// (#591).
+    fn open_middle_clicked(
+        &mut self,
+        path: PathBuf,
+        modifiers: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let at = self.active + 1;
-        self.open_folder_tab(path, at, false, window, cx);
+        self.open_folder_tab(path, at, modifiers.control, window, cx);
     }
 
     /// A click on a folder in the sidebar: opens it here, or with Ctrl in a new tab, in the

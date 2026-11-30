@@ -57,6 +57,7 @@ mod preview;
 pub(crate) mod scope;
 mod search;
 pub(crate) mod search_select;
+mod search_tokens;
 mod selection_totals;
 mod shelf_ops;
 pub(crate) mod similar;
@@ -74,7 +75,7 @@ mod viewopts;
 pub(crate) use dnd::{
     DragPreview, DraggedFiles, DraggingOutside, PendingDragOut, RightDrag, ShelfDrag, accepts_drop,
     clear_drop_hover, drop_external_into, drop_into, end_list_drag, hold_temp_drop,
-    list_drag_ended, new_drop_folder, report_drop_target, stop_drag,
+    list_drag_ended, new_drop_folder, report_drop_target, report_external_target, stop_drag,
 };
 #[cfg(test)]
 pub(crate) use dnd::{ListDragStart, drop_hover_for_test};
@@ -365,6 +366,11 @@ pub(crate) enum AppEvent {
     PreviewCreated {
         generation: u64,
         created: std::time::SystemTime,
+    },
+    /// A previewed video's or audio file's details (frame size, length, bitrate).
+    PreviewMedia {
+        generation: u64,
+        details: arke_core::media_info::MediaDetails,
     },
     /// High-resolution image for Quick Look's actual-size mode.
     ZoomImage {
@@ -811,8 +817,12 @@ pub(crate) struct Explorer {
     /// The keyboard in the row's flyouts, Sort and View options.
     flyout: toolbar::FlyoutKeys,
     filter_input: Entity<TextInput>,
-    /// Filter box text, excluding uncommitted IME composition.
+    /// What the search box holds: its tokens, then its text (without an uncommitted IME
+    /// composition).
     pub(crate) query: String,
+    /// The conditions shown as tokens in the search box (Type, Size, Date terms,
+    /// `search_tokens.rs`); the box's text input holds the rest of the query.
+    filter_terms: Vec<String>,
     /// The query's result over this folder and the filter computing it (`filters.rs` keeps
     /// it).
     filter: filters::ListFilter,
@@ -905,6 +915,9 @@ pub(crate) struct Explorer {
     pub(crate) ring: std::rc::Rc<op_view::RingState>,
     /// Error banner button (server unreachable: retry; login needed: log in).
     pub(crate) error_action: Option<ErrorAction>,
+    /// The full list of failed items behind an operation's error toast, with the toast's text it
+    /// belongs to (it only shows while that text does, #575).
+    pub(crate) error_failures: Option<(String, crate::shell::FailureList)>,
     /// Showing the last cached contents of a network folder (fresh listing pending, or the server
     /// is unreachable).
     pub(crate) showing_cached: bool,
@@ -1136,6 +1149,7 @@ impl Explorer {
             flyout: toolbar::FlyoutKeys::new(cx.focus_handle()),
             filter_input,
             query: String::new(),
+            filter_terms: Vec::new(),
             filter: filters::ListFilter::default(),
             panel: scope::SearchPanel::new(cx.focus_handle()),
             search_pick: search_select::SearchPick::default(),
@@ -1185,6 +1199,7 @@ impl Explorer {
             hscrollbar_drag: crate::scrollbar::ScrollbarDrag::default(),
             ring: std::rc::Rc::default(),
             error_action: None,
+            error_failures: None,
             showing_cached: false,
             retry_token: 0,
             last_timing: None,
@@ -2114,6 +2129,10 @@ impl Explorer {
                 generation,
                 created,
             } => self.handle_preview_created(generation, created, cx),
+            AppEvent::PreviewMedia {
+                generation,
+                details,
+            } => self.handle_preview_media(generation, details, cx),
             AppEvent::ZoomImage { generation, image } => {
                 self.handle_zoom_image(generation, image, cx);
             }
@@ -2779,7 +2798,8 @@ impl Explorer {
     ) {
         match event {
             InputEvent::Changed => {
-                let query = self.filter_input.read(cx).committed_text();
+                self.take_typed_conditions(cx);
+                let query = self.box_query(cx);
                 if query != self.query {
                     self.query = query;
                     self.panel.strip_open = false;
@@ -2841,6 +2861,7 @@ impl Explorer {
                 .update(cx, |input, cx| input.set_text("", cx));
         }
         self.query.clear();
+        self.filter_terms.clear();
         self.set_search_mode(false, cx);
         self.ensure_filtered(cx);
     }
@@ -2874,6 +2895,11 @@ impl Explorer {
             .is_focused(window);
         if in_box && self.scope() != scope::Scope::Here {
             self.set_scope(scope::Scope::Here, cx);
+        } else if !in_box && self.scope() == scope::Scope::Here {
+            // Opening the box: where the setting says to search (#513). A search already
+            // running stays where it is.
+            let wanted = SettingsStore::global(cx).read(cx).settings.search_default;
+            self.set_scope(wanted, cx);
         }
         self.focus_filter_input(window, cx);
     }
@@ -2911,6 +2937,11 @@ impl Explorer {
         };
         self.set_scope(next, cx);
         self.focus_filter_input(window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focus_list_for_test(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.list_focus, cx);
     }
 
     #[cfg(test)]
@@ -3757,12 +3788,10 @@ impl Explorer {
         }
     }
 
-    fn on_row_middle_down(&mut self, ix: usize, cx: &mut Context<Self>) {
+    /// Middle click on a folder: a new tab in the background, in front with Ctrl (#591).
+    fn on_row_middle_down(&mut self, ix: usize, activate: bool, cx: &mut Context<Self>) {
         if let Some((path, true)) = self.path_at(ix) {
-            cx.emit(ExplorerEvent::OpenInNewTab {
-                path,
-                activate: false,
-            });
+            cx.emit(ExplorerEvent::OpenInNewTab { path, activate });
         }
     }
 

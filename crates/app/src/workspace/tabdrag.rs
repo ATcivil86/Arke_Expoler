@@ -420,10 +420,14 @@ impl Workspace {
         row: gpui::Stateful<gpui::Div>,
     ) -> gpui::Stateful<gpui::Div> {
         let (check, hovered, external) = (dest.clone(), dest.clone(), dest.clone());
+        let hovered_external = dest.clone();
         let view = self.tabs[ix].view().downgrade();
         row.can_drop(move |value, _, cx| crate::explorer::accepts_drop(value, &check, cx))
             .on_drag_move(move |e: &DragMoveEvent<DraggedFiles>, _, cx| {
                 crate::explorer::report_drop_target(&hovered, e, cx);
+            })
+            .on_drag_move(move |e: &DragMoveEvent<ExternalPaths>, window, cx| {
+                crate::explorer::report_external_target(&hovered_external, e, window, cx);
             })
             .drag_over::<DraggedFiles>(|s, _, _, _| s.bg(theme::signal_wash()))
             .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(theme::signal_wash()))

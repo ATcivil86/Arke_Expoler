@@ -746,6 +746,22 @@ filter.remove_named:
   es: Quitar filtro %{name}
   pt-BR: Remover filtro %{name}
   ja: フィルター %{name} を削除
+filter.conditions_one:
+  en: "1 filter"
+  zh-TW: "%{count} 個篩選"
+  zh-CN: "%{count} 个筛选"
+  de: "1 Filter"
+  es: "1 filtro"
+  pt-BR: "1 filtro"
+  ja: "フィルター %{count} 個"
+filter.conditions_other:
+  en: "%{count} filters"
+  zh-TW: "%{count} 個篩選"
+  zh-CN: "%{count} 个筛选"
+  de: "%{count} Filter"
+  es: "%{count} filtros"
+  pt-BR: "%{count} filtros"
+  ja: "フィルター %{count} 個"
 
 # ─── Context bar
 ctx.paste:
@@ -2405,13 +2421,13 @@ update.route_desc:
   pt-BR: Só para atualizações. Vazio usa o GitHub diretamente
   ja: 更新にだけ使います。空欄なら GitHub に直接接続します
 update.route_placeholder:
-  en: "https://mirror.example.com/ or 127.0.0.1:7890"
-  zh-TW: "https://mirror.example.com/ 或 127.0.0.1:7890"
-  zh-CN: "https://mirror.example.com/ 或 127.0.0.1:7890"
-  de: "https://mirror.example.com/ oder 127.0.0.1:7890"
-  es: "https://mirror.example.com/ o 127.0.0.1:7890"
-  pt-BR: "https://mirror.example.com/ ou 127.0.0.1:7890"
-  ja: "https://mirror.example.com/ または 127.0.0.1:7890"
+  en: "https://mirror/ or host:port"
+  zh-TW: "https://鏡像/ 或 主機:埠"
+  zh-CN: "https://镜像/ 或 主机:端口"
+  de: "https://mirror/ oder Host:Port"
+  es: "https://espejo/ o host:puerto"
+  pt-BR: "https://espelho/ ou host:porta"
+  ja: "https://ミラー/ または ホスト:ポート"
 update.route_not_https:
   en: "Use an https:// address, or a proxy as host:port"
   zh-TW: "請用 https:// 開頭的網址，或「主機:埠」格式的代理"
@@ -2924,6 +2940,14 @@ settings.last_tab_home:
   es: Abrir Inicio
   pt-BR: Abrir a Página Inicial
   ja: ホームを開く
+settings.portable:
+  en: "Portable mode: everything stays in the data folder next to arke.exe, so the options that would write to Windows (Start menu, startup, folder handling, the search service) are off."
+  zh-TW: "可攜模式：所有檔案都放在 arke.exe 旁的 data 資料夾，所以會寫入 Windows 的選項（開始功能表、開機啟動、資料夾接管、搜尋服務）都已關閉。"
+  zh-CN: "便携模式：所有文件都放在 arke.exe 旁的 data 文件夹，所以会写入 Windows 的选项（开始菜单、开机启动、文件夹接管、搜索服务）都已关闭。"
+  de: "Portabler Modus: Alles bleibt im Ordner data neben arke.exe, daher sind die Optionen, die in Windows schreiben würden (Startmenü, Autostart, Ordnerübernahme, Suchdienst), aus."
+  es: "Modo portátil: todo queda en la carpeta data junto a arke.exe, así que las opciones que escribirían en Windows (menú Inicio, inicio automático, gestión de carpetas, servicio de búsqueda) están desactivadas."
+  pt-BR: "Modo portátil: tudo fica na pasta data ao lado do arke.exe, então as opções que gravariam no Windows (menu Iniciar, inicialização, tratamento de pastas, serviço de pesquisa) estão desativadas."
+  ja: "ポータブルモード: すべてのファイルは arke.exe の隣の data フォルダーに保存されるため、Windows に書き込む設定（スタートメニュー、自動起動、フォルダーの引き継ぎ、検索サービス）はオフです。"
 settings.sidebar_peek:
   en: Open the collapsed sidebar when the pointer rests on it
   zh-TW: 收起的側邊欄在滑鼠停住時展開
@@ -3276,6 +3300,14 @@ settings.search_ranking:
   es: Resultados
   pt-BR: Resultados
   ja: 結果
+settings.search_default:
+  en: Ctrl+F searches
+  zh-TW: Ctrl+F 搜尋範圍
+  zh-CN: Ctrl+F 搜索范围
+  de: Strg+F durchsucht
+  es: Ctrl+F busca en
+  pt-BR: Ctrl+F pesquisa em
+  ja: Ctrl+F の検索範囲
 settings.search_history:
   en: "Put what you open first"
   zh-TW: "常用的排前面"
@@ -7524,6 +7556,22 @@ preview.dimensions:
   es: Dimensiones
   pt-BR: Dimensões
   ja: サイズ
+preview.duration:
+  en: Length
+  zh-TW: 長度
+  zh-CN: 时长
+  de: Länge
+  es: Duración
+  pt-BR: Duração
+  ja: 長さ
+preview.bitrate:
+  en: Bit rate
+  zh-TW: 位元速率
+  zh-CN: 比特率
+  de: Bitrate
+  es: Velocidad de bits
+  pt-BR: Taxa de bits
+  ja: ビット レート
 preview.nothing_selected:
   en: Select an item to preview it
   zh-TW: "選取要預覽的項目"
@@ -7697,6 +7745,22 @@ toast.retry:
   es: Reintentar
   pt-BR: Tentar novamente
   ja: 再試行
+toast.failures_show:
+  en: "Show all %{count}"
+  zh-TW: "顯示全部 %{count} 項"
+  zh-CN: "显示全部 %{count} 项"
+  de: "Alle %{count} anzeigen"
+  es: "Mostrar los %{count}"
+  pt-BR: "Mostrar todos (%{count})"
+  ja: "%{count} 件すべて表示"
+toast.failures_hide:
+  en: Hide list
+  zh-TW: 收合清單
+  zh-CN: 收起列表
+  de: Liste ausblenden
+  es: Ocultar lista
+  pt-BR: Ocultar lista
+  ja: 一覧を閉じる
 toast.open_default:
   en: Open with default app
   zh-TW: 用預設應用程式開啟
@@ -10103,6 +10167,30 @@ shortcuts.taken:
   es: "%{key} ya lo usa %{command}"
   pt-BR: "%{key} já é usado por %{command}"
   ja: "%{key} は既に %{command} に使われています"
+shortcuts.global:
+  en: Works in any program
+  zh-TW: 在任何程式裡都有效
+  zh-CN: 在任何程序里都有效
+  de: Funktioniert in jedem Programm
+  es: Funciona en cualquier programa
+  pt-BR: Funciona em qualquer programa
+  ja: どのプログラムでも使えます
+shortcuts.global_taken:
+  en: "%{key} is already used by another program"
+  zh-TW: "%{key} 已被其他程式使用"
+  zh-CN: "%{key} 已被其他程序使用"
+  de: "%{key} wird bereits von einem anderen Programm verwendet"
+  es: "%{key} ya lo usa otro programa"
+  pt-BR: "%{key} já é usado por outro programa"
+  ja: "%{key} は他のプログラムで使われています"
+shortcuts.global_failed:
+  en: "%{key} can't be used in every program"
+  zh-TW: "%{key} 無法用在所有程式"
+  zh-CN: "%{key} 无法用在所有程序"
+  de: "%{key} kann nicht in jedem Programm verwendet werden"
+  es: "%{key} no se puede usar en todos los programas"
+  pt-BR: "%{key} não pode ser usada em todos os programas"
+  ja: "%{key} はすべてのプログラムでは使えません"
 shortcuts.swap:
   en: Swap
   zh-TW: 互換
@@ -10319,6 +10407,14 @@ cmd.focus_computer_search:
   es: Buscar en este equipo
   pt-BR: Pesquisar neste computador
   ja: PC を検索
+cmd.global_search:
+  en: Bring Arke forward and search this PC
+  zh-TW: 叫出 Arke 並搜尋這台電腦
+  zh-CN: 调出 Arke 并搜索这台电脑
+  de: Arke nach vorn holen und diesen PC durchsuchen
+  es: Traer Arke al frente y buscar en este equipo
+  pt-BR: Trazer o Arke para a frente e pesquisar neste computador
+  ja: Arke を前面に出して PC を検索
 cmd.refresh:
   en: Refresh
   zh-TW: 重新整理

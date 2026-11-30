@@ -1,7 +1,8 @@
 //! The title row and the pane rows: the search box sits centered in the window's title row and
 //! searches the active pane (each pane keeps its own query); every pane's first row holds Up, its
-//! path bar, its filter chip, the folder's or the selection's buttons, and the view buttons. The
-//! item count and the selection's summary are in the status chip (`tests/status_chip.rs`).
+//! path bar, the folder's or the selection's buttons, and the view buttons; what a pane is
+//! filtered by is the search box's (its tokens and scope). The item count and the selection's
+//! summary are in the status chip (`tests/status_chip.rs`).
 
 use std::sync::Arc;
 
@@ -193,8 +194,9 @@ fn splitting_the_tab_does_not_move_the_title_row(cx: &mut TestAppContext) {
     assert_eq!(bounds(cx, "filter-box"), search);
 }
 
-/// Each pane keeps its own query; the search box shows the active pane's. A filtered pane shows
-/// its query as a chip, which brings it back to the search box.
+/// Each pane keeps its own query; the search box shows the active pane's. A filtered pane beside
+/// the active one says its query after its path (#216), which brings it back to the search box;
+/// the pane row has no chip of its own.
 #[gpui::test]
 fn each_pane_keeps_its_own_filter(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_deep(cx, 1600.);
@@ -226,19 +228,28 @@ fn each_pane_keeps_its_own_filter(cx: &mut TestAppContext) {
     assert!(right.update(cx, |v, _| v.query.is_empty()));
     assert_eq!(left.update(cx, |v, _| v.query.clone()), "qu");
 
-    // The left pane's chip: activates it and puts its query back in the search box.
-    let chip = bounds(cx, "filter-chip").center();
-    press(cx, chip);
+    // The left pane's tag: activates it and puts its query back in the search box.
+    assert!(
+        cx.debug_bounds("filter-chip").is_none(),
+        "no chip in the pane row"
+    );
+    let tag = bounds(cx, "path-filter-tag").center();
+    press(cx, tag);
+    settle(cx);
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0);
     assert!(searching(cx, &left));
+    assert!(
+        cx.debug_bounds("path-filter-tag").is_none(),
+        "the active pane's query is the box's"
+    );
 
-    // × on the chip clears that pane's filter.
-    left.update_in(cx, Explorer::cancel_path_edit);
+    // × on the tag (the left pane inactive again) clears that pane's filter.
+    right.update(cx, |_, cx| cx.emit(ExplorerEvent::Activated));
     settle(cx);
-    let clear = bounds(cx, "filter-chip-clear").center();
+    let clear = bounds(cx, "path-filter-tag-clear").center();
     press(cx, clear);
     assert!(left.update(cx, |v, _| v.query.is_empty()));
-    assert!(cx.debug_bounds("filter-chip").is_none());
+    assert!(cx.debug_bounds("path-filter-tag").is_none());
 }
 
 #[gpui::test]
@@ -298,8 +309,8 @@ fn a_press_outside_the_path_input_ends_editing(cx: &mut TestAppContext) {
     assert!(editing(cx));
 }
 
-/// The filter chip says what the pane is filtered by (its tooltip has all of it); the pane row
-/// carries no second description of the query, which would squeeze the path bar.
+/// The search box says what the pane is filtered by: the pane row carries no chip or other
+/// description of the query, so the path bar keeps its room.
 #[gpui::test]
 fn the_pane_row_has_no_query_description(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1000.);
@@ -314,12 +325,110 @@ fn the_pane_row_has_no_query_description(cx: &mut TestAppContext) {
     );
     view.update_in(cx, Explorer::cancel_path_edit);
     settle(cx);
-    assert!(cx.debug_bounds("filter-chip").is_some());
+    assert!(cx.debug_bounds("filter-chip").is_none());
+    assert!(
+        cx.debug_bounds("path-filter-tag").is_none(),
+        "unsplit: the box says it"
+    );
     let after = bounds(cx, "path-bar").size.width;
     assert!(
-        after >= before - px(200.),
-        "the path bar only gives way to the chip: {before:?} -> {after:?}"
+        near(after, before, 1.),
+        "the path bar keeps its room: {before:?} -> {after:?}"
     );
+}
+
+/// The filters set from the panel are tokens in the search box, before the text typed: a term
+/// typed by hand becomes one when a space ends it, Backspace at the start of the text removes the
+/// last one, × removes one, Esc clears the box. The query stays one text.
+#[gpui::test]
+fn conditions_are_tokens_in_the_search_box(cx: &mut TestAppContext) {
+    use arke_core::index_query::Facet;
+    let (_ws, view, cx) = open_deep(cx, 1600.);
+    let query = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.query.clone());
+    let terms = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.filter_terms_for_test());
+    let input = view.update(cx, |v, _| v.filter_input_for_test());
+    let typed = |cx: &mut VisualTestContext| input.update(cx, |i, _| i.text().to_owned());
+    cx.dispatch_action(FocusFilter);
+    settle(cx);
+
+    view.update_in(cx, |v, window, cx| {
+        v.set_facet(Facet::Type, Some("type:image"), window, cx);
+    });
+    settle(cx);
+    assert_eq!(query(cx), "type:image");
+    assert_eq!(terms(cx), ["type:image"]);
+    assert_eq!(typed(cx), "", "the term is a token, not text");
+    assert!(cx.debug_bounds("filter-token-0").is_some());
+    assert!(
+        cx.debug_bounds("filter-chip").is_none(),
+        "nothing in the pane row"
+    );
+
+    cx.simulate_input("qu");
+    assert_eq!(query(cx), "type:image qu");
+    cx.simulate_keystrokes("backspace backspace");
+    assert_eq!(query(cx), "type:image", "Backspace edits the text first");
+    cx.simulate_keystrokes("backspace");
+    assert!(terms(cx).is_empty(), "then takes the last token");
+    assert_eq!(query(cx), "");
+
+    // Typed by hand: a token once a space ends it; the text goes on after it.
+    cx.simulate_input("ext:txt ");
+    assert_eq!(terms(cx), ["ext:txt"]);
+    assert_eq!(typed(cx), "");
+    cx.simulate_input("me");
+    assert_eq!(query(cx), "ext:txt me");
+    settle(cx);
+    let remove = bounds(cx, "filter-token-remove-0").center();
+    press(cx, remove);
+    assert!(terms(cx).is_empty());
+    assert_eq!(query(cx), "me");
+
+    // Esc clears the text and the tokens.
+    view.update_in(cx, |v, window, cx| {
+        v.set_facet(Facet::Size, Some("size:>1mb"), window, cx);
+    });
+    assert_eq!(query(cx), "size:>1mb me");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(query(cx), "");
+    assert!(terms(cx).is_empty());
+}
+
+/// A box too narrow for every token shows one counting them, and its × removes them all; a wide
+/// one shows each.
+#[gpui::test]
+fn conditions_collapse_to_a_count_in_a_narrow_box(cx: &mut TestAppContext) {
+    use arke_core::index_query::Facet;
+    for (width, counted) in [(1600., false), (700., true)] {
+        let (_ws, view, cx) = open_deep(cx, width);
+        cx.dispatch_action(FocusFilter);
+        view.update_in(cx, |v, window, cx| {
+            v.set_facet(Facet::Type, Some("type:image"), window, cx);
+            v.set_facet(Facet::Size, Some("size:>1mb"), window, cx);
+            v.set_facet(Facet::Date, Some("dm:thisweek"), window, cx);
+        });
+        settle(cx);
+        assert_eq!(
+            cx.debug_bounds("filter-token-count").is_some(),
+            counted,
+            "{width}: counted"
+        );
+        assert_eq!(
+            cx.debug_bounds("filter-token-2").is_some(),
+            !counted,
+            "{width}: each token"
+        );
+        let search = bounds(cx, "filter-box");
+        assert!(
+            search.right() <= bounds(cx, "title-row").right(),
+            "{width}: the box stays in the title row"
+        );
+        if counted {
+            let remove = bounds(cx, "filter-token-count-remove").center();
+            press(cx, remove);
+            assert!(view.update(cx, |v, _| v.query.is_empty()));
+        }
+    }
 }
 
 /// Split view: only the active pane has the accent edge, as a thin outline over the paper (never

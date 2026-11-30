@@ -1253,6 +1253,26 @@ impl Shell for RemoteShell {
         }
         self.inner.video_thumbnail(path, max_side)
     }
+    fn media_details(
+        &self,
+        path: &Path,
+    ) -> Result<Option<arke_core::media_info::MediaDetails>, ShellError> {
+        if remote(path).is_some() {
+            return Ok(None);
+        }
+        self.inner.media_details(path)
+    }
+    fn icon_resource(
+        &self,
+        path: &Path,
+        index: i32,
+        px: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        if remote(path).is_some() {
+            return None;
+        }
+        self.inner.icon_resource(path, index, px)
+    }
     fn shell_menu(
         &self,
         paths: &[PathBuf],
@@ -1494,6 +1514,18 @@ impl Shell for RemoteShell {
             return Err(ShellError::NotOnRemote);
         }
         self.inner.render_pdf(path, page, max)
+    }
+    fn pdf_thumbnail(
+        &self,
+        path: &Path,
+        max_side: u32,
+    ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError> {
+        if remote(path).is_some() {
+            return Ok(None);
+        }
+        // The local shell renders it in the thumbnail host; the trait's default would render it
+        // in this process.
+        self.inner.pdf_thumbnail(path, max_side)
     }
     fn cloud_scan(&self, dir: &Path, items: &[Arc<str>]) -> CloudScan {
         if remote(dir).is_some() {

@@ -251,8 +251,9 @@ fn route_row(
     text: &str,
     (input, focused): (&gpui::Entity<crate::text_input::TextInput>, bool),
 ) -> AnyElement {
+    // Grows with the row, so the placeholder shows whole; never narrower than an address.
     let field = div()
-        .w(theme::scaled_px(240.))
+        .w_full()
         .h(theme::h_ctl())
         .px(theme::s_8())
         .flex()
@@ -297,7 +298,13 @@ fn route_row(
                         .child(desc),
                 ),
         )
-        .child(div().flex_none().child(field))
+        .child(
+            div()
+                .flex_1()
+                .min_w(theme::scaled_px(240.))
+                .max_w(theme::scaled_px(420.))
+                .child(field),
+        )
         .when(a11y, |d| d.child(crate::a11y::end_label_scope()))
         .into_any_element()
 }

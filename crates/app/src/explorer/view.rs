@@ -99,7 +99,8 @@ impl Explorer {
     // ───────────────────────── Top bar (on the frame) ─────────────────────────
 
     /// The search box at `width` (see [`super::top_bar`]). At the width of a button it shows only
-    /// its magnifier until clicked (or Ctrl+F).
+    /// its magnifier until clicked (or Ctrl+F). Its conditions are tokens before the text, counted
+    /// in one when the box is too narrow for them (`search_tokens.rs`).
     pub(super) fn render_filter_box(
         &mut self,
         state: layout::SearchBox,
@@ -113,11 +114,28 @@ impl Explorer {
         // Not in use but holding text: it shows from its start and ends in "…"; the tooltip has
         // all of it.
         let summary = !focused && !collapsed && !self.query.is_empty();
+        // The text after the tokens.
+        let typed = SharedString::from(self.filter_input.read(cx).text().to_owned());
+        let counted = !self.filter_terms.is_empty()
+            && !self.tokens_fit(width, self.search_chrome_width(window), window, cx);
+        let tokens = if collapsed {
+            None
+        } else {
+            self.render_tokens(counted, cx)
+        };
         let filter_box = div()
             .id("filter-box")
             .debug_selector(|| "filter-box".to_owned())
             .key_context("FilterBar")
             .on_action(cx.listener(Self::filter_to_list))
+            // Backspace at the start of the text takes the last token.
+            .capture_action(
+                cx.listener(|this, _: &crate::text_input::Backspace, _, cx| {
+                    if this.backspace_into_tokens(cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
             .w_full()
             .map(|d| Self::search_box_presses(d, collapsed, summary, cx))
             .overflow_hidden()
@@ -158,6 +176,7 @@ impl Explorer {
                         theme::text_subtle()
                     }),
             )
+            .children(tokens)
             // Clip overflowing text so it doesn't draw under the scope chip.
             .when(!collapsed, |d| {
                 d.child(
@@ -170,7 +189,7 @@ impl Explorer {
                                 .truncate()
                                 .text_color(theme::text())
                                 .child(self.search_summary_measure())
-                                .child(SharedString::from(self.query.clone()))
+                                .child(typed)
                         })
                         .when(!summary, |d| d.child(self.filter_input.clone())),
                 )
@@ -339,17 +358,12 @@ impl Explorer {
 
     /// Details, Icons and Columns, with the view options flyout's chevron at the end.
     fn render_view_switcher(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        // The shared segmented control, as the search scope strip: a recessed track with the
+        // current view raised in it.
+        crate::controls::segmented_track()
             .debug_selector(|| "view-switcher".to_owned())
-            .flex()
             .flex_none()
             .items_center()
-            .gap(theme::s_2())
-            .p(theme::s_2())
-            .rounded(theme::r_8())
-            // Same segmented style as the search scope strip: a recessed track with the current
-            // view as a raised pill.
-            .bg(theme::segment_track())
             .child(segment(
                 "view-details",
                 Icon::ViewList,
@@ -1026,6 +1040,12 @@ impl Explorer {
                         super::report_drop_target(&dir, e, cx);
                     }
                 })
+                .on_drag_move({
+                    let dir = dir.clone();
+                    move |e: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
+                        super::report_external_target(&dir, e, window, cx);
+                    }
+                })
                 .on_drop(move |dragged: &DraggedFiles, window, cx| {
                     drop_into(dragged, dir.clone(), window, cx);
                 })
@@ -1041,8 +1061,8 @@ impl Explorer {
             )
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    this.on_row_middle_down(ix, cx);
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.on_row_middle_down(ix, event.modifiers.control, cx);
                 }),
             )
             .on_mouse_down(
@@ -1362,6 +1382,11 @@ impl Explorer {
                             .filter(|(name, _)| *name == entry.name)
                             .map(|(_, rename)| rename.clone());
                         let image = images.get(k).cloned().flatten();
+                        // A video's frame wears a play mark, so it isn't taken for a photo (#481).
+                        let play = image
+                            .as_deref()
+                            .filter(|_| !shares && file_kind(entry) == FileKind::Video)
+                            .and_then(|frame| video_badge(frame, tile.image));
                         let label = self.tile_label(ix, entry, rename_input, cx);
                         // Folder compare badge in the tile's top-right
                         let badge = super::compare::compare_badge(self.compare_mark(&entry.name))
@@ -1401,6 +1426,7 @@ impl Explorer {
                             .when(cut.get(k).copied().unwrap_or(false), |d| d.opacity(0.5))
                             .child(
                                 div()
+                                    .relative()
                                     .size(tile.image)
                                     .flex_none()
                                     .flex()
@@ -1408,7 +1434,8 @@ impl Explorer {
                                     .justify_center()
                                     .child(listed_visual(
                                         shares, entry, image, tile.image, tile.icon,
-                                    )),
+                                    ))
+                                    .children(play),
                             )
                             .child(label)
                             .into_any_element()
@@ -2228,6 +2255,10 @@ impl Explorer {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each toast and its actions, in order"
+    )]
     fn render_toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mut toasts: Vec<AnyElement> = Vec::new();
         let view = cx.entity_id();
@@ -2295,6 +2326,29 @@ impl Explorer {
                     }));
                 (label, listener)
             });
+            // The summary's full list: the names and reasons of every item that failed.
+            let failures = self
+                .error_failures
+                .as_ref()
+                .filter(|(text, _)| text == error)
+                .map(|(_, list)| list);
+            let details: Option<(_, Listener)> = failures.map(|list| {
+                let label = if list.open {
+                    t!("toast.failures_hide")
+                } else {
+                    t!("toast.failures_show", count = list.lines.len())
+                };
+                let listener: Listener = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if let Some((_, list)) = this.error_failures.as_mut() {
+                        list.open = !list.open;
+                    }
+                    cx.notify();
+                }));
+                (label, listener)
+            });
+            if let Some(list) = failures.filter(|list| list.open) {
+                toasts.push(failure_list_card(&list.lines));
+            }
             // Errors stay until dismissed (or the folder changes), so they can always be closed.
             let close: Listener = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.error = None;
@@ -2307,8 +2361,9 @@ impl Explorer {
                 error.clone(),
                 Tone::Danger,
                 Progress::None,
-                action
+                details
                     .into_iter()
+                    .chain(action)
                     .chain(std::iter::once((t!("toast.close"), close)))
                     .collect(),
             ));
@@ -2469,6 +2524,27 @@ fn toast(
         0.,
         crate::motion::NUDGE,
     )
+}
+
+/// Every item an error summarized, name and reason each, scrolling when there are many (#575).
+fn failure_list_card(lines: &std::sync::Arc<[String]>) -> AnyElement {
+    div()
+        .id("toast-failures")
+        .debug_selector(|| "toast-failures".to_owned())
+        .max_h(crate::theme::scaled_px(220.))
+        .overflow_y_scroll()
+        .px(theme::s_16())
+        .py(theme::s_8())
+        .flex()
+        .flex_col()
+        .gap(theme::s_4())
+        .rounded(theme::r_12())
+        .bg(theme::overlay())
+        .shadow(theme::elev_float())
+        .text_size(theme::fs_12())
+        .text_color(theme::text_muted())
+        .children(lines.iter().map(|line| div().child(line.clone())))
+        .into_any_element()
 }
 
 fn toast_body(
@@ -3048,8 +3124,12 @@ fn accept_drops_into(
     let target = cx.entity();
     let external = here.clone();
     let hovered = here.clone();
+    let hovered_external = here.clone();
     d.on_drag_move(move |e: &gpui::DragMoveEvent<DraggedFiles>, _, cx| {
         super::report_drop_target(&hovered, e, cx);
+    })
+    .on_drag_move(move |e: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
+        super::report_external_target(&hovered_external, e, window, cx);
     })
     .on_drop(move |dragged: &DraggedFiles, window, cx| {
         drop_into(dragged, here.clone(), window, cx);
@@ -3196,12 +3276,8 @@ fn segment(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(theme::r_4())
         .cursor_pointer()
-        .when(active, |d| {
-            d.bg(theme::segment_thumb()).shadow(theme::elev_thumb())
-        })
-        .when(!active, |d| d.hover(|s| s.bg(theme::wash())))
+        .map(|d| crate::controls::segment(d, active, theme::text_subtle()))
         .toolbar_button(id, on_click)
         .child(
             svg()
@@ -3528,6 +3604,50 @@ pub(crate) fn listed_visual(
         return crate::assets::tinted(Icon::NetDrive, icon_size, theme::text_muted());
     }
     entry_visual(entry, image, image_size, icon_size)
+}
+
+/// The play mark on a video's frame in the icons view (#481): a small round badge in the
+/// picture's bottom-right corner, on the overlay surface like the app's other badges. `frame` is
+/// drawn contained in a `side` square, so the mark sits on the picture, not on the space beside
+/// it. `None` for an image drawn as an icon (see `plain_visual`), and on tiles smaller than
+/// large icons.
+fn video_badge(frame: &RenderImage, side: Pixels) -> Option<AnyElement> {
+    let frame_size = frame.size(0);
+    let (w, h) = (frame_size.width.0 as f32, frame_size.height.0 as f32);
+    // Small and medium icons have no room for it beside the picture's own content.
+    if frame_size.width.0 <= 64 || h <= 0. || side < theme::scaled_px(72.) {
+        return None;
+    }
+    let side_px = f32::from(side);
+    // The empty bands beside a contained picture.
+    let (band_x, band_y) = if w >= h {
+        (0., (side_px - side_px * h / w) / 2.)
+    } else {
+        ((side_px - side_px * w / h) / 2., 0.)
+    };
+    let mark = (side * 0.14).max(theme::s_16()).min(theme::s_24());
+    let inset = theme::s_4();
+    Some(
+        div()
+            .debug_selector(|| "video-badge".to_owned())
+            .absolute()
+            .right(px(band_x) + inset)
+            .bottom(px(band_y) + inset)
+            .size(mark)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::R_FULL)
+            .bg(theme::overlay())
+            .shadow(theme::elev_tooltip())
+            .child(
+                svg()
+                    .path(Icon::PlayBadge.path())
+                    .size(mark * 0.6)
+                    .text_color(theme::text()),
+            )
+            .into_any_element(),
+    )
 }
 
 /// Whether `dir` is a server whose items are its shares (see [`listed_visual`]).

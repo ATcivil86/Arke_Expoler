@@ -45,9 +45,9 @@ pub(crate) use arke_platform::windows::{
 };
 pub(crate) use arke_platform::windows::{
     cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy, fast_recycle,
-    fileops, folder_visit, http, icons, jumplist, menu, menu_parts, net, openinfolder, optical,
-    packaged, pdf, picker, process, quick_access, recycle, redirection_guard, registry, takeover,
-    text, tray, viewsite, virtual_drop,
+    fileops, folder_visit, hotkey, http, icons, jumplist, menu, menu_parts, net, openinfolder,
+    optical, packaged, pdf, picker, process, quick_access, recycle, redirection_guard, registry,
+    takeover, text, tray, viewsite, virtual_drop,
 };
 #[cfg(test)]
 pub(crate) use arke_platform::windows::{long_tempdir, set_file_times};
@@ -250,6 +250,47 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn inject_drop(data: windows::Win32::System::Com::IDataObject) {
     INJECTED_DROP.with(|d| *d.borrow_mut() = Some(data));
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What [`show_drop_effect`] was last told on this thread: `None` before any call.
+    #[expect(clippy::option_option, reason = "not told yet, or told that a drop does nothing")]
+    static SHOWN_DROP_EFFECT: std::cell::Cell<Option<Option<crate::platform::DropEffect>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// What tests' drags last showed on the cursor (`Some(None)`: that a drop does nothing), and
+/// forgets it.
+#[cfg(test)]
+#[expect(
+    clippy::option_option,
+    reason = "not told yet, or told that a drop does nothing"
+)]
+pub(crate) fn take_shown_drop_effect() -> Option<Option<crate::platform::DropEffect>> {
+    SHOWN_DROP_EFFECT.with(std::cell::Cell::take)
+}
+
+fn gpui_drop_effect(effect: crate::platform::DropEffect) -> gpui_windows::DropEffect {
+    match effect {
+        crate::platform::DropEffect::Copy => gpui_windows::DropEffect::Copy,
+        crate::platform::DropEffect::Move => gpui_windows::DropEffect::Move,
+        crate::platform::DropEffect::Link => gpui_windows::DropEffect::Link,
+    }
+}
+
+/// Shows what dropping the files dragged in from another program where the cursor is would do
+/// (`None`: nothing), while the drag move is handled (#609).
+pub(crate) fn show_drop_effect(effect: Option<crate::platform::DropEffect>) {
+    #[cfg(test)]
+    SHOWN_DROP_EFFECT.with(|shown| shown.set(Some(effect)));
+    gpui_windows::set_drop_effect(effect.map(gpui_drop_effect));
+}
+
+/// Whether the source of the drag from another program under way allows `effect`; true when no
+/// such drag is under way.
+pub(crate) fn drop_allows(effect: crate::platform::DropEffect) -> bool {
+    gpui_windows::drop_allows(gpui_drop_effect(effect))
 }
 
 /// Sets this thread up to read another program's dropped data and write out its files
@@ -930,6 +971,24 @@ impl Shell for WinShell {
         debug_assert!(!arke_core::fs::is_ui_thread());
         crate::thumb_host::video_thumbnail(path, max_side)
             .map_err(|e| ShellError::Host(e.to_string()))
+    }
+
+    fn media_details(
+        &self,
+        path: &Path,
+    ) -> Result<Option<arke_core::media_info::MediaDetails>, ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        crate::thumb_host::media_details(path).map_err(|e| ShellError::Host(e.to_string()))
+    }
+
+    fn icon_resource(
+        &self,
+        path: &Path,
+        index: i32,
+        px: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        crate::platform::windows::icons::resource_icon(path, index, px)
     }
 
     fn shell_menu(
@@ -1804,9 +1863,13 @@ pub(crate) fn move_window(
 
 /// How long `raise` waits for a minimized window to be restored before it tries to activate it.
 const RESTORE_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
-/// How often, and how far apart, `raise` tries to take the foreground (Windows can apply the
-/// switch a moment after the call returns, or refuse the first try right after a restore).
-const RAISE_TRIES: u32 = 3;
+/// How long `raise` keeps trying to take the foreground, and how far apart. Windows can apply the
+/// switch a moment after the call returns, or refuse it at first: right after a restore, and while
+/// the Start menu or another shell flyout that asked for the folder is still closing. Until it is
+/// gone it holds the foreground, and its thread can't be attached to, so an open from it ("Documents"
+/// in the Start menu) only flashed Arke's taskbar button (#573). Once it has closed, the foreground
+/// is a window Arke can attach to, or none, and the switch is allowed.
+const RAISE_FOR: std::time::Duration = std::time::Duration::from_millis(800);
 const RAISE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(40);
 
 /// Returns whether the window ended up in front. Runs on the `to-front` thread.
@@ -1830,16 +1893,44 @@ fn raise(hwnd: isize, also: Option<u32>) -> bool {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
-    for attempt in 0..RAISE_TRIES {
-        if attempt > 0 {
-            std::thread::sleep(RAISE_RETRY_AFTER);
-        }
+    let started = std::time::Instant::now();
+    let mut tries = 0u32;
+    loop {
+        tries += 1;
         // SAFETY: no arguments.
         if unsafe { GetForegroundWindow() } == target || take_foreground(target, also) {
+            if tries > 1 {
+                log::info!(
+                    "window to front: took {tries} tries over {} ms",
+                    started.elapsed().as_millis()
+                );
+            }
             return true;
         }
+        if started.elapsed() >= RAISE_FOR {
+            // SAFETY: no arguments.
+            let front = unsafe { GetForegroundWindow() };
+            log::info!(
+                "window to front: refused {tries} times over {} ms; in front: {}",
+                started.elapsed().as_millis(),
+                window_class(front)
+            );
+            return false;
+        }
+        std::thread::sleep(RAISE_RETRY_AFTER);
     }
-    false
+}
+
+/// A window's class name, for the log ("none" without a window).
+fn window_class(hwnd: windows::Win32::Foundation::HWND) -> String {
+    use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    if hwnd.0.is_null() {
+        return "none".to_owned();
+    }
+    let mut name = [0u16; 128];
+    // SAFETY: name is a writable buffer of the length passed; a window closed since gives 0.
+    let len = unsafe { GetClassNameW(hwnd, &mut name) };
+    String::from_utf16_lossy(&name[..usize::try_from(len).unwrap_or(0).min(name.len())])
 }
 
 /// One try at making `target` the foreground window, sharing input state with the thread that holds

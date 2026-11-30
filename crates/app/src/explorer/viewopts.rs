@@ -162,7 +162,9 @@ impl Explorer {
             .gap(theme::s_2())
             .cursor_pointer()
             .when(in_switcher, |d| {
-                d.w(theme::s_20()).h(segment_h()).rounded(theme::r_4())
+                d.w(theme::s_20())
+                    .h(segment_h())
+                    .rounded(crate::controls::segment_radius())
             })
             .when(!in_switcher, |d| {
                 d.h(theme::h_ctl_sm())
@@ -265,12 +267,7 @@ impl Explorer {
         let choices = self.view_choices();
         let mark =
             |choice: Choice| self.flyout_mark(choices.iter().position(|c| *c == choice), window);
-        let layouts = div()
-            .flex()
-            .gap(theme::s_2())
-            .p(theme::s_2())
-            .rounded(theme::r_8())
-            .bg(theme::segment_track())
+        let layouts = crate::controls::segmented_track()
             .child(layout_tile(
                 "vo-details",
                 (ViewMode::Details, mode),
@@ -442,18 +439,9 @@ fn layout_tile(
         .items_center()
         .justify_center()
         .gap(theme::s_4())
-        .rounded(theme::r_4())
         .cursor_pointer()
         .text_size(theme::fs_12())
-        .when(active, |d| {
-            d.bg(theme::segment_thumb())
-                .shadow(theme::elev_thumb())
-                .text_color(theme::text())
-        })
-        .when(!active, |d| {
-            d.text_color(theme::text_muted())
-                .hover(|s| s.bg(theme::wash()))
-        })
+        .map(|d| crate::controls::segment(d, active, theme::text_muted()))
         .when(ring, |d| d.shadow(crate::keynav::ring()))
         .on_click(on_click)
         .child(
@@ -493,18 +481,9 @@ fn density_block(density: Density, marks: [Mark; 3]) -> AnyElement {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(theme::r_4())
             .cursor_pointer()
             .text_size(theme::fs_12())
-            .when(active, |d| {
-                d.bg(theme::segment_thumb())
-                    .shadow(theme::elev_thumb())
-                    .text_color(theme::text())
-            })
-            .when(!active, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()))
-            })
+            .map(|d| crate::controls::segment(d, active, theme::text_muted()))
             .when(ring, |d| d.shadow(crate::keynav::ring()))
             .child(div().truncate().child(label))
             .on_click(move |_, _, cx| set(cx, |st| st.density = value))
@@ -520,13 +499,8 @@ fn density_block(density: Density, marks: [Mark; 3]) -> AnyElement {
                 .child(t!("view.density").into_owned()),
         )
         .child(
-            div()
+            crate::controls::segmented_track()
                 .mx(theme::s_8())
-                .flex()
-                .gap(theme::s_2())
-                .p(theme::s_2())
-                .rounded(theme::r_8())
-                .bg(theme::segment_track())
                 .child(option(Density::Compact, t!("density.compact")))
                 .child(option(Density::Standard, t!("density.standard")))
                 .child(option(Density::Comfortable, t!("density.comfortable"))),

@@ -272,3 +272,68 @@ fn name_conflicts_are_settled_before_running_as_administrator(cx: &mut TestAppCo
     assert_eq!(skipped.items, [placed(&b, Landing::Free)]);
     assert!(shell.unsettled.lock().is_empty());
 }
+
+/// #575: a failure on several items shows a summary, and the toast and the operation center offer
+/// the full list of every failed item behind it.
+#[gpui::test]
+fn a_failure_summary_offers_the_full_list(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+    let fs = FakeFs::new();
+    let dir_path = Path::new(r"C:\many");
+    let names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
+    fs.insert_dir(dir_path, names.iter().map(|n| file(n, 1)).collect());
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    for name in names {
+        shell.fail_delete.lock().push((
+            PathBuf::from(format!(r"C:\many\{name}")),
+            FailReason::InUse,
+            Vec::new(),
+        ));
+    }
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\many");
+    wait_until(cx, &view, "load", loaded(r"C:\many"));
+    wait_watcher(&fs, dir_path);
+
+    cx.simulate_keystrokes("ctrl-a delete");
+    wait_until(cx, &view, "refused", |v| {
+        v.running.count() == 0 && v.error.is_some()
+    });
+    cx.run_until_parked();
+    // The toast names three of them; the list behind it has all five.
+    let lines = view.update(cx, |v, _| {
+        let (text, list) = v.error_failures.clone().expect("a list behind the summary");
+        assert_eq!(Some(text), v.error);
+        assert!(!list.open);
+        list.lines
+    });
+    assert_eq!(lines.len(), names.len());
+    for name in names {
+        assert!(
+            lines.iter().any(|l| l.contains(name)),
+            "{name} in {lines:?}"
+        );
+    }
+    assert!(
+        cx.debug_bounds("toast-failures").is_none(),
+        "closed at first"
+    );
+    let shown = cx.update(|_, cx| {
+        OpCenter::jobs(cx)
+            .last()
+            .and_then(|job| job.failures.as_ref().map(|l| l.lines.len()))
+    });
+    assert_eq!(shown, Some(names.len()), "the operation center has it too");
+
+    // Its button opens the list under the summary.
+    let button = cx
+        .debug_bounds("toast-error-action-0")
+        .expect("the list's button comes first");
+    cx.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("toast-failures").is_some(),
+        "the list is open"
+    );
+}

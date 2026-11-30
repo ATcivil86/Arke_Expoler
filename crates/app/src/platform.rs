@@ -24,6 +24,7 @@
 //! are declared on Windows alone and call `crate::platform::windows` directly.
 
 pub(crate) mod context_menu;
+pub(crate) mod hotkey;
 pub(crate) mod http;
 pub(crate) mod sys;
 pub(crate) mod takeover;
@@ -49,3 +50,13 @@ pub(crate) use windows::virtual_drop::VirtualDrop;
 pub(crate) use ::windows::Win32::System::Com::IDataObject as DropData;
 
 pub(crate) use arke_platform::{DriveEvent, spawn_thread};
+
+/// What a drop of files dragged in from another program does to them, which its cursor shows
+/// ([`sys::show_drop_effect`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DropEffect {
+    Copy,
+    Move,
+    /// Shortcuts to them are made.
+    Link,
+}
