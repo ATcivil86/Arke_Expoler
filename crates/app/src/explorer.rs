@@ -3757,11 +3757,12 @@ impl Explorer {
         }
     }
 
-    fn on_row_middle_down(&mut self, ix: usize, cx: &mut Context<Self>) {
+    /// Middle click on a folder: a new tab in the background, in front with Ctrl (#591).
+    fn on_row_middle_down(&mut self, ix: usize, activate: bool, cx: &mut Context<Self>) {
         if let Some((path, true)) = self.path_at(ix) {
             cx.emit(ExplorerEvent::OpenInNewTab {
                 path,
-                activate: false,
+                activate,
             });
         }
     }

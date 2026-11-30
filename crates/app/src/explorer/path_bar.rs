@@ -1550,11 +1550,11 @@ fn crumb_piece(
         }))
         .on_mouse_down(
             gpui::MouseButton::Middle,
-            cx.listener(move |_, _: &MouseDownEvent, _, cx| {
+            cx.listener(move |_, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 cx.emit(super::ExplorerEvent::OpenInNewTab {
                     path: target.clone(),
-                    activate: false,
+                    activate: e.modifiers.control,
                 });
             }),
         )

@@ -2126,9 +2126,17 @@ impl Workspace {
                 .is_none_or(|here| !crate::explorer::same_folder(here, path))
     }
 
-    fn open_in_background(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Middle click on a folder in the sidebar: a new tab in the background, in front with Ctrl
+    /// (#591).
+    fn open_middle_clicked(
+        &mut self,
+        path: PathBuf,
+        modifiers: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let at = self.active + 1;
-        self.open_folder_tab(path, at, false, window, cx);
+        self.open_folder_tab(path, at, modifiers.control, window, cx);
     }
 
     /// A click on a folder in the sidebar: opens it here, or with Ctrl in a new tab, in the
