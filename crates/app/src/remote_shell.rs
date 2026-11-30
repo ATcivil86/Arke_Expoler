@@ -777,7 +777,7 @@ impl RemoteShell {
         progress: &Arc<OpProgress>,
     ) -> Result<(), ShellError> {
         let remotes = &*self.remotes;
-        let sink = Sink(&**progress);
+        let sink = Sink(progress);
         match op {
             // Not settled with the user: every item under its own name, and one whose name is
             // taken is refused.
@@ -860,7 +860,7 @@ impl RemoteShell {
         progress: &Arc<OpProgress>,
     ) -> Result<(), ShellError> {
         let remotes = &*self.remotes;
-        let sink = Sink(&**progress);
+        let sink = Sink(progress);
         let is_move = op.is_move();
         let (local, items): (Vec<Placed>, Vec<Placed>) = op
             .items

@@ -84,7 +84,7 @@ fn row_drawn(cx: &mut VisualTestContext) -> (Vec<&'static str>, Pixels) {
     ];
     let drawn = PIECES
         .into_iter()
-        .filter(|id| cx.debug_bounds(*id).is_some())
+        .filter(|id| cx.debug_bounds(id).is_some())
         .collect();
     (drawn, bounds(cx, "path-bar").size.width)
 }

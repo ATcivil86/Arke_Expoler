@@ -1751,7 +1751,7 @@ impl Index {
             while let Some((folder, folder_rel)) = folders.pop() {
                 for &child in children.of_folder(folder) {
                     visited += 1;
-                    if visited % (64 * 1024) == 0 && cancel.load(Ordering::Relaxed) {
+                    if visited.is_multiple_of(64 * 1024) && cancel.load(Ordering::Relaxed) {
                         return None;
                     }
                     match below.visit(self, child as usize, &folder_rel, &mut rel, found) {
@@ -5173,6 +5173,10 @@ mod tests {
         );
     }
 
+    /// What a subfolder holds per the index: its items by relative path, and the folders the
+    /// index doesn't enter.
+    type Under<T> = (Vec<(String, T)>, Vec<String>);
+
     /// [`Index::items_under`] collected: each item's relative path and entry, and the folders it
     /// doesn't have.
     fn collect_under(
@@ -5181,7 +5185,7 @@ mod tests {
         overlay: &Overlay,
         show_hidden: bool,
         cancel: &AtomicBool,
-    ) -> Option<(Vec<(String, Entry)>, Vec<String>)> {
+    ) -> Option<Under<Entry>> {
         let mut items = Vec::new();
         let tree = index.items_under(dir, overlay, show_hidden, cancel, &mut |rel, entry| {
             items.push((rel.to_owned(), entry));
@@ -5340,7 +5344,7 @@ mod tests {
         dir: &str,
         overlay: &Overlay,
         show_hidden: bool,
-    ) -> Option<(Vec<(String, String)>, Vec<String>)> {
+    ) -> Option<Under<String>> {
         let mut items = Vec::new();
         let tree = index.items_under(
             Path::new(dir),
@@ -5447,7 +5451,7 @@ mod tests {
             let (plain, table) = with_and_without_table(&built);
             // Changes since: new items (some in new folders, some hidden), changed and removed ones.
             let mut overlay = Overlay::default();
-            let seen = |is_dir: bool, hidden: bool, size: u64| Seen {
+            let seen_as = |is_dir: bool, hidden: bool, size: u64| Seen {
                 is_dir,
                 hidden,
                 cloud: false,
@@ -5460,21 +5464,21 @@ mod tests {
                 match next(5) {
                     0 => overlay.record(
                         PathBuf::from(format!(r"{d}\new{k}.txt")),
-                        Some(seen(false, false, 3)),
+                        Some(seen_as(false, false, 3)),
                     ),
                     1 => {
                         overlay.record(
                             PathBuf::from(format!(r"{d}\nd{k}")),
-                            Some(seen(true, k % 2 == 0, 0)),
+                            Some(seen_as(true, k % 2 == 0, 0)),
                         );
                         overlay.record(
                             PathBuf::from(format!(r"{d}\nd{k}\in.txt")),
-                            Some(seen(false, false, 1)),
+                            Some(seen_as(false, false, 1)),
                         );
                     }
                     2 if !files.is_empty() => {
                         let f = &files[next(files.len())];
-                        overlay.record(PathBuf::from(f), Some(seen(false, false, 99)));
+                        overlay.record(PathBuf::from(f), Some(seen_as(false, false, 99)));
                     }
                     3 if !files.is_empty() => {
                         let f = &files[next(files.len())];

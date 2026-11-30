@@ -5,7 +5,7 @@
 use super::*;
 
 /// Releases `key`, which `simulate_keystrokes` (a press only) doesn't send.
-pub(super) fn release(cx: &mut VisualTestContext, key: &str) {
+pub(super) fn release(cx: &mut VisualTestContext, key: &'static str) {
     let keystroke = gpui::Keystroke::parse(key).unwrap();
     cx.update(|window, cx| {
         window.dispatch_event(

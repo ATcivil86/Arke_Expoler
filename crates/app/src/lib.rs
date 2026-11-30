@@ -2117,6 +2117,10 @@ impl Asked {
 /// with "Last tabs" brings back the last session, also when something was asked for: that opens
 /// as a tab of the window used last in single window mode, else in a window of its own in front of
 /// the session's.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each way a window can open, in order"
+)]
 fn open_explorer_window(
     cx: &mut App,
     services: &Services,

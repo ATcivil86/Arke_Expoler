@@ -86,13 +86,13 @@ pub(crate) use preview::PreviewBody;
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
 pub(crate) use top_bar::TitleLayout;
 
+#[cfg(test)]
+pub(crate) use conflicts::Choice;
 pub(crate) use ops::commit_problem;
 pub(crate) use ops::{
     CopyFiles, CutFiles, DeleteFiles, NewFolder, PasteFiles, RedoFileOp, RedoStack, RenameFile,
     UndoFileOp, UndoHistory,
 };
-#[cfg(test)]
-pub(crate) use conflicts::Choice;
 #[cfg(test)]
 pub(crate) use ops::{changes_share_list, typing_problem};
 pub(crate) use view::{caption_buttons, error_toast, ghost_button, kind_icon, tooltip};

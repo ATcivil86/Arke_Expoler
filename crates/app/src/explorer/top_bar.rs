@@ -22,7 +22,8 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Focusable as _, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, canvas, div, prelude::*, px, svg,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, canvas, div, prelude::*, px,
+    svg,
 };
 use rust_i18n::t;
 

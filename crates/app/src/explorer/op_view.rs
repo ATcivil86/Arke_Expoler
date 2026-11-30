@@ -95,6 +95,10 @@ impl RingState {
 }
 
 /// One list row, copied out of the global state so events can be attached while drawing.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the job, copied for one frame"
+)]
 struct Row {
     id: u64,
     icon: Icon,

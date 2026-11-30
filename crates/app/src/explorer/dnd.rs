@@ -26,9 +26,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arke_core::filetype::{FileKind, MAX_THUMBNAIL_SOURCE, can_thumbnail, wants_system_icon};
 use arke_core::thumbs::{THUMBNAIL_SIZE, Thumbnail, decode_thumbnail};
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, ExternalPaths, IntoElement, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, PlatformInput, Point,
-    Render, RenderImage, SharedString, Styled, WeakEntity, Window, canvas, div,
+    AnyElement, App, Context, DispatchPhase, ExternalPaths, InteractiveElement as _, IntoElement,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    PlatformInput, Point, Render, RenderImage, SharedString, Styled, WeakEntity, Window, canvas,
+    div,
 };
 use rust_i18n::t;
 

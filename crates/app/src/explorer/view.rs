@@ -1699,7 +1699,7 @@ impl Explorer {
     }
 
     /// A blank disc: nothing to list, and Arke doesn't burn (#470). File Explorer does.
-    fn blank_disc_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn blank_disc_page(cx: &mut Context<Self>) -> AnyElement {
         Self::empty_state_with(
             kind_icon(FileKind::Folder, crate::theme::scaled_px(40.)),
             t!("list.blank_disc").into_owned(),
@@ -2013,7 +2013,7 @@ impl Explorer {
             let view_len = self.view().map(|v| v.len());
             match &self.model {
                 _ if self.blank_disc.is_some() && view_len.unwrap_or(0) == 0 => {
-                    self.blank_disc_page(cx)
+                    Self::blank_disc_page(cx)
                 }
                 _ if self.show_loading => message(t!("info.loading").to_string().into()),
                 Some(_) if view_len == Some(0) && self.content_searching() => {

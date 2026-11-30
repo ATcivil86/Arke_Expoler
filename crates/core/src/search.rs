@@ -1270,6 +1270,7 @@ mod tests {
     /// attribute letters a walk shows; cloud placeholders come as placeholders, and a content
     /// search never reads them: it reads the same files either way.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one tree, every query compared")]
     fn the_index_finds_what_the_walk_finds() {
         let fs = FakeFs::new();
         let attrs = |e: Entry, attributes: u32| Entry { attributes, ..e };
@@ -1378,7 +1379,10 @@ mod tests {
                     .into_iter()
                     .find(|(rel, ..)| rel == r"docs\plan-cloud.txt");
                 if query == "plan" {
-                    assert!(placeholder.is_some_and(|(_, _, cloud, _)| cloud), "{case}");
+                    assert!(
+                        placeholder.as_ref().is_some_and(|(_, _, cloud, _)| *cloud),
+                        "{case}"
+                    );
                 }
                 if query.contains("content:") {
                     assert!(placeholder.is_none(), "a placeholder was read ({case})");

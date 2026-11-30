@@ -16,9 +16,9 @@ use std::rc::Rc;
 use arke_core::filetype::{FileKind, kind_for_extension};
 use arke_core::format::{format_count, format_size};
 use gpui::{
-    App, ClickEvent, Context, FocusHandle, KeyBinding, ScrollStrategy, SharedString,
-    UniformListScrollHandle, Window, actions, anchored, deferred, div, point, prelude::*, px,
-    uniform_list,
+    AnimationExt as _, App, ClickEvent, Context, FocusHandle, KeyBinding, ScrollStrategy,
+    SharedString, UniformListScrollHandle, Window, actions, anchored, deferred, div, point,
+    prelude::*, px, uniform_list,
 };
 use rust_i18n::t;
 
@@ -676,7 +676,7 @@ impl Explorer {
                             .child(line(incoming, newer == Some(true)))
                             .child(line(existing, newer == Some(false))),
                     )
-                    .child(self.render_choices(ix, conflict, choice, cx));
+                    .child(Self::render_choices(ix, conflict, choice, cx));
                 Some(row.into_any_element())
             })
             .collect()
@@ -684,7 +684,6 @@ impl Explorer {
 
     /// A row's choices as a segmented control; one the item doesn't allow is dimmed.
     fn render_choices(
-        &self,
         ix: usize,
         conflict: &Conflict,
         current: Choice,

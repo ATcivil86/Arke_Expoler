@@ -40,6 +40,8 @@ features = [
     "Networking_Connectivity",
     "Storage",
     "Storage_Streams",
+    # Blank disc check (IOCTL_CDROM_READ_TOC)
+    "Win32_Devices_Cdrom",
     # Ejecting drives (SetupAPI, CM_Request_Device_EjectW)
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",

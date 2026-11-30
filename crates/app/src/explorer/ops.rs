@@ -2579,7 +2579,10 @@ mod tests {
         assert!(!text.contains("a1b2c3d4"), "{text}");
         // Without roots the hashed names are still left out, and the count says how many.
         let text = items_failed_in(&failed, &[]);
-        assert!(!text.contains("a1b2c3d4") && text.contains("x.txt"), "{text}");
+        assert!(
+            !text.contains("a1b2c3d4") && text.contains("x.txt"),
+            "{text}"
+        );
     }
 
     /// The names shown are the ones the user knows: at most three, then "and N more"; internal
@@ -2598,7 +2601,13 @@ mod tests {
         ] {
             assert!(is_internal_name(internal), "{internal}");
         }
-        for plain in ["report.docx", "photo 2024.jpg", "20240101.log", "cafe.txt", ".cache"] {
+        for plain in [
+            "report.docx",
+            "photo 2024.jpg",
+            "20240101.log",
+            "cafe.txt",
+            ".cache",
+        ] {
             assert!(!is_internal_name(plain), "{plain}");
         }
         let failed = [

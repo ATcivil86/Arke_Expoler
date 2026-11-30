@@ -10,9 +10,10 @@
 use std::path::Path;
 
 use arke_core::wide;
+use windows::Win32::Devices::Cdrom::IOCTL_CDROM_READ_TOC;
 use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeInformationW};
 use windows::Win32::System::IO::DeviceIoControl;
-use windows::Win32::System::Ioctl::{IOCTL_CDROM_READ_TOC, IOCTL_STORAGE_CHECK_VERIFY};
+use windows::Win32::System::Ioctl::IOCTL_STORAGE_CHECK_VERIFY;
 use windows::core::PCWSTR;
 
 use crate::disc::{DiscMedia, DriveFacts};

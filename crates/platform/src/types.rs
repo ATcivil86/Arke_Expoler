@@ -406,7 +406,7 @@ pub enum OpOutcome {
     Cancelled,
 }
 
-//// Where one item of a copy or move lands ([`SettledOp`]).
+/// Where one item of a copy or move lands ([`SettledOp`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Landing {
     /// Under its own name, which nothing in its folder had.
@@ -568,6 +568,7 @@ impl SettledOp {
     }
 
     /// The same operation with only `items` to hand the engine (a part run on its own).
+    #[must_use]
     pub fn with_items(&self, items: Vec<Placed>) -> Self {
         Self {
             op: self.op.clone(),
@@ -623,7 +624,7 @@ impl SettledOp {
     }
 }
 
-// File list on the clipboard, interoperable with Explorer (CF_HDROP + Preferred DropEffect).
+/// File list on the clipboard, interoperable with Explorer (CF_HDROP + Preferred DropEffect).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipboardFiles {
     /// The files, in order.
@@ -863,7 +864,7 @@ mod tests {
     fn an_unchecked_operation_lands_every_item_under_its_own_name() {
         let op = copy(&["C:/s/a.txt", "C:/pf/b.txt"], "C:/PF");
         assert_eq!(
-            SettledOp::unchecked(op.clone()).items,
+            SettledOp::unchecked(op).items,
             [
                 placed("C:/s/a.txt", "C:/PF", Landing::Free),
                 placed("C:/pf/b.txt", "C:/PF", Landing::Duplicate),

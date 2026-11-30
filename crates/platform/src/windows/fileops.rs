@@ -666,7 +666,7 @@ pub fn perform(
     perform_undoable(op, owner, silent).0
 }
 
-//// Runs a file operation and records how to undo it. A copy or move goes under the items' own
+/// Runs a file operation and records how to undo it. A copy or move goes under the items' own
 /// names: one whose name is taken is refused ([`SettledOp::unchecked`]), never replaced, and
 /// Windows asks nothing about it.
 pub fn perform_undoable(
@@ -1672,6 +1672,10 @@ fn forget_recycled<'a>(places: impl Iterator<Item = &'a str>) {
 /// `unrecorded` is set when the engine ran without taking `sink`, so the sink saw none of it.
 /// `settled`: for a copy or move, where its items land (without it, under their own names into
 /// the destination); `elevate`: run as administrator.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each kind of operation queued in turn"
+)]
 fn run(
     op: &FileOp,
     owner: Option<WindowRef>,
@@ -1695,12 +1699,11 @@ fn run(
     match op {
         FileOp::Copy { .. } | FileOp::Move { .. } => {
             let unchecked;
-            let settled = match settled {
-                Some(settled) => settled,
-                None => {
-                    unchecked = SettledOp::unchecked(op.clone());
-                    &unchecked
-                }
+            let settled = if let Some(settled) = settled {
+                settled
+            } else {
+                unchecked = SettledOp::unchecked(op.clone());
+                &unchecked
             };
             let is_copy = matches!(op, FileOp::Copy { .. });
             flags |= settled_flags(settled);
@@ -1715,13 +1718,12 @@ fn run(
                     .as_ref()
                     .filter(|(path, _)| *path == placed.folder.as_path())
                     .map(|(_, into)| into.clone());
-                let into = match known {
-                    Some(into) => into,
-                    None => {
-                        let into = shell_item(&placed.folder)?;
-                        folder = Some((placed.folder.as_path(), into.clone()));
-                        into
-                    }
+                let into = if let Some(into) = known {
+                    into
+                } else {
+                    let into = shell_item(&placed.folder)?;
+                    folder = Some((placed.folder.as_path(), into.clone()));
+                    into
                 };
                 // "Keep both": the free name Arke picked.
                 let new_name = placed.new_name().map(wide);

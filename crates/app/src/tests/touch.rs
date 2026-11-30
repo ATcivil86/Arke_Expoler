@@ -304,7 +304,7 @@ fn a_flick_glides_on_slowing_down_until_a_touch_stops_it(cx: &mut TestAppContext
     for _ in 0..3 {
         std::thread::sleep(Duration::from_millis(60));
         let now = Instant::now();
-        let callbacks = cx.update(|window, cx| window.simulate_next_frame(cx));
+        let callbacks = cx.update(gpui::Window::simulate_next_frame);
         cx.run_until_parked();
         assert!(callbacks > 0, "the glide asks for the next frame");
         let y = scroll_y(&view, cx);
@@ -321,10 +321,10 @@ fn a_flick_glides_on_slowing_down_until_a_touch_stops_it(cx: &mut TestAppContext
     touch(cx, 2, TouchPhase::Ended, catch);
     let stopped = scroll_y(&view, cx);
     std::thread::sleep(Duration::from_millis(30));
-    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.update(gpui::Window::simulate_next_frame);
     cx.run_until_parked();
     std::thread::sleep(Duration::from_millis(30));
-    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.update(gpui::Window::simulate_next_frame);
     cx.run_until_parked();
     let y = scroll_y(&view, cx);
     assert!(
