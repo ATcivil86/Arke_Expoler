@@ -6318,7 +6318,7 @@ mod tests {
                 "the name as typed first"
             );
             let report = hits.iter().find(|h| h.path.ends_with("报告.docx")).unwrap();
-            assert_eq!(report.highlights, [0..6], "报告 highlighted");
+            assert_eq!(report.highlights, vec![0..6], "报告 highlighted");
             assert_eq!(
                 sorted(&find(ix, "baogao", 10, false)),
                 [r"C:\docs\2026季度報告.xlsx", r"C:\docs\报告.docx"]
@@ -6364,7 +6364,7 @@ mod tests {
         let query = q("xjbg");
         let hits = overlay.apply(index.find(&query, 10, false, 2), &query, 10, false);
         assert_eq!(paths(&hits), [r"C:\docs\新建报告.txt"]);
-        assert_eq!(hits[0].highlights, [0..12]);
+        assert_eq!(hits[0].highlights, vec![0..12]);
     }
 
     /// Records folded into the index are dropped with the room they took.

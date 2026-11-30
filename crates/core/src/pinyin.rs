@@ -169,24 +169,21 @@ fn spell(name: &str, origins: bool) -> Vec<Spelling> {
             let mut from = Vec::new();
             for (i, (&c, r)) in chars.iter().zip(&readings).enumerate() {
                 let at = u32::try_from(i).unwrap_or(u32::MAX);
-                match r.get(usize::from(choice.get(i).copied().unwrap_or(0))) {
-                    Some(&reading) => {
-                        let part = if initials {
-                            reading.get(..1).unwrap_or(reading)
-                        } else {
-                            reading
-                        };
-                        text.push_str(part);
-                        if origins {
-                            // Readings are ASCII: a char per byte.
-                            from.extend(std::iter::repeat_n(at, part.len()));
-                        }
+                if let Some(&reading) = r.get(usize::from(choice.get(i).copied().unwrap_or(0))) {
+                    let part = if initials {
+                        reading.get(..1).unwrap_or(reading)
+                    } else {
+                        reading
+                    };
+                    text.push_str(part);
+                    if origins {
+                        // Readings are ASCII: a char per byte.
+                        from.extend(std::iter::repeat_n(at, part.len()));
                     }
-                    None => {
-                        text.push(c);
-                        if origins {
-                            from.push(at);
-                        }
+                } else {
+                    text.push(c);
+                    if origins {
+                        from.push(at);
                     }
                 }
             }
