@@ -52,6 +52,10 @@ pub(crate) use super::windows::windows_front_to_back;
 pub(crate) use super::windows::{bring_to_front, move_window, restore_window};
 #[cfg(windows)]
 pub(crate) use gpui_windows::set_copydata_handler as serve_window_requests;
+// Arke's identity on the taskbar: the process takes it before its first window, and each window
+// as it opens, so that a pin starts a plain Arke (#589)
+#[cfg(windows)]
+pub(crate) use super::windows::{label_app_window, take_taskbar_identity};
 
 // Process and system
 // Whether the system is shutting down, and whether the network connection is metered

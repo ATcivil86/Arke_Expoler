@@ -416,6 +416,9 @@ fn app_main(mut args: Args) {
     }
     let launched_unix_ms = unix_ms_now();
     crashlog::init();
+    // Before any window or the jump list: they go by Arke's AppUserModelID, and a window pinned to
+    // the taskbar starts a plain Arke, not this process's command line (#589).
+    platform::sys::take_taskbar_identity();
     platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&platform::sys::ui_locale());
     theme::set_mica_available(use_mica());
@@ -657,6 +660,7 @@ fn app_main(mut args: Args) {
         if bench.is_none() {
             follow_jump_list(&store, cx);
             follow_start_menu_setting(&store, &services, cx);
+            follow_pin_identity(&store, &services, cx);
         }
         // Global search: index only when enabled; not during benchmarks.
         if bench.is_none() {
@@ -864,6 +868,60 @@ fn follow_start_menu_setting(
     apply(store.read(cx));
     cx.observe(store, move |store, cx| apply(store.read(cx)))
         .detach();
+}
+
+/// Pins made before Arke had its taskbar ID (#589): once per ID, Arke's pinned shortcuts get it
+/// (`platform/src/windows/app_id.rs`), so they keep sharing the taskbar button of its windows.
+/// The ID they got is remembered in the settings (per machine); another ID (a portable copy moved
+/// elsewhere) does it again. A run that couldn't start (COM) tries again at the next start; a
+/// shortcut that can't be written is logged and not tried again. Background thread.
+fn follow_pin_identity(
+    store: &gpui::Entity<settings::SettingsStore>,
+    services: &Services,
+    cx: &mut App,
+) {
+    let Some(id) = services.shell.taskbar_app_id() else {
+        return;
+    };
+    let shell = Arc::clone(&services.shell);
+    let (tx, rx) = flume::bounded::<String>(1);
+    let mut pending = Some(tx);
+    let mut apply = move |store: &settings::SettingsStore| {
+        if !store.loaded {
+            return;
+        }
+        let Some(tx) = pending.take() else {
+            return;
+        };
+        if store.settings.taskbar_pins_id.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        let shell = Arc::clone(&shell);
+        let id = id.clone();
+        explorer::spawn_thread("taskbar-pins", move || {
+            match shell.update_pinned_shortcuts() {
+                Ok(_) => {
+                    let _ = tx.send(id);
+                }
+                Err(err) => log::warn!("taskbar pins not given Arke's ID: {err}"),
+            }
+        });
+    };
+    apply(store.read(cx));
+    cx.observe(store, move |store, cx| apply(store.read(cx)))
+        .detach();
+    let store = store.downgrade();
+    cx.spawn(async move |cx| {
+        let Ok(id) = rx.recv_async().await else {
+            return;
+        };
+        cx.update(|cx| {
+            if let Some(store) = store.upgrade() {
+                store.update(cx, |s, cx| s.update(|st| st.taskbar_pins_id = Some(id), cx));
+            }
+        });
+    })
+    .detach();
 }
 
 /// "Open folders in Arke": while the setting is on (and Arke stays in the background), watch for new
@@ -2374,6 +2432,9 @@ fn open_workspace_window(
             ..Default::default()
         },
         move |window, cx| {
+            if let Some(hwnd) = crate::shell::window_ref(window) {
+                platform::sys::label_app_window(hwnd);
+            }
             cx.new(|cx| {
                 let mut workspace = Workspace::new(
                     services,

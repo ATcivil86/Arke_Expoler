@@ -38,7 +38,7 @@ fn title_for(folder: &Path) -> String {
 }
 
 /// VT_LPWSTR PROPVARIANT. The string is CoTaskMemAlloc'd and freed by PropVariantClear on drop.
-fn string_variant(text: &str) -> Option<PROPVARIANT> {
+pub(crate) fn string_variant(text: &str) -> Option<PROPVARIANT> {
     let units = wide(text);
     let bytes = units.len() * 2;
     // SAFETY: allocates `bytes`, fully written below and then owned by the PROPVARIANT.
@@ -217,15 +217,21 @@ pub fn update(
     Ok(unsafe { list.CommitList() }?)
 }
 
-/// Removes Arke's jump list (uninstall). Call from a background thread; initializes COM.
-pub fn clear() -> Result<(), crate::error::PlatformError> {
+/// Removes Arke's jump list (uninstall): the one of the AppUserModelID `app_id`
+/// (`windows/app_id.rs`), and the one Windows kept under the ID it derived from the exe path, which
+/// versions before 0.11 had. Call from a background thread; initializes COM.
+pub fn clear(app_id: &str) -> Result<(), crate::error::PlatformError> {
     let _com = crate::windows::fileops::Com::init()?;
     // SAFETY: COM is initialized; the list is created and used on this thread.
     let list: ICustomDestinationList =
         unsafe { CoCreateInstance(&DestinationList, None, CLSCTX_INPROC_SERVER) }?;
-    // SAFETY: as above. `None` means this process's own app id, which for Arke is derived from
-    // its exe path.
-    Ok(unsafe { list.DeleteList(PCWSTR::null()) }?)
+    // Ignored: there may be no list under the derived ID. A null ID is this process's own: the
+    // derived one, as the uninstaller starts Arke before it takes its ID.
+    // SAFETY: as above.
+    let _ = unsafe { list.DeleteList(PCWSTR::null()) };
+    let id = wide(app_id);
+    // SAFETY: as above; id is NUL-terminated and outlives the call.
+    Ok(unsafe { list.DeleteList(PCWSTR(id.as_ptr())) }?)
 }
 
 #[cfg(test)]

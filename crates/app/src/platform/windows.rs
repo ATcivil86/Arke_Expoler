@@ -44,10 +44,10 @@ pub(crate) use arke_platform::windows::{
     webdav_transport, windows_front_to_back, windows_version,
 };
 pub(crate) use arke_platform::windows::{
-    cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy, fast_recycle,
-    fileops, folder_visit, hotkey, http, icons, jumplist, menu, menu_parts, net, openinfolder,
-    optical, packaged, pdf, picker, process, quick_access, recycle, redirection_guard, registry,
-    shell_drop, takeover, text, tray, viewsite, virtual_drop,
+    app_id, cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy,
+    fast_recycle, fileops, folder_visit, hotkey, http, icons, jumplist, menu, menu_parts, net,
+    openinfolder, optical, packaged, pdf, picker, process, quick_access, recycle,
+    redirection_guard, registry, shell_drop, takeover, text, tray, viewsite, virtual_drop,
 };
 #[cfg(test)]
 pub(crate) use arke_platform::windows::{long_tempdir, set_file_times};
@@ -202,9 +202,101 @@ fn set_shortcut(path: &std::path::Path, on: bool, args: &str) -> Result<(), Shel
         // SAFETY: as above, with dir.
         let _ = unsafe { link.SetWorkingDirectory(PCWSTR(dir.as_ptr())) };
     }
+    // Pinned from the Start menu, it shares the taskbar button of Arke's windows (#589). Logged:
+    // without it, the shortcut still starts Arke.
+    if let Err(err) = app_id::set_for_link(&link, taskbar_identity().0) {
+        log::info!("{} has no AppUserModelID: {err}", path.display());
+    }
     let file: IPersistFile = link.cast()?;
     // SAFETY: a plain call on a valid object; path_w is NUL-terminated and outlives the call.
     Ok(unsafe { file.Save(PCWSTR(path_w.as_ptr()), true) }?)
+}
+
+/// Arke's AppUserModelID (`platform/src/windows/app_id.rs`: the installer's for the copy it put
+/// here, else one from where the exe is) and the exe. Read once.
+fn taskbar_identity() -> (&'static str, &'static Path) {
+    static IDENTITY: std::sync::OnceLock<(String, PathBuf)> = std::sync::OnceLock::new();
+    let (id, exe) = IDENTITY.get_or_init(|| {
+        let exe = std::env::current_exe().unwrap_or_default();
+        (
+            app_id::for_exe(&exe, crate::update::installed_by_setup()),
+            exe,
+        )
+    });
+    (id.as_str(), exe.as_path())
+}
+
+/// Gives the user's pinned shortcuts to this exe Arke's AppUserModelID (#589,
+/// `platform/src/windows/app_id.rs`): the taskbar's pins, the shortcuts Windows made for pins, and
+/// Arke's Start menu shortcut. Follows `%APPDATA%`, so a test profile stays in its temp folder.
+/// Background thread.
+fn update_pinned_shortcuts() -> Result<usize, ShellError> {
+    let appdata = appdata()?;
+    let [taskbar, implicit] = app_id::pin_folders(&appdata);
+    let mut shortcuts = app_id::shortcuts_in(&taskbar, false);
+    shortcuts.extend(app_id::shortcuts_in(&implicit, true));
+    let start_menu = start_menu_shortcut(&appdata);
+    if start_menu.is_file() {
+        shortcuts.push(start_menu);
+    }
+    let (id, exe) = taskbar_identity();
+    let done = app_id::update_shortcuts(&shortcuts, exe, id, &only_process_flags)?;
+    app_id::announce(&done.updated);
+    log::info!(
+        "taskbar pins: {} of {} shortcuts given {id}, {} could not be",
+        done.updated.len(),
+        shortcuts.len(),
+        done.failed
+    );
+    Ok(done.updated.len())
+}
+
+/// Whether a pinned shortcut's arguments `args` are only flags of one of Arke's own processes,
+/// which a pin of a window took along before #589: `--background` (it started Arke with no
+/// window), the flags of a copy started again or after an update, COM's start. Never a folder.
+fn only_process_flags(args: &str) -> bool {
+    let mut words = args
+        .split_whitespace()
+        .map(|w| w.trim_matches('"'))
+        .peekable();
+    let mut any = false;
+    while let Some(word) = words.next() {
+        if word == crate::update::AFTER_UPDATE_ARG {
+            // The old process's pid.
+            words.next_if(|pid| pid.parse::<u32>().is_ok());
+        } else if word != "--background"
+            && word != crate::platform::sys::RELAUNCHED_ARG
+            && !crate::platform::takeover::is_server_start_arg(word)
+        {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// Arke's AppUserModelID ([`taskbar_identity`]), for the uninstaller's jump list step.
+pub(crate) fn taskbar_app_id() -> &'static str {
+    taskbar_identity().0
+}
+
+/// Arke's identity on the taskbar for this process (#589): its windows and jump list go by Arke's
+/// AppUserModelID, and each window takes its taskbar properties off as it is destroyed. Before the
+/// first window and the jump list.
+pub(crate) fn take_taskbar_identity() {
+    app_id::set_for_process(taskbar_identity().0);
+    gpui_windows::set_destroy_handler(app_id::forget_window);
+}
+
+/// Marks `window` as Arke's on the taskbar, so that pinned it starts a plain `arke.exe` (#589),
+/// whatever the process that opened it was started with (`--background`). UI thread, as the window
+/// opens. Not in tests, whose windows aren't the system's.
+pub(crate) fn label_app_window(window: WindowRef) {
+    if cfg!(test) {
+        return;
+    }
+    let (id, exe) = taskbar_identity();
+    app_id::label_window(window, id, exe);
 }
 
 /// Whether the mouse message being handled was made by Windows from a finger or a pen (it marks
@@ -1608,6 +1700,15 @@ impl Shell for WinShell {
         set_start_menu(on)
     }
 
+    fn taskbar_app_id(&self) -> Option<String> {
+        Some(taskbar_identity().0.to_owned())
+    }
+
+    fn update_pinned_shortcuts(&self) -> Result<usize, ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        update_pinned_shortcuts()
+    }
+
     fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<(), ShellError> {
         debug_assert!(!arke_core::fs::is_ui_thread());
         Ok(crate::platform::windows::net::connect(request)?)
@@ -2524,6 +2625,34 @@ fn parse_wsl_list(bytes: &[u8]) -> Vec<String> {
         .filter(|l| !l.is_empty() && !l.contains(['\\', '/', ':']))
         .map(str::to_string)
         .collect()
+}
+
+#[cfg(test)]
+mod pin_flag_tests {
+    use super::only_process_flags;
+
+    #[test]
+    fn only_the_flags_of_arkes_own_processes_go() {
+        for flags in [
+            "--background",
+            " --background ",
+            "--relaunched --background",
+            "--after-update 1234",
+            "--after-update 0 --background",
+            "-Embedding",
+        ] {
+            assert!(only_process_flags(flags), "{flags}");
+        }
+        for kept in [
+            "",
+            r#""C:\Work""#,
+            r"--background C:\Work",
+            "--new-window",
+            "--search notes",
+        ] {
+            assert!(!only_process_flags(kept), "{kept}");
+        }
+    }
 }
 
 #[cfg(test)]
