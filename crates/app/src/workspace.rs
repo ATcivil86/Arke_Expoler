@@ -2114,6 +2114,17 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The global hotkey (#293): the active pane's search box, set to "Search this PC", with the
+    /// text it has.
+    pub(crate) fn focus_computer_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_shown_page();
+        let view = self.active_view().clone();
+        view.update(cx, |e, cx| {
+            e.focus_computer_search(&crate::explorer::FocusComputerSearch, window, cx);
+        });
+        cx.notify();
+    }
+
     /// The active tab is pinned and `path` isn't its folder (a pinned tab whose folder failed to
     /// open can go elsewhere in place, see [`Explorer::keeps_folder`]).
     pub(super) fn active_pinned_elsewhere(&self, path: &Path, cx: &App) -> bool {

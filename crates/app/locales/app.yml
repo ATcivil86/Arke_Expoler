@@ -10111,6 +10111,30 @@ shortcuts.taken:
   es: "%{key} ya lo usa %{command}"
   pt-BR: "%{key} já é usado por %{command}"
   ja: "%{key} は既に %{command} に使われています"
+shortcuts.global:
+  en: Works in any program
+  zh-TW: 在任何程式裡都有效
+  zh-CN: 在任何程序里都有效
+  de: Funktioniert in jedem Programm
+  es: Funciona en cualquier programa
+  pt-BR: Funciona em qualquer programa
+  ja: どのプログラムでも使えます
+shortcuts.global_taken:
+  en: "%{key} is already used by another program"
+  zh-TW: "%{key} 已被其他程式使用"
+  zh-CN: "%{key} 已被其他程序使用"
+  de: "%{key} wird bereits von einem anderen Programm verwendet"
+  es: "%{key} ya lo usa otro programa"
+  pt-BR: "%{key} já é usado por outro programa"
+  ja: "%{key} は他のプログラムで使われています"
+shortcuts.global_failed:
+  en: "%{key} can't be used in every program"
+  zh-TW: "%{key} 無法用在所有程式"
+  zh-CN: "%{key} 无法用在所有程序"
+  de: "%{key} kann nicht in jedem Programm verwendet werden"
+  es: "%{key} no se puede usar en todos los programas"
+  pt-BR: "%{key} não pode ser usada em todos os programas"
+  ja: "%{key} はすべてのプログラムでは使えません"
 shortcuts.swap:
   en: Swap
   zh-TW: 互換
@@ -10327,6 +10351,14 @@ cmd.focus_computer_search:
   es: Buscar en este equipo
   pt-BR: Pesquisar neste computador
   ja: PC を検索
+cmd.global_search:
+  en: Bring Arke forward and search this PC
+  zh-TW: 叫出 Arke 並搜尋這台電腦
+  zh-CN: 调出 Arke 并搜索这台电脑
+  de: Arke nach vorn holen und diesen PC durchsuchen
+  es: Traer Arke al frente y buscar en este equipo
+  pt-BR: Trazer o Arke para a frente e pesquisar neste computador
+  ja: Arke を前面に出して PC を検索
 cmd.refresh:
   en: Refresh
   zh-TW: 重新整理

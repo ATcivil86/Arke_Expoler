@@ -63,6 +63,7 @@ mod explorer;
 mod external;
 mod folder_views;
 mod frame_probe;
+mod global_hotkey;
 mod global_search;
 mod home;
 mod instance;
@@ -635,6 +636,16 @@ fn app_main(mut args: Args) {
             follow_autostart_setting(&store, &services, cx);
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);
+        }
+        // The key that brings Arke forward from any program (#293); none is set by default.
+        if bench.is_none() {
+            let services = services.clone();
+            global_hotkey::follow(
+                &store,
+                std::rc::Rc::new(global_hotkey::SystemBackend),
+                move |cx| bring_forward_to_search(cx, &services),
+                cx,
+            );
         }
         // The shell registration follows the setting in every process that is running, resident
         // or not; only the resident Arke decides whether the folder verbs call it.
@@ -1260,6 +1271,23 @@ fn handle_search(cx: &mut App, services: &Services, text: String, received: Inst
     });
     cx.activate(true);
     true
+}
+
+/// The global hotkey (#293): the window used last comes forward with the cursor in "Search this
+/// PC" (what is typed there stays); with no window (Arke in the background) a window of its own
+/// opens for it.
+fn bring_forward_to_search(cx: &mut App, services: &Services) {
+    if let Some(host) = last_window(cx) {
+        let shown = host.update(cx, |workspace, window, cx| {
+            bring_to_front(window, None);
+            workspace.focus_computer_search(window, cx);
+        });
+        if shown.is_ok() {
+            cx.activate(true);
+            return;
+        }
+    }
+    handle_search(cx, services, String::new(), Instant::now());
 }
 
 /// Starts a whole computer search for `text` in the window used last.

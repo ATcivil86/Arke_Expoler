@@ -14,6 +14,7 @@ use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::commands::{self, COMMANDS, Command, Overrides};
 use crate::keynav::KeyStop as _;
+use crate::platform::hotkey::HotkeyError;
 use crate::settings::SettingsStore;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
@@ -102,7 +103,7 @@ impl Workspace {
             });
             return;
         }
-        if !commands::assignable(key) {
+        if !commands::find(recording.id).is_some_and(|c| commands::assignable_to(c, key)) {
             return;
         }
         let Some(chord) = commands::chord_of(key) else {
@@ -290,6 +291,24 @@ fn command_row(
             )
             .into_owned()
         });
+
+    // A command that works in every program says so, and why its key didn't register.
+    let note = note.or_else(|| {
+        command.global.then(|| {
+            let failed = keys
+                .first()
+                .and_then(|k| crate::global_hotkey::failure(k, cx));
+            match (failed, keys.first()) {
+                (Some(HotkeyError::Taken), Some(key)) => {
+                    t!("shortcuts.global_taken", key = commands::display(key)).into_owned()
+                }
+                (Some(_), Some(key)) => {
+                    t!("shortcuts.global_failed", key = commands::display(key)).into_owned()
+                }
+                _ => t!("shortcuts.global").into_owned(),
+            }
+        })
+    });
 
     let chip = |text: String| {
         div()
