@@ -121,7 +121,7 @@ pub const fn from_hresult(hr: i32) -> FailReason {
         // COPYENGINE_E_PATH_NOT_FOUND_SRC
         0x8027_0023 => FailReason::Gone,
         // COPYENGINE_E_STREAM_LOSS, _EA_LOSS, _PROPERTY_LOSS
-        0x8027_002D | 0x8027_002E | 0x8027_002F => FailReason::PropertiesLost,
+        0x8027_002D..=0x8027_002F => FailReason::PropertiesLost,
         _ => FailReason::Other,
     }
 }

@@ -32,7 +32,7 @@ fn transfer_both<'a>(
     wait_until(cx, &view, "load", loaded(SRC));
     let sources = vec![PathBuf::from(r"C:\src\plain.txt"), tagged()];
     view.update(cx, |v, cx| {
-        v.run_transfer(sources, PathBuf::from(USB), is_move, cx)
+        v.run_transfer(sources, PathBuf::from(USB), is_move, cx);
     });
     wait_until(cx, &view, "the operation is over, and Arke asks", |v| {
         v.running.count() == 0 && v.confirm_title().is_some()
