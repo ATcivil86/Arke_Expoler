@@ -10,6 +10,7 @@ mod directx_devices;
 mod directx_renderer;
 mod dispatcher;
 mod display;
+mod drop_effect;
 mod events;
 mod frame_gate;
 mod keyboard;
@@ -44,6 +45,8 @@ pub(crate) use window::*;
 pub(crate) use wrapper::*;
 
 pub use platform::WindowsPlatform;
+// Arke: the keys and the effect of drags from other programs (see `drop_effect.rs`).
+pub use drop_effect::{DropEffect, drop_allows, set_drop_effect};
 // Arke: drops of virtual files (see `virtual_drop.rs`).
 pub use virtual_drop::{VIRTUAL_DROP_ROOT, drop_paths, is_virtual_drop, take_dropped_data_object};
 // Arke: menus in popup windows (see `WindowKind::AnchoredPopup` in `window.rs`).

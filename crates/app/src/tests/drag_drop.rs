@@ -812,3 +812,90 @@ fn a_drop_into_a_folder_a_tab_shows_takes_the_dragged_file(cx: &mut TestAppConte
         }]
     );
 }
+
+/// Drops `paths` from another program on the list's blank area with `modifiers` held, as
+/// Windows hands them over: the drag's keys first, then the drag. Returns what the cursor showed
+/// over the list.
+fn drop_from_another_program(
+    cx: &mut VisualTestContext,
+    view: &Entity<Explorer>,
+    paths: &[&str],
+    modifiers: gpui::Modifiers,
+) -> Option<Option<crate::platform::DropEffect>> {
+    use gpui::{ExternalPaths, FileDropEvent, point, px};
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let at = point(bounds.left() + px(200.), bounds.top() + row * 6.);
+    let _ = crate::platform::sys::take_shown_drop_effect();
+    cx.simulate_modifiers_change(modifiers);
+    cx.simulate_event(FileDropEvent::Entered {
+        position: at,
+        paths: ExternalPaths(paths.iter().map(|p| PathBuf::from(*p)).collect()),
+    });
+    let over = at + point(px(1.), px(0.));
+    cx.simulate_event(FileDropEvent::Pending { position: over });
+    cx.run_until_parked();
+    let shown = crate::platform::sys::take_shown_drop_effect();
+    cx.simulate_event(FileDropEvent::Submit { position: over });
+    cx.run_until_parked();
+    shown
+}
+
+/// Files dragged in from the desktop or another program follow the keys held during the drag,
+/// as in File Explorer (#609): Shift moves them from another drive, Ctrl copies them on the same
+/// drive, Ctrl+Shift makes shortcuts; with no key, the same drive moves and another copies. The
+/// cursor shows the same.
+#[gpui::test]
+fn keys_held_while_dragging_from_another_program_decide_the_drop(cx: &mut TestAppContext) {
+    use crate::platform::DropEffect;
+    use gpui::Modifiers;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![]);
+    fs.insert_dir(r"C:\src", vec![file("near.txt", 1)]);
+    fs.insert_dir(r"D:\src", vec![file("far.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\a");
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+    cx.run_until_parked();
+    let keys = |control: bool, shift: bool| Modifiers {
+        control,
+        shift,
+        ..Modifiers::default()
+    };
+
+    let cases = [
+        (r"D:\src\far.txt", keys(false, true), DropEffect::Move),
+        (r"D:\src\far.txt", keys(false, false), DropEffect::Copy),
+        (r"C:\src\near.txt", keys(false, false), DropEffect::Move),
+        (r"C:\src\near.txt", keys(true, false), DropEffect::Copy),
+    ];
+    for (n, (path, modifiers, effect)) in cases.into_iter().enumerate() {
+        let shown = drop_from_another_program(cx, &view, &[path], modifiers);
+        assert_eq!(shown, Some(Some(effect)), "{path} with {modifiers:?}");
+        wait_shell_in(cx, "the drop", || shell.ops().len() > n);
+        let (sources, dest) = (vec![PathBuf::from(path)], PathBuf::from(r"C:\a"));
+        let expected = if effect == DropEffect::Move {
+            FileOp::Move { sources, dest }
+        } else {
+            FileOp::Copy { sources, dest }
+        };
+        assert_eq!(shell.ops()[n], expected, "{path} with {modifiers:?}");
+    }
+
+    let shown = drop_from_another_program(cx, &view, &[r"D:\src\far.txt"], keys(true, true));
+    assert_eq!(shown, Some(Some(DropEffect::Link)));
+    wait_shell_in(cx, "the shortcut", || {
+        !shell.shortcuts_made.lock().is_empty()
+    });
+    assert_eq!(
+        *shell.shortcuts_made.lock(),
+        [(
+            vec![PathBuf::from(r"D:\src\far.txt")],
+            PathBuf::from(r"C:\a")
+        )]
+    );
+    assert_eq!(
+        shell.ops().len(),
+        cases.len(),
+        "no copy or move for shortcuts"
+    );
+}

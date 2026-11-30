@@ -88,6 +88,13 @@ pub(crate) use super::windows::is_virtual_drop;
 pub(crate) use super::windows::take_virtual_drop;
 #[cfg(windows)]
 pub(crate) use super::windows::{clipboard_thread, drop_thread};
+// Drags from other programs: what a drop where the cursor is would do, shown on the cursor (while
+// a drag move is handled), and whether the drag's source allows an effect (true with no such drag)
+#[cfg(windows)]
+pub(crate) use super::windows::{drop_allows, show_drop_effect};
+// Tests: what the cursor of a drag from another program last showed
+#[cfg(all(windows, test))]
+pub(crate) use super::windows::take_shown_drop_effect;
 // Runs `f` on a thread of its own set up as the system's file operations need (Windows: a
 // single-threaded apartment for the copy engine, #461), and waits for it
 #[cfg(windows)]

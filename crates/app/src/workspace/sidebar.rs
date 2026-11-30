@@ -1338,6 +1338,7 @@ impl FileDropTarget for gpui::Stateful<gpui::Div> {
         let external = Rc::clone(&dest);
         let check = Rc::clone(&dest);
         let hovered = Rc::clone(&dest);
+        let hovered_external = Rc::clone(&dest);
         // Hovering this folder during a drag opens it in the current tab after a countdown (see `spring.rs`).
         let spring_key = format!("side:{}", dest.display());
         let spring_bar = crate::spring::bar(&spring_key, cx);
@@ -1364,6 +1365,11 @@ impl FileDropTarget for gpui::Stateful<gpui::Div> {
                     window,
                     cx,
                 );
+            })
+            .on_drag_move(move |e: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
+                if !pindrop::inserting(window, cx) {
+                    crate::explorer::report_external_target(&hovered_external, e, window, cx);
+                }
             })
             .drag_over::<DraggedFiles>(|s, _, window, cx| {
                 if pindrop::inserting(window, cx) {

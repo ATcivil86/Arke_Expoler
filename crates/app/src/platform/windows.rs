@@ -252,6 +252,42 @@ pub(crate) fn inject_drop(data: windows::Win32::System::Com::IDataObject) {
     INJECTED_DROP.with(|d| *d.borrow_mut() = Some(data));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What [`show_drop_effect`] was last told on this thread: `None` before any call.
+    static SHOWN_DROP_EFFECT: std::cell::Cell<Option<Option<crate::platform::DropEffect>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// What tests' drags last showed on the cursor (`Some(None)`: that a drop does nothing), and
+/// forgets it.
+#[cfg(test)]
+pub(crate) fn take_shown_drop_effect() -> Option<Option<crate::platform::DropEffect>> {
+    SHOWN_DROP_EFFECT.with(std::cell::Cell::take)
+}
+
+fn gpui_drop_effect(effect: crate::platform::DropEffect) -> gpui_windows::DropEffect {
+    match effect {
+        crate::platform::DropEffect::Copy => gpui_windows::DropEffect::Copy,
+        crate::platform::DropEffect::Move => gpui_windows::DropEffect::Move,
+        crate::platform::DropEffect::Link => gpui_windows::DropEffect::Link,
+    }
+}
+
+/// Shows what dropping the files dragged in from another program where the cursor is would do
+/// (`None`: nothing), while the drag move is handled (#609).
+pub(crate) fn show_drop_effect(effect: Option<crate::platform::DropEffect>) {
+    #[cfg(test)]
+    SHOWN_DROP_EFFECT.with(|shown| shown.set(Some(effect)));
+    gpui_windows::set_drop_effect(effect.map(gpui_drop_effect));
+}
+
+/// Whether the source of the drag from another program under way allows `effect`; true when no
+/// such drag is under way.
+pub(crate) fn drop_allows(effect: crate::platform::DropEffect) -> bool {
+    gpui_windows::drop_allows(gpui_drop_effect(effect))
+}
+
 /// Sets this thread up to read another program's dropped data and write out its files
 /// (multithreaded COM), until the guard drops.
 pub(crate) fn drop_thread() -> virtual_drop::ComThread {
