@@ -2517,8 +2517,18 @@ impl Explorer {
             }
             self.cursor = None;
             self.tree_clear();
+        } else if !pending.select.is_empty() {
+            // A "Show in folder" came while the refresh was listing: it asked to select these
+            // once they're shown, so they are, over the selection a refresh keeps.
+            let keep = pending.select;
+            let first = Arc::clone(&keep[0]);
+            self.scroll_to_cursor = Some(ScrollStrategy::Center);
+            self.selection = Selection::default();
+            self.selection.select_names(keep);
+            self.selection.set_cursor_name(Some(first));
+            self.cursor = None;
         }
-        // Refresh keeps the selection.
+        // Otherwise a refresh keeps the selection.
         self.model = Some(DirModel::new(
             path.to_path_buf(),
             pending.generation,
