@@ -9421,6 +9421,62 @@ preview.ql_key_pages:
   es: Páginas
   pt-BR: Páginas
   ja: ページ
+preview.ql_key_play:
+  en: Play / pause
+  zh-TW: 播放／暫停
+  zh-CN: 播放/暂停
+  de: Wiedergabe / Pause
+  es: Reproducir / pausar
+  pt-BR: Reproduzir / pausar
+  ja: 再生 / 一時停止
+preview.ql_key_seek:
+  en: Back / forward 5 s
+  zh-TW: 倒轉／快轉 5 秒
+  zh-CN: 后退/前进 5 秒
+  de: 5 s zurück / vor
+  es: Retroceder / avanzar 5 s
+  pt-BR: Voltar / avançar 5 s
+  ja: 5 秒戻る / 進む
+preview.video_play:
+  en: Play
+  zh-TW: 播放
+  zh-CN: 播放
+  de: Wiedergabe
+  es: Reproducir
+  pt-BR: Reproduzir
+  ja: 再生
+preview.video_pause:
+  en: Pause
+  zh-TW: 暫停
+  zh-CN: 暂停
+  de: Pause
+  es: Pausar
+  pt-BR: Pausar
+  ja: 一時停止
+preview.video_mute:
+  en: Mute
+  zh-TW: 靜音
+  zh-CN: 静音
+  de: Stummschalten
+  es: Silenciar
+  pt-BR: Silenciar
+  ja: ミュート
+preview.video_unmute:
+  en: Unmute
+  zh-TW: 取消靜音
+  zh-CN: 取消静音
+  de: Ton einschalten
+  es: Activar sonido
+  pt-BR: Ativar som
+  ja: ミュート解除
+preview.video_cant_play:
+  en: This video can't be played here.
+  zh-TW: 這部影片無法在這裡播放。
+  zh-CN: 无法在此播放该视频。
+  de: Dieses Video kann hier nicht abgespielt werden.
+  es: Este video no se puede reproducir aquí.
+  pt-BR: Este vídeo não pode ser reproduzido aqui.
+  ja: この動画はここでは再生できません。
 preview.no_preview:
   en: No preview available
   zh-TW: 無法預覽

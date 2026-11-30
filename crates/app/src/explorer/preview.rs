@@ -60,6 +60,7 @@ use office::{SlidesView, WorkbookView, load_office};
 mod office;
 mod pdf_pane;
 mod text;
+mod video;
 use crate::a11y::A11yExt as _;
 use crate::scrollbar::ScrollbarDrag;
 use crate::shell::Shell;
@@ -70,6 +71,9 @@ pub(crate) use pdf_pane::RenderedPage;
 pub(crate) use text::take_built_rows_for_test;
 use text::{Reader, TextHead, TextSource};
 pub(crate) use text::{TextDoc, TextUpdate};
+pub(crate) use video::SEEK_STEP;
+#[cfg(test)]
+pub(crate) use video::VideoShown;
 
 /// Delay after the cursor stops before reading, so holding an arrow key doesn't read every row. The
 /// test clock doesn't advance on its own, so tests skip the delay.
@@ -913,6 +917,9 @@ pub(crate) struct Previewer {
     pdf_cache: PdfCache,
     /// The previewed video's or audio file's details, and the read they came from.
     media: Option<(u64, arke_core::media_info::MediaDetails)>,
+    /// The video Quick Look plays (#37), and the sound the next one starts with.
+    video: Option<video::VideoView>,
+    sound: video::Sound,
     /// Height the pane's frame got at the last layout (less than asked for in a short window), so
     /// a PDF's pages fit what is shown.
     frame_h: Rc<Cell<Option<Pixels>>>,
@@ -942,6 +949,8 @@ impl Previewer {
             zoom: Zoom::default(),
             pdf_cache: PdfCache,
             media: None,
+            video: None,
+            sound: video::Sound::default(),
             frame_h: Rc::default(),
             split: Rc::default(),
             info_scroll: Default::default(),
@@ -3001,6 +3010,7 @@ impl Explorer {
             .border_color(theme::line())
             .bg(look_backdrop(preview))
             .child(self.quick_look_body(preview, window, cx))
+            .children(self.video_note(preview, cx))
             .children(self.doc_zoom_chip(preview, cx))
             .child(Self::look_wheel_capture(cx))
     }
@@ -3369,6 +3379,7 @@ impl Explorer {
             PreviewBody::Slides(view) => view.deck.slides.len() > 1,
             _ => false,
         };
+        let video = self.video_keys_shown(preview);
         let hint = |keys: &[&'static str], label: String| {
             div()
                 .flex()
@@ -3393,6 +3404,12 @@ impl Explorer {
                 d.child(hint(&["↑", "↓"], t!("preview.ql_key_move").into_owned()))
                     .when(pages, |d| {
                         d.child(hint(&["←", "→"], t!("preview.ql_key_pages").into_owned()))
+                    })
+                    // A video plays and pauses with K (Space still closes Quick Look) and seeks
+                    // with the arrows.
+                    .when(video, |d| {
+                        d.child(hint(&["K"], t!("preview.ql_key_play").into_owned()))
+                            .child(hint(&["←", "→"], t!("preview.ql_key_seek").into_owned()))
                     })
                     .child(hint(&["Enter"], t!("menu.open").into_owned()))
                     .child(hint(&["Esc"], t!("toast.close").into_owned()))
@@ -4254,6 +4271,10 @@ impl Explorer {
             )
             .into_any_element()
         };
+        // A video Quick Look plays covers its poster frame once its first frame is in.
+        if let Some(player) = self.video_player(preview, cx) {
+            return player;
+        }
         let kind = file_kind(&preview.entry);
         let zoom = self.doc_zoom();
         let (width, height, image) = match &preview.body {

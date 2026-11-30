@@ -462,10 +462,10 @@ impl Workspace {
         // Sliding from its old place: only the drawing moves, so the row is the same element
         // while it slides and afterwards (a click across the end of the slide still lands), and
         // the slot around it reports where the tab is laid out.
-        let inner = self
-            .tab_drag
-            .tabs
-            .item(id, crate::reorder::draggable(row, lifted).into_any_element());
+        let inner = self.tab_drag.tabs.item(
+            id,
+            crate::reorder::draggable(row, lifted).into_any_element(),
+        );
         div()
             .id(("tab-slot", ix))
             .relative()

@@ -968,6 +968,16 @@ pub(crate) trait Shell: Send + Sync + 'static {
         Ok(None)
     }
 
+    /// Plays a video in Quick Look (#37), in a separate process (`video_host.rs`): the session's
+    /// reports say when it is ready, where each new frame is and whether it plays; dropping the
+    /// session closes it. Never waits (the process starts on a thread of its own), so the UI
+    /// thread may call it. `max` is the largest frame worth making, in device pixels. `None`:
+    /// videos can't be played here, and Quick Look shows the poster frame.
+    fn open_video(&self, path: &Path, max: (u32, u32)) -> Option<crate::video_host::VideoSession> {
+        let _ = (path, max);
+        None
+    }
+
     /// The icon at `index` in an icon file or a program's resources (a folder's custom icon from
     /// its `desktop.ini`; a negative index is a resource id), `px` pixels wide: the frame made for
     /// that size, else the nearest larger one shrunk. Reads the file as data. Background thread.

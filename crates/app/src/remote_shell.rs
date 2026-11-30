@@ -1262,6 +1262,12 @@ impl Shell for RemoteShell {
         }
         self.inner.media_details(path)
     }
+    fn open_video(&self, path: &Path, max: (u32, u32)) -> Option<crate::video_host::VideoSession> {
+        if remote(path).is_some() {
+            return None;
+        }
+        self.inner.open_video(path, max)
+    }
     fn icon_resource(
         &self,
         path: &Path,

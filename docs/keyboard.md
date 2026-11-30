@@ -60,6 +60,8 @@ Opening and navigating:
 | Alt+Left, Alt+Right | Back, forward |
 | F5 or Ctrl+R | Refresh |
 | Space | Quick look (preview) of the selected item; press it again or Esc to close |
+| K | In Quick Look on a video: play or pause |
+| Left, Right | In Quick Look on a video: back or forward 5 seconds (on a PDF or slides: turn pages) |
 | Shift+F10 or the Menu key | Open the context menu for the selection |
 
 Changing files:

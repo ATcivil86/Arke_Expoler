@@ -20,6 +20,7 @@
 //!                               remove Arke from this PC (see `uninstall.rs`)
 //!   arke --shell-host           (internal) hidden context menu process, see `shell_host.rs`
 //!   arke --thumb-host           (internal) hidden video thumbnail process, see `thumb_host.rs`
+//!   arke --video-host           (internal) hidden process playing Quick Look's videos, see `video_host.rs`
 //!   arke --pick-file            (internal) one file dialog for Settings, see `platform/src/windows/picker.rs`
 //!   arke -Embedding             (internal) COM starts Arke for the folder verbs, see
 //!                               `platform/windows/folder_com.rs`
@@ -109,6 +110,7 @@ mod update;
 mod update_quiet;
 mod update_route;
 mod update_sig;
+mod video_host;
 mod whats_new;
 mod workspace;
 
@@ -404,7 +406,7 @@ pub fn run() -> std::process::ExitCode {
     reason = "Startup order (args, handoff to the resident process, window, settings-driven pieces) reads best top to bottom in one place"
 )]
 fn app_main(mut args: Args) {
-    if run_shell_host() || run_thumb_host() {
+    if run_shell_host() || run_thumb_host() || run_video_host() {
         return;
     }
     // Launched by the old version (auto-update): wait for it to exit before taking over residency.
@@ -1814,6 +1816,19 @@ fn run_thumb_host() -> bool {
         return false;
     }
     thumb_host::run();
+    true
+}
+
+/// `arke.exe --video-host`: plays Quick Look's videos (see `video_host.rs`). No window, no
+/// residency or settings.
+fn run_video_host() -> bool {
+    if std::env::args_os()
+        .nth(1)
+        .is_none_or(|a| a != video_host::HOST_ARG)
+    {
+        return false;
+    }
+    video_host::run();
     true
 }
 

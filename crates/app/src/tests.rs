@@ -67,6 +67,7 @@ mod properties_card;
 mod properties_lost;
 mod properties_window;
 mod quick_look;
+mod quick_look_video;
 mod quiet_toasts;
 mod quiet_update;
 mod remote;
@@ -137,6 +138,90 @@ unsafe impl Sync for FakeClipboardData {}
 /// What a folder visit reports when the shell selects items in it.
 type SelectCallback = Box<dyn Fn(Vec<Arc<str>>) + Send>;
 
+/// A video host with no decoding, for Quick Look's player: each video opens as a 64 × 36 clip of
+/// a minute with sound (`broken*` and `nocodec*` fail to open; `nocodec*` still has a thumbnail,
+/// `broken*` none; `noplayer*` can't be played here at all), plays
+/// and pauses when told, and seeks where it is told. It hands out no texture handles, so nothing
+/// real is ever drawn or closed. Every command it gets is kept, with its session.
+#[derive(Default)]
+struct FakeVideoHost {
+    commands: Arc<Mutex<Vec<(u64, crate::video_host::Command)>>>,
+    sessions: std::sync::atomic::AtomicU64,
+}
+
+impl FakeVideoHost {
+    fn open(&self, path: &Path) -> Option<crate::video_host::VideoSession> {
+        use crate::video_host::{Command, PlayState, Report, VideoSession};
+        let name = path
+            .file_name()
+            .map_or_default(|n| n.to_string_lossy().into_owned());
+        if name.starts_with("noplayer") {
+            return None;
+        }
+        let id = self.sessions.fetch_add(1, Ordering::Relaxed) + 1;
+        let (commands, from_session) = flume::unbounded::<Command>();
+        let (to_session, reports) = flume::unbounded();
+        let log = Arc::clone(&self.commands);
+        std::thread::spawn(move || {
+            let send = |report| {
+                let _ = to_session.send(report);
+            };
+            if name.starts_with("broken") || name.starts_with("nocodec") {
+                send(Report::Error {
+                    session: id,
+                    text: "no codec (test)".into(),
+                });
+            } else {
+                send(Report::Opened {
+                    session: id,
+                    width: 64,
+                    height: 36,
+                    duration: Some(60.),
+                    has_audio: true,
+                    handles: Vec::new(),
+                });
+                send(Report::Frame {
+                    session: id,
+                    index: 0,
+                    position: 0.,
+                });
+            }
+            // Each command is answered before it is kept, so a test that sees it kept knows its
+            // answer is on the way.
+            for command in from_session.iter() {
+                match &command {
+                    Command::Play => send(Report::State {
+                        session: id,
+                        state: PlayState::Playing,
+                    }),
+                    Command::Pause => send(Report::State {
+                        session: id,
+                        state: PlayState::Paused,
+                    }),
+                    Command::Seek { seconds } => send(Report::Frame {
+                        session: id,
+                        index: 1,
+                        position: *seconds,
+                    }),
+                    Command::Close => send(Report::Closed { session: id }),
+                    _ => {}
+                }
+                let closed = command == Command::Close;
+                log.lock().push((id, command));
+                if closed {
+                    break;
+                }
+            }
+        });
+        Some(VideoSession::new(id, commands, reports, |_| {}))
+    }
+
+    /// The commands the host got so far, with their sessions.
+    fn commands(&self) -> Vec<(u64, crate::video_host::Command)> {
+        self.commands.lock().clone()
+    }
+}
+
 #[derive(Default)]
 struct FakeShell {
     /// What Windows' Quick Access has pinned (`None`: unreadable).
@@ -164,6 +249,8 @@ struct FakeShell {
     video_thumbs: Mutex<Vec<PathBuf>>,
     /// Files asked for their details; ones named `silent*` have none.
     detail_reads: Mutex<Vec<PathBuf>>,
+    /// Videos played in Quick Look (`Shell::open_video`), by the fake host below.
+    videos: FakeVideoHost,
     /// Icon files asked for an icon (file, index, size); only `.ico` files have one.
     resource_icons: Mutex<Vec<(PathBuf, i32, u32)>>,
     system_menus: Mutex<Vec<Vec<PathBuf>>>,
@@ -1392,6 +1479,10 @@ impl Shell for FakeShell {
         Ok((!name.starts_with("silent")).then(|| {
             arke_core::media_info::MediaDetails::from_raw(1920, 1080, 1_870_000_000, 4_500_000)
         }))
+    }
+
+    fn open_video(&self, path: &Path, _max: (u32, u32)) -> Option<crate::video_host::VideoSession> {
+        self.videos.open(path)
     }
 
     fn icon_resource(

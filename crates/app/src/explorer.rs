@@ -85,6 +85,8 @@ pub(crate) use menu::{app_name, open_with_list, pin_is_submenu};
 #[cfg(test)]
 pub(crate) use preview::PreviewBody;
 #[cfg(test)]
+pub(crate) use preview::VideoShown;
+#[cfg(test)]
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
 pub(crate) use top_bar::TitleLayout;
 
@@ -3120,8 +3122,12 @@ impl Explorer {
     }
 
     fn move_left(&mut self, _: &MoveLeft, w: &mut Window, cx: &mut Context<Self>) {
-        // Quick Look on a PDF turns pages first; otherwise the Details tree collapses.
-        if self.turn_pdf_page(preview::PageTurn::Prev, cx) || self.tree_left(cx) {
+        // Quick Look seeks a video back and turns a PDF's pages first; otherwise the Details tree
+        // collapses.
+        if self.video_seek_by(-preview::SEEK_STEP, cx)
+            || self.turn_pdf_page(preview::PageTurn::Prev, cx)
+            || self.tree_left(cx)
+        {
             return;
         }
         if self.grid_active() {
@@ -3133,7 +3139,10 @@ impl Explorer {
     }
 
     fn move_right(&mut self, _: &MoveRight, w: &mut Window, cx: &mut Context<Self>) {
-        if self.turn_pdf_page(preview::PageTurn::Next, cx) || self.tree_right(cx) {
+        if self.video_seek_by(preview::SEEK_STEP, cx)
+            || self.turn_pdf_page(preview::PageTurn::Next, cx)
+            || self.tree_right(cx)
+        {
             return;
         }
         if self.grid_active() {
@@ -3838,6 +3847,11 @@ impl Explorer {
             return;
         };
         if text.is_empty() || text.chars().any(char::is_control) {
+            return;
+        }
+        // K plays or pauses the video Quick Look plays (Space closes Quick Look, as ever).
+        if text.eq_ignore_ascii_case("k") && self.video_toggle_play(cx) {
+            cx.stop_propagation();
             return;
         }
         if text == " " && self.search.mode && self.similar_focused() {

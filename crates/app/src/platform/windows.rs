@@ -1105,6 +1105,13 @@ impl Shell for WinShell {
         crate::thumb_host::media_details(path).map_err(|e| ShellError::Host(e.to_string()))
     }
 
+    fn open_video(&self, path: &Path, max: (u32, u32)) -> Option<crate::video_host::VideoSession> {
+        // An unknown adapter (no window has rendered yet) makes the host report an error, and
+        // Quick Look shows the poster frame.
+        let adapter = gpui_windows::adapter_luid().unwrap_or(0);
+        Some(crate::video_host::open(path, adapter, max))
+    }
+
     fn icon_resource(
         &self,
         path: &Path,

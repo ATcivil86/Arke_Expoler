@@ -3775,6 +3775,7 @@ impl Explorer {
         self.poll_conflict_ask(window, cx);
         self.schedule_notice_dismiss(cx);
         self.sync_preview(cx);
+        self.sync_video(cx);
         self.sync_parent_column();
         self.sync_link_targets();
         self.sync_folder_sizes(cx);

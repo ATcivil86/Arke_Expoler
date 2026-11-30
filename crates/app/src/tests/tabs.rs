@@ -3938,7 +3938,8 @@ fn tabs_reorder_with_the_shared_drag(cx: &mut TestAppContext) {
         assert!(!ws.tab_lifted_for_test(1), "put back once let go");
     });
     assert!(
-        ws.update(cx, |ws, _| ws.tab_slide_from_for_test(1)).is_some(),
+        ws.update(cx, |ws, _| ws.tab_slide_from_for_test(1))
+            .is_some(),
         "it glides into its place from under the pointer"
     );
     crate::motion::force_for_test(false);
