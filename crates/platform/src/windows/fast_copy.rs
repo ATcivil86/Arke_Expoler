@@ -1613,7 +1613,7 @@ mod tests {
             plan.items.is_empty() && plan.files.is_empty(),
             "nothing to copy"
         );
-        assert_eq!(plan.linux, [link.clone()]);
+        assert_eq!(plan.linux, std::slice::from_ref(&link));
         let failure = linux_special_failure(&link);
         assert_eq!(
             failure.path,
@@ -1639,7 +1639,13 @@ mod tests {
         let sb = Scratch::new("off");
         let file = sb.file("a.txt", b"a");
         let progress = OpProgress::default();
-        let copied = copy_with(&[file.clone()], &sb.dst(""), &progress, false, false);
+        let copied = copy_with(
+            std::slice::from_ref(&file),
+            &sb.dst(""),
+            &progress,
+            false,
+            false,
+        );
         assert_eq!(copied.rest, [(0, file)]);
         assert!(copied.made.is_empty() && copied.failed.is_empty());
         assert!(!sb.dst("a.txt").exists());
