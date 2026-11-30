@@ -2,8 +2,8 @@
 //! over generated widths.
 //!
 //! The row holds Up, the path bar, the folder's buttons or the selection's, and the view tools.
-//! The item count and the selection's summary aren't in it: they are in the status chip at the
-//! list's corner (`explorer/status_chip.rs`). The path bar keeps a share of the row that only
+//! The item count and the selection's summary aren't in it: they are in the status row along the
+//! paper's bottom (`explorer/status_chip.rs`). The path bar keeps a share of the row that only
 //! the pane's width sets ([`path_bar_width`]), never the folder shown: what folds depends on the
 //! width alone, so at a given width the row shows the same buttons in a deep folder as in a
 //! shallow one, and they don't come and go as you navigate. The path bar also takes whatever
@@ -645,7 +645,7 @@ mod tests {
     ///
     /// Before, the row had to leave the path all of that, and with the selection's summary in it
     /// every button went into "⋯". Now the path bar keeps its share of the pane (284.8), and with
-    /// the summary in the status chip every button fits beside it, Sort too.
+    /// the summary in the status row every button fits beside it, Sort too.
     #[test]
     fn a_960_px_window_keeps_the_buttons_in_a_deep_folder() {
         let parts = RowParts {

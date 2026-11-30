@@ -1530,7 +1530,7 @@ impl Workspace {
                 }),
             ),
             // One card: what the list shows of the selection, the check boxes and the item count
-            // with the selection's summary at its corner (#528).
+            // with the selection's summary in the status row under the list (#528).
             div()
                 .flex()
                 .flex_col()

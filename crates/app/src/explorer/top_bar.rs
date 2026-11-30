@@ -13,7 +13,7 @@
 //!
 //! Pane row (the first row of each pane's paper): Up, the path bar, a chip while the pane is
 //! filtered, the folder's or the selection's buttons, and the view buttons. The item count and
-//! the selection's summary are in the status chip at the list's corner
+//! the selection's summary are in the status row along the paper's bottom
 //! (`explorer/status_chip.rs`, #528). The path bar keeps a share of the row set by the pane's
 //! width, and takes what the rest leaves over; what folds beside it depends on the width alone,
 //! never on the folder shown (see `explorer/fold.rs`).

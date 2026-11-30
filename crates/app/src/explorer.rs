@@ -802,8 +802,6 @@ pub(crate) struct Explorer {
     list_bounds: marquee::ListBounds,
     /// What the pane row measured of itself on the last frame (`view.rs` keeps it).
     row_slots: view::RowSlots,
-    /// The item count and the selection's summary at the list's corner (`status_chip.rs`).
-    status_chip: status_chip::StatusChip,
     /// Where the pane row's folded Sort went (#474).
     pub(crate) row_fold: RowFold,
     /// The title row's search box width and the press-to-drag on the path bar.
@@ -934,7 +932,7 @@ pub(crate) struct DisplayPrefs {
     pub(crate) show_extensions: bool,
     /// Checkboxes next to items (settings).
     pub(crate) show_checkboxes: bool,
-    /// The item count and the selection's summary at the list's corner (settings).
+    /// The status row at the paper's bottom, with the item count (settings, #528).
     pub(crate) status_chip: bool,
     /// Group details view by sort column (settings).
     pub(crate) group_rows: bool,
@@ -1132,7 +1130,6 @@ impl Explorer {
             marquee: None,
             list_bounds: marquee::ListBounds::default(),
             row_slots: view::RowSlots::new(),
-            status_chip: status_chip::StatusChip::default(),
             row_fold: RowFold::default(),
             top_row: top_bar::TopRow::default(),
             toolbar: toolbar::ToolbarKeys::new(cx.focus_handle()),

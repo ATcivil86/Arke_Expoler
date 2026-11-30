@@ -398,14 +398,14 @@ fn a_narrow_window_keeps_everything_in_reach(cx: &mut TestAppContext) {
 }
 
 /// With items selected the pane row shows their actions; the path bar keeps its room. The item
-/// count isn't in the row but in the status chip under it (#528).
+/// count isn't in the row but in the status row under the list (#528).
 #[gpui::test]
 fn the_selection_actions_share_the_pane_row(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1600.);
-    let chip = bounds(cx, "status-chip");
+    let status = bounds(cx, "status-row");
     assert!(
-        chip.top() >= bounds(cx, "pane-row").bottom(),
-        "the item count is under the row: {chip:?}"
+        status.top() >= bounds(cx, "pane-row").bottom(),
+        "the item count is under the list, not in the row: {status:?}"
     );
     // Narrow enough for the selection to give way.
     cx.simulate_resize(size(px(1000.), px(650.)));
@@ -1028,7 +1028,7 @@ fn the_folded_selection_opens_from_the_keyboard(cx: &mut TestAppContext) {
 }
 
 /// A split pane in a small window has no room for any of the selection's buttons: they all fold
-/// into "⋯", which opens the selection's menu, and the status chip still says how many are
+/// into "⋯", which opens the selection's menu, and the status row still says how many are
 /// selected. A wide pane keeps the buttons.
 #[gpui::test]
 fn a_narrow_pane_folds_the_selection_actions_into_a_menu(cx: &mut TestAppContext) {
