@@ -484,6 +484,10 @@ fn drive(
 
 /// Starts a host if none runs, makes `route` the session reports go to, and sends the open; a
 /// host that exited meanwhile (its idle exit) is started again once.
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "held across starting the host, so two opens never start two hosts; a session thread"
+)]
 fn send_open(open: &Command, route: Route) -> Result<(), String> {
     let line = encode(open).ok_or("can't encode the open")?;
     let mut state = STATE.lock();

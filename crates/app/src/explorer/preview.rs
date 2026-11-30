@@ -4263,6 +4263,10 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // A video Quick Look plays covers its poster frame once its first frame is in.
+        if let Some(player) = self.video_player(preview, cx) {
+            return player;
+        }
         let open = || {
             open_button(
                 "ql-empty-open",
@@ -4271,10 +4275,6 @@ impl Explorer {
             )
             .into_any_element()
         };
-        // A video Quick Look plays covers its poster frame once its first frame is in.
-        if let Some(player) = self.video_player(preview, cx) {
-            return player;
-        }
         let kind = file_kind(&preview.entry);
         let zoom = self.doc_zoom();
         let (width, height, image) = match &preview.body {

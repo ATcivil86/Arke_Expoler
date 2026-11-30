@@ -962,7 +962,9 @@ mod tests {
             room in 0_f32..1600.,
         ) {
             let layout = row_layout(room, share, &parts);
-            if parts.fits(&parts.folded(), share, room) {
+            // Folding adds the "more" button, so with no sort or toggles to fold it isn't the
+            // narrowest: what is chosen may fit where everything folded doesn't.
+            if parts.fits(&parts.folded(), share, room) || parts.fits(&layout, share, room) {
                 prop_assert!(!layout.squeezed, "{:?}", layout);
                 prop_assert!(parts.fits(&layout, share, room), "{:?}", layout);
             } else {

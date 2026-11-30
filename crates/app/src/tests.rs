@@ -140,7 +140,8 @@ type SelectCallback = Box<dyn Fn(Vec<Arc<str>>) + Send>;
 
 /// A video host with no decoding, for Quick Look's player: each video opens as a 64 × 36 clip of
 /// a minute with sound (`broken*` and `nocodec*` fail to open; `nocodec*` still has a thumbnail,
-/// `broken*` none; `noplayer*` can't be played here at all), plays
+/// `broken*` none; `noplayer*` can't be played here at all; `slow*` opens but its first frame never
+/// comes), plays
 /// and pauses when told, and seeks where it is told. It hands out no texture handles, so nothing
 /// real is ever drawn or closed. Every command it gets is kept, with its session.
 #[derive(Default)]
@@ -180,15 +181,17 @@ impl FakeVideoHost {
                     has_audio: true,
                     handles: Vec::new(),
                 });
-                send(Report::Frame {
-                    session: id,
-                    index: 0,
-                    position: 0.,
-                });
+                if !name.starts_with("slow") {
+                    send(Report::Frame {
+                        session: id,
+                        index: 0,
+                        position: 0.,
+                    });
+                }
             }
             // Each command is answered before it is kept, so a test that sees it kept knows its
             // answer is on the way.
-            for command in from_session.iter() {
+            for command in &from_session {
                 match &command {
                     Command::Play => send(Report::State {
                         session: id,

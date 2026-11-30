@@ -389,6 +389,8 @@ impl Explorer {
                 .debug_selector(|| "ql-video".into())
                 .relative()
                 .size_full()
+                // Black around the picture on every side, like a player's letterbox.
+                .bg(gpui::black())
                 .overflow_hidden()
                 .cursor_pointer()
                 .child(picture)
