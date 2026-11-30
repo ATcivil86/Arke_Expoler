@@ -43,6 +43,7 @@ pub mod shell_drop;
 pub mod takeover;
 pub mod text;
 pub mod tray;
+pub mod video;
 pub mod viewsite;
 pub mod virtual_drop;
 
