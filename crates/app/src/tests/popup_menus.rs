@@ -1444,3 +1444,63 @@ fn a_submenu_closes_when_the_pointer_rests_on_the_icon_row(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_eq!(cues_and_depth(&view, cx).map(|c| c.1), Some(0), "closes");
 }
+
+/// A menu that opens with a submenu row under the pointer (one too tall to flip, which is placed
+/// over the pointer) doesn't open that submenu by itself; it does once the pointer moves (#601).
+#[gpui::test]
+fn a_submenu_row_under_the_opening_pointer_waits_for_the_pointer_to_move(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    right_click(&view, cx, Some(0));
+    wait_until(cx, &view, "more options loaded", |v| {
+        v.context_menu
+            .open
+            .as_ref()
+            .is_some_and(|m| m.shell_state().0)
+    });
+    let more = format!("{} ›", t!("menu.more_options"));
+    let ix = menu_labels(&view, cx)
+        .unwrap()
+        .iter()
+        .position(|l| *l == more)
+        .expect("the menu has a 'more options' submenu row");
+    let (popup, _) = level_popup(&view, cx, 0).expect("placed");
+    let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+    let row = view
+        .update(cx, |v, _| {
+            v.context_menu
+                .open
+                .as_ref()
+                .and_then(|m| m.submenu_row_for_test(0, ix))
+        })
+        .expect("the row is drawn")
+        .center();
+    // The menu opened with the pointer on that row.
+    let at = popup_cx.update(|window, _| crate::popup::to_screen(window, row));
+    view.update(cx, |v, _| {
+        if let Some(menu) = v.context_menu.open.as_mut() {
+            menu.opened_at_for_test(at);
+        }
+    });
+    popup_cx.simulate_mouse_move(row, None, Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    assert_eq!(
+        cues_and_depth(&view, cx).map(|c| c.1),
+        Some(0),
+        "a pointer that hasn't moved opens nothing"
+    );
+
+    popup_cx.simulate_mouse_move(row + point(px(12.), px(0.)), None, Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    assert_eq!(
+        cues_and_depth(&view, cx).map(|c| c.1),
+        Some(1),
+        "opens once it moves"
+    );
+}
