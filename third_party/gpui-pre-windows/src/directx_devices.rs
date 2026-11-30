@@ -43,6 +43,18 @@ pub(crate) fn try_to_recover_from_device_lost<T>(mut f: impl FnMut() -> Result<T
         .context("DirectXRenderer failed to recover from lost device after multiple attempts")
 }
 
+/// Arke: the LUID of the adapter the devices were last made on (0 until then), high part over
+/// low part.
+static ADAPTER_LUID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Arke: the LUID of the graphics adapter windows render with (`LUID::HighPart` in the upper 32
+/// bits), so another process can make textures this one can open (see `gpui::SharedTexture`);
+/// `None` before the devices are made. It changes when they are made again after a device lost.
+pub fn adapter_luid() -> Option<u64> {
+    let luid = ADAPTER_LUID.load(std::sync::atomic::Ordering::Relaxed);
+    (luid != 0).then_some(luid)
+}
+
 #[derive(Clone)]
 pub(crate) struct DirectXDevices {
     pub(crate) adapter: IDXGIAdapter1,
@@ -71,6 +83,14 @@ impl DirectXDevices {
                 log::info!("Created device with Direct3D 10.1 feature level.")
             }
             _ => unreachable!(),
+        }
+        // Arke: which adapter renders, for processes that share textures with this one.
+        if let Ok(desc) = unsafe { adapter.GetDesc1() } {
+            let luid = desc.AdapterLuid;
+            ADAPTER_LUID.store(
+                (u64::from(luid.HighPart as u32) << 32) | u64::from(luid.LowPart),
+                std::sync::atomic::Ordering::Relaxed,
+            );
         }
 
         Ok(Self {

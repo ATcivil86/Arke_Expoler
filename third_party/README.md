@@ -267,6 +267,22 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   one already reported that ends meanwhile is reported as cancelled before the next touch event,
   since the recognizer follows one touch at a time and would ignore the others while it waits.
   Touching an anchored popup doesn't activate it (`WM_POINTERACTIVATE`, as `WM_MOUSEACTIVATE`).
+- Shared textures (`src/directx_renderer.rs` `draw_surfaces`, `SharedTextures`, `SharedRing`,
+  `SharedFrame`, `open_shared_ring`, `SHARED_TEXTURE_WAIT_MS`, the `surface_sprites` pipeline and
+  `render`'s `begin_frame`/`end_frame`; `src/directx_devices.rs` `ADAPTER_LUID`, `adapter_luid`;
+  `src/gpui_windows.rs` export): draws gpui-pre's `SurfaceSource::SharedTexture` (see there), the
+  Windows side of the `surface` element, which upstream leaves empty on Windows
+  (`draw_surfaces` did nothing). A ring is opened on this window's device with
+  `ID3D11Device1::OpenSharedResource1` the first frame that draws it (a shader resource view and
+  the keyed mutex per texture) and dropped after the first frame that doesn't, so a window
+  without one does nothing extra; a device lost drops them all. Each frame is drawn with the
+  polychrome sprite shaders as a sprite covering the whole texture (the shader divides the tile
+  by the texture's size), from an instance buffer of its own, with a sampler that clamps at the
+  edges; the texture's keyed mutex is held (key 0) around the draw, and a texture the producer
+  holds past 8 ms is left out of that frame. `AcquireSync` reports a timeout as a success code,
+  so it is called through the vtable and its code compared. `adapter_luid` says which adapter
+  the devices were made on, so the producer (Arke's video host) makes its textures there. Arke
+  plays Quick Look's videos with it (#37).
 - `src/window.rs` `set_background_appearance`: `WindowBackgroundAppearance::AcrylicBackdrop` (see
   gpui-pre below) sets `DWMWA_SYSTEMBACKDROP_TYPE` to `DWMSBT_TRANSIENTWINDOW` (3), through the
   same `dwm_set_window_composition_attribute` as Mica and Mica Alt, so it needs the same Windows 11
@@ -325,6 +341,14 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   line wrappers' char width caches are emptied (the pool's entries stay, since handles out of it
   put their cache back under the same key). Arke calls it with `win::text_locale` when the UI
   language is applied (`crates/app/src/lib.rs` `apply_language`).
+- `src/elements/surface.rs` `SurfaceSource::SharedTexture`, `SharedTexture` and `surface` (now
+  also on Windows), `src/scene.rs` `PaintSurface::texture` and `src/window.rs`
+  `Window::paint_shared_texture` (all Windows only): the `surface` element draws a frame of a
+  ring of Direct3D 11 textures another process shares through NT handles (BGRA, keyed mutex),
+  fitted like an image (`ObjectFit::Contain` letterboxes it). Upstream's surface takes only a
+  CoreVideo buffer (macOS). The ring has an id of its own, so textures opened for one ring are
+  never used for a later one that reuses a handle value. gpui-pre-windows draws it (see there).
+  Arke plays Quick Look's videos with it (#37).
 - `src/platform.rs` `WindowBackgroundAppearance::AcrylicBackdrop`: a third Windows 11 backdrop
   beside `MicaBackdrop` and `MicaAltBackdrop`, applied by gpui-pre-windows (see there). Other
   platforms compare against `Blurred` only, so they treat it like any other non-blurred
