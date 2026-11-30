@@ -10159,6 +10159,14 @@ shortcuts.none:
   es: Sin asignar
   pt-BR: Não definido
   ja: 未設定
+shortcuts.no_match:
+  en: No command or key matches
+  zh-TW: 沒有符合的指令或按鍵
+  zh-CN: 没有符合的命令或按键
+  de: Kein Befehl und keine Taste passt
+  es: Ningún comando ni tecla coincide
+  pt-BR: Nenhum comando ou tecla corresponde
+  ja: 一致するコマンドやキーはありません
 shortcuts.taken:
   en: "%{key} is already used by %{command}"
   zh-TW: "%{key} 已被「%{command}」使用"

@@ -255,7 +255,7 @@ pub(super) fn section(
                     .flex()
                     .items_center()
                     .text_color(theme::text_subtle())
-                    .child(t!("palette.no_match").to_string()),
+                    .child(t!("shortcuts.no_match").to_string()),
             )
         })
         .children(rows)
