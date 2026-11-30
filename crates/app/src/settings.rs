@@ -688,8 +688,8 @@ pub(crate) struct Settings {
     pub(crate) point_to_select: bool,
     /// Selection checkboxes to the left of items.
     pub(crate) show_checkboxes: bool,
-    /// The item count and the selection's summary in a small label at the list's bottom-left
-    /// corner (#528). On by default; files from before it load with it on.
+    /// The item count and the selection's summary in a thin status row under the list (#528).
+    /// On by default; files from before it load with it on.
     pub(crate) status_chip: bool,
     /// Group rows in details view by the sort column.
     pub(crate) group_rows: bool,

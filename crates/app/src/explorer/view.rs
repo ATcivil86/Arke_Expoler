@@ -235,7 +235,7 @@ impl Explorer {
     }
 
     /// With nothing selected, the pane row's end before the view buttons: paste and new folder.
-    /// The folder's item count is in the status chip at the list's corner (#528).
+    /// The folder's item count is in the status row under the list (#528).
     pub(super) fn render_folder_actions(
         &self,
         compact: bool,
@@ -388,7 +388,7 @@ impl Explorer {
     }
 
     /// The selection's buttons in the pane row, drawn as `layout` says (see [`Self::row_layout`]).
-    /// How many are selected and their size are in the status chip at the list's corner (#528).
+    /// How many are selected and their size are in the status row under the list (#528).
     pub(super) fn render_selection_actions(
         &self,
         layout: SelectionLayout,
@@ -782,7 +782,7 @@ impl Explorer {
         self.selection_totals()?.size
     }
 
-    /// What the status chip at the list's corner says about the folder or the search: the item
+    /// What the status row under the list says about the folder or the search: the item
     /// count and the like (`explorer/status_chip.rs`).
     pub(crate) fn info_parts(&self, cx: &App) -> Vec<String> {
         let mut parts: Vec<String> = Vec::new();
@@ -1511,19 +1511,10 @@ impl Explorer {
             .min_h_0()
             .min_w_0()
             .child(self.with_scrollbar(list, handle))
-            // Starting after the status chip, which sits over the list's bottom-left corner.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(self.status_chip_inset())
-                    .right_0()
-                    .child(crate::scrollbar::hscrollbar(
-                        base,
-                        Rc::clone(&self.hscrollbar_drag),
-                    )),
-            )
+            .child(crate::scrollbar::hscrollbar(
+                base,
+                Rc::clone(&self.hscrollbar_drag),
+            ))
             .into_any_element()
     }
 
@@ -1897,10 +1888,9 @@ impl Explorer {
                     self.no_match_state(t!("list.no_match").into_owned(), None, cx)
                 }
                 Some(_) => {
-                    let tail = self.status_chip_tail(self.row_height());
                     let list = uniform_list(
                         "search-results",
-                        self.search_row_count() + tail,
+                        self.search_row_count(),
                         cx.processor(move |this, range: Range<usize>, _window, cx| {
                             this.render_search_rows(range, focused, cx)
                         }),
@@ -1990,13 +1980,6 @@ impl Explorer {
     fn render_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.list_focus.is_focused(window);
         self.measured.ui_scale = window.scale_factor();
-        // The status chip at the list's bottom-left corner: in the column view the current
-        // folder's column's, after the parent column. Made before the list, which leaves room for
-        // it.
-        let column_list = self.columns_active()
-            && !self.show_loading
-            && self.view().is_some_and(|entries| !entries.is_empty());
-        let chip = self.render_status_chip(column_list.then(|| self.parent_column_drawn()), cx);
         let body = self.list_body(focused, cx);
         let count = if self.search.mode {
             self.search.results.as_ref().map_or(0, |r| r.hits.len())
@@ -2005,6 +1988,7 @@ impl Explorer {
         };
         div()
             .id("file-list")
+            .debug_selector(|| "file-list".to_owned())
             .a11y_list(|| self.list_a11y_label(), count)
             .key_context("FileList")
             .track_focus(&self.list_focus)
@@ -2071,7 +2055,6 @@ impl Explorer {
                 this.look_zoom_key(None, window, cx);
             }))
             .child(body)
-            .children(chip)
             .children(self.render_marquee(cx))
             .child(Self::render_zoom_capture(cx))
     }
@@ -2908,7 +2891,7 @@ impl RowSlots {
 
 /// Records the width of the element it's drawn in into `slot`, drawing once more on the next
 /// frame when it changed: a refresh while drawing is dropped (#528).
-pub(super) fn slot_probe(slot: &super::path_bar::SlotWidth) -> impl IntoElement + use<> {
+fn slot_probe(slot: &super::path_bar::SlotWidth) -> impl IntoElement + use<> {
     let slot = Rc::clone(slot);
     gpui::canvas(
         move |b, window, _| {
@@ -3816,6 +3799,8 @@ impl Render for Explorer {
                             )
                             .children(self.render_preview_appearing(window, cx)),
                     )
+                    // The status row along the paper's bottom (`status_chip.rs`, #528).
+                    .children(self.render_status_row(cx))
                     .children((self.pane.split && self.pane.active).then(active_outline))
                     .children(searching.then(search_outline))
                     .children(self.render_toast_stack(cx)),

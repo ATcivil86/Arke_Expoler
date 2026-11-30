@@ -1,46 +1,27 @@
-//! The status chip (#528): the folder's item count and, with a selection, how many are selected
-//! and their size, in a small label at the bottom-left corner of the list, like Obsidian's status
-//! bar. It used to be in the pane row, where it took room from the path bar.
+//! The status row (#528): the folder's item count and, with a selection, how many are selected
+//! and their size, in a thin row along the bottom of each pane's paper, like File Explorer's
+//! status bar. It used to be in the pane row, where it took room from the path bar.
 //!
-//! - Each pane draws its own, over its own list (in the column view, over the current folder's
-//!   column). It floats over the rows rather than taking a row of its own; scrolled to the end, the
-//!   blank space after the last row (`view::list_tail`, and a little for search results) keeps
-//!   every row clear of it, and the sideways scrollbar starts after it.
-//! - Quiet: small muted text on the paper's own color, a hairline on the sides facing the list,
-//!   square where it meets the list's edges and rounded at its outer corner. No buttons: to
-//!   deselect, click empty space.
+//! - A row of its own under the list (and the preview pane beside it), so it never covers a row:
+//!   the list ends above it. Each pane of a split tab has its own; it doesn't reach the sidebar.
+//! - Quiet: small subtle text on the paper itself, starting where the Name column does, nothing
+//!   on the right; a hairline above it sets it off from the list. It has no background, so the
+//!   paper's rounded bottom corners stay as they are.
 //! - The size is what the selection's totals already know (`selection_totals.rs`): files, and
 //!   folders once their size has been computed; nothing is computed for it.
-//! - Settings › Files and folders can hide it. Screen readers still find the counts then, in a
-//!   status line of no size.
-
-use std::cell::Cell;
+//! - Settings › Files and folders hides it and the list takes the room. Screen readers still find
+//!   the counts then, in a status line of no size.
 
 use arke_core::format::{format_count, format_size};
-use gpui::{AnyElement, App, Pixels, div, prelude::*, px};
+use gpui::{AnyElement, App, div, prelude::*};
 use rust_i18n::t;
 
 use super::Explorer;
-use super::path_bar::SlotWidth;
 use crate::a11y::A11yExt as _;
 use crate::theme;
 
-/// The chip's height.
-fn chip_h() -> Pixels {
-    theme::s_24()
-}
-
-/// What the chip measured of itself on the last frame.
-#[derive(Default)]
-pub(crate) struct StatusChip {
-    /// How wide it was drawn: the sideways scrollbar under it starts after it.
-    width: SlotWidth,
-    /// Whether it is drawn this frame (set before the list is built).
-    shown: Cell<bool>,
-}
-
 impl Explorer {
-    /// What the chip says: the folder's or the search's info ("6 items"), and with a selection
+    /// What the row says: the folder's or the search's info ("6 items"), and with a selection
     /// "1 selected · 12 B". `None` where no list is shown for it to count (a folder that failed to
     /// open, an empty disc).
     fn status_texts(&self, cx: &App) -> Option<(String, Option<String>)> {
@@ -77,118 +58,87 @@ impl Explorer {
         Some(text)
     }
 
-    /// The chip, over the bottom-left corner of the list (drawn in its `relative()` box). That
-    /// corner is the paper's, rounded like it, or in the column view the current folder's column,
-    /// `column` from the list's left edge, square. With the chip turned off, only a status line
-    /// for screen readers.
-    pub(super) fn render_status_chip(
-        &self,
-        column: Option<Pixels>,
-        cx: &App,
-    ) -> Option<AnyElement> {
-        self.status_chip.shown.set(false);
-        let (info, selection) = self.status_texts(cx)?;
-        let spoken = crate::a11y::active().then(|| match &selection {
-            Some(selection) if !info.is_empty() => format!("{info}, {selection}"),
-            Some(selection) => selection.clone(),
-            None => info.clone(),
-        });
+    /// The status row along the bottom of the paper, under the list. Always drawn while the
+    /// setting is on and a list is shown, also while it has nothing to say yet, so the list
+    /// doesn't change height as a folder loads. With the setting off, only a status line for
+    /// screen readers.
+    pub(super) fn render_status_row(&self, cx: &App) -> Option<AnyElement> {
+        let texts = self.status_texts(cx);
+        let spoken = crate::a11y::active()
+            .then(|| {
+                texts
+                    .as_ref()
+                    .map(|(info, selection)| join(info, selection.as_deref(), ", "))
+            })
+            .flatten();
         if !self.display.status_chip {
             let spoken = spoken?;
             return Some(
                 div()
-                    .id("status-chip-a11y")
+                    .id("status-row-a11y")
                     .a11y(gpui::Role::Status, spoken)
                     .absolute()
-                    .left_0()
-                    .bottom_0()
                     .size_0()
                     .into_any_element(),
             );
         }
-        self.status_chip.shown.set(true);
-        let mut chip = div()
-            .id("status-chip")
-            .debug_selector(|| "status-chip".to_owned())
-            .a11y_lazy(gpui::Role::Status, move || spoken.unwrap_or_default())
-            .absolute()
-            .left(column.unwrap_or_default())
-            .bottom_0()
-            .max_w(gpui::relative(0.7))
-            .h(chip_h())
-            .flex()
-            .items_center()
-            .gap(theme::s_12())
-            .px(theme::s_8())
-            .border_t_1()
-            .border_r_1()
-            .border_color(theme::line())
-            .bg(theme::surface())
-            .text_size(theme::fs_12())
-            .text_color(theme::text_muted())
-            // The wheel still scrolls the list under it; a press doesn't reach a row hidden
-            // behind it.
-            .block_mouse_except_scroll()
-            .child(super::view::slot_probe(&self.status_chip.width))
-            .when(!info.is_empty(), |d| {
-                d.child(
+        if self.failed.is_some() {
+            return None;
+        }
+        let (info, selection) = texts.unwrap_or_default();
+        Some(
+            div()
+                .id("status-row")
+                .debug_selector(|| "status-row".to_owned())
+                .a11y_lazy(gpui::Role::Status, move || spoken.unwrap_or_default())
+                .flex_none()
+                .h(theme::s_24())
+                .flex()
+                .items_center()
+                .gap(theme::s_16())
+                // Where the Name column starts (the list's inset and the row's padding).
+                .pl(theme::list_inset() + super::layout::row_pad_l())
+                .pr(theme::s_16())
+                .border_t_1()
+                .border_color(theme::line())
+                .overflow_hidden()
+                .text_size(theme::fs_12())
+                .text_color(theme::text_subtle())
+                .when(!info.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .debug_selector(|| "status-row-info".to_owned())
+                            .min_w_0()
+                            .truncate()
+                            .child(info),
+                    )
+                })
+                .children(selection.map(|selection| {
                     div()
-                        .debug_selector(|| "status-chip-info".to_owned())
-                        .min_w_0()
-                        .truncate()
-                        .child(info),
-                )
-            })
-            .children(selection.map(|selection| {
-                div()
-                    .debug_selector(|| "status-chip-selection".to_owned())
-                    .flex_none()
-                    .child(selection)
-            }));
-        // Square where it meets the list's edges, rounded at its outer corner. Set on the style:
-        // the corner-by-corner helpers take no theme token.
-        let bottom_left = if column.is_some() {
-            px(0.)
-        } else {
-            theme::r_paper()
-        };
-        let radii = &mut chip.style().corner_radii;
-        radii.top_right = Some(theme::r_8().into());
-        radii.bottom_left = Some(bottom_left.into());
-        Some(chip.into_any_element())
+                        .debug_selector(|| "status-row-selection".to_owned())
+                        .flex_none()
+                        .child(selection)
+                }))
+                .into_any_element(),
+        )
     }
 
-    /// Where the sideways scrollbar along the list's bottom starts: after the chip, while it is
-    /// drawn.
-    pub(super) fn status_chip_inset(&self) -> Pixels {
-        if self.status_chip.shown.get() {
-            self.status_chip.width.get()
-        } else {
-            px(0.)
-        }
-    }
-
-    /// Blank items of height `item` to add after a list's last row so that, scrolled to the end,
-    /// no row is left under the chip (lists without `view.rs`'s own blank tail: search results).
-    pub(super) fn status_chip_tail(&self, item: Pixels) -> usize {
-        if !self.status_chip.shown.get() || item <= px(0.) {
-            return 0;
-        }
-        // One or two rows, so the cast can't truncate.
-        (chip_h() / item).ceil() as usize
-    }
-
-    /// Tests: the chip's text as drawn, or `None` where none is drawn.
+    /// Tests: the row's text as drawn, or `None` where none is drawn.
     #[cfg(test)]
     pub(crate) fn status_chip_text_for_test(&self, cx: &App) -> Option<String> {
         if !self.display.status_chip {
             return None;
         }
         let (info, selection) = self.status_texts(cx)?;
-        Some(match selection {
-            Some(selection) if !info.is_empty() => format!("{info} · {selection}"),
-            Some(selection) => selection,
-            None => info,
-        })
+        Some(join(&info, selection.as_deref(), " · "))
+    }
+}
+
+/// The info and the selection's text on one line, `sep` between them.
+fn join(info: &str, selection: Option<&str>, sep: &str) -> String {
+    match selection {
+        Some(selection) if !info.is_empty() => format!("{info}{sep}{selection}"),
+        Some(selection) => selection.to_owned(),
+        None => info.to_owned(),
     }
 }

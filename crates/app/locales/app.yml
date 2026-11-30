@@ -1621,13 +1621,13 @@ settings.checkboxes_desc:
   pt-BR: Selecione vários itens sem segurar Ctrl
   ja: Ctrl キーを押さずに複数の項目を選択
 settings.status_chip:
-  en: "Item count in the list's corner"
-  zh-TW: "在清單角落顯示項目數"
-  zh-CN: "在列表角落显示项目数"
-  de: Elementanzahl in der Ecke der Liste
-  es: Número de elementos en la esquina de la lista
-  pt-BR: Número de itens no canto da lista
-  ja: 一覧の隅に項目数を表示
+  en: "Status bar under the list"
+  zh-TW: "在清單下方顯示狀態列"
+  zh-CN: "在列表下方显示状态栏"
+  de: Statusleiste unter der Liste
+  es: Barra de estado bajo la lista
+  pt-BR: Barra de status abaixo da lista
+  ja: 一覧の下にステータス バーを表示
 checks.select_all:
   en: Select all
   zh-TW: 全選
