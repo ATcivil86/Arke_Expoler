@@ -73,7 +73,12 @@ struct DirectXResources {
     swap_chain: IDXGISwapChain1,
     render_target: Option<ID3D11Texture2D>,
     render_target_view: Option<ID3D11RenderTargetView>,
-    depth_stencil_texture: ID3D11Texture2D,
+    // Arke: made on the first frame that has an opaque rectangle (the only thing that writes
+    // depth) and dropped on resize or on the next frame without one, instead of always. It takes
+    // 4 of the 16 bytes per window pixel, and on GPUs that share system memory it counts as the
+    // process's private bytes (#95). Without it the depth test is off, which changes nothing
+    // when nothing writes depth.
+    depth_stencil_texture: Option<ID3D11Texture2D>,
     depth_stencil_view: Option<ID3D11DepthStencilView>,
 
     // Cached viewport
@@ -296,15 +301,15 @@ impl DirectXRenderer {
                     .context("missing render target view")?,
                 clear_color,
             );
-            device_context.ClearDepthStencilView(
-                resources
-                    .depth_stencil_view
-                    .as_ref()
-                    .context("missing depth stencil view")?,
-                D3D11_CLEAR_DEPTH.0,
-                0.0,
-                0,
-            );
+            // Arke: only frames with an opaque rectangle have a depth buffer (see `render`).
+            if let Some(depth_stencil_view) = resources.depth_stencil_view.as_ref() {
+                device_context.ClearDepthStencilView(
+                    depth_stencil_view,
+                    D3D11_CLEAR_DEPTH.0,
+                    0.0,
+                    0,
+                );
+            }
             device_context.OMSetRenderTargets(
                 Some(slice::from_ref(&resources.render_target_view)),
                 resources.depth_stencil_view.as_ref(),
@@ -500,6 +505,10 @@ impl DirectXRenderer {
         scene: &Scene,
         background_appearance: WindowBackgroundAppearance,
     ) -> Result<()> {
+        // Arke: the depth buffer only matters when the opaque pass writes it, so a frame without
+        // opaque rectangles goes without it (see `DirectXResources::depth_stencil_texture`).
+        let has_opaque_rectangles = scene.quads.iter().any(is_opaque_rectangle);
+        self.ensure_depth_buffer(has_opaque_rectangles)?;
         let depth_scale = quad_depth_scale(scene.quads.len());
         self.pre_draw(
             &match background_appearance {
@@ -516,7 +525,8 @@ impl DirectXRenderer {
             .and_then(|devices| devices.annotation.clone())
             .filter(|annotation| unsafe { annotation.GetStatus().as_bool() });
 
-        if !scene.quads.is_empty() {
+        // Arke: upstream runs this pass for any quad; it draws nothing without opaque rectangles.
+        if has_opaque_rectangles {
             let _annotation = annotation.as_ref().map(|annotation| {
                 Annotation::new(
                     annotation,
@@ -695,6 +705,30 @@ impl DirectXRenderer {
                 .context("batch params buffer missing")?,
             quad_count as u32,
         )
+    }
+
+    /// Arke: makes the depth buffer at the window's size when the frame needs it, and drops it
+    /// when it doesn't (#95). It is bound by `pre_draw`.
+    fn ensure_depth_buffer(&mut self, needed: bool) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_mut().context("resources missing")?;
+        if !needed {
+            resources.depth_stencil_view = None;
+            if resources.depth_stencil_texture.take().is_some() {
+                log::debug!("depth buffer dropped: a frame without opaque rectangles");
+            }
+        } else if resources.depth_stencil_texture.is_none() {
+            let (width, height) = (
+                resources.viewport.Width as u32,
+                resources.viewport.Height as u32,
+            );
+            let (texture, view) =
+                create_depth_stencil_texture_and_view(&devices.device, width, height)?;
+            resources.depth_stencil_texture = Some(texture);
+            resources.depth_stencil_view = view;
+            log::debug!("depth buffer made at {width}x{height}");
+        }
+        Ok(())
     }
 
     pub(crate) fn resize(&mut self, new_size: Size<DevicePixels>) -> Result<()> {
@@ -1052,21 +1086,17 @@ impl DirectXResources {
             )?
         };
 
-        let (
-            render_target,
-            render_target_view,
-            depth_stencil_texture,
-            depth_stencil_view,
-            viewport,
-        ) = create_resources(devices, &swap_chain, width, height)?;
+        let (render_target, render_target_view, viewport) =
+            create_resources(devices, &swap_chain, width, height)?;
         set_rasterizer_state(&devices.device, &devices.device_context)?;
 
         Ok(Self {
             swap_chain,
             render_target: Some(render_target),
             render_target_view,
-            depth_stencil_texture,
-            depth_stencil_view,
+            // Arke: made by the first frame that needs it (`DirectXRenderer::ensure_depth_buffer`).
+            depth_stencil_texture: None,
+            depth_stencil_view: None,
             viewport,
         })
     }
@@ -1078,17 +1108,13 @@ impl DirectXResources {
         width: u32,
         height: u32,
     ) -> Result<()> {
-        let (
-            render_target,
-            render_target_view,
-            depth_stencil_texture,
-            depth_stencil_view,
-            viewport,
-        ) = create_resources(devices, &self.swap_chain, width, height)?;
+        let (render_target, render_target_view, viewport) =
+            create_resources(devices, &self.swap_chain, width, height)?;
         self.render_target = Some(render_target);
         self.render_target_view = render_target_view;
-        self.depth_stencil_texture = depth_stencil_texture;
-        self.depth_stencil_view = depth_stencil_view;
+        // Arke: made again at the new size by the next frame that needs it.
+        self.depth_stencil_texture = None;
+        self.depth_stencil_view = None;
         self.viewport = viewport;
         Ok(())
     }
@@ -1697,22 +1723,13 @@ fn create_resources(
 ) -> Result<(
     ID3D11Texture2D,
     Option<ID3D11RenderTargetView>,
-    ID3D11Texture2D,
-    Option<ID3D11DepthStencilView>,
     D3D11_VIEWPORT,
 )> {
     let (render_target, render_target_view) =
         create_render_target_and_its_view(swap_chain, &devices.device)?;
-    let (depth_stencil_texture, depth_stencil_view) =
-        create_depth_stencil_texture_and_view(&devices.device, width, height)?;
+    // Arke: the depth buffer is made per frame when needed (`ensure_depth_buffer`).
     let viewport = set_viewport(&devices.device_context, width as f32, height as f32);
-    Ok((
-        render_target,
-        render_target_view,
-        depth_stencil_texture,
-        depth_stencil_view,
-        viewport,
-    ))
+    Ok((render_target, render_target_view, viewport))
 }
 
 #[inline]
@@ -1769,6 +1786,29 @@ fn create_depth_stencil_texture_and_view(
     let mut view = None;
     unsafe { device.CreateDepthStencilView(&texture, None, Some(&mut view))? };
     Ok((texture, view))
+}
+
+/// Arke: `is_opaque_rectangle` of `shaders.hlsl`, the quads the opaque pass draws (and the quad
+/// pass leaves out): a solid, fully opaque background with square corners and no border. The
+/// opaque pass is the only one that writes depth, so a frame without such a quad needs no depth
+/// buffer. Keep the two in step: a quad this misses would not be drawn at all.
+fn is_opaque_rectangle(quad: &Quad) -> bool {
+    let corners = &quad.corner_radii;
+    let borders = &quad.border_widths;
+    quad.background
+        .as_solid()
+        .is_some_and(|color| color.a >= 1.0)
+        && [
+            corners.top_left,
+            corners.top_right,
+            corners.bottom_right,
+            corners.bottom_left,
+        ]
+        .iter()
+        .all(|radius| radius.0 == 0.0)
+        && [borders.top, borders.right, borders.bottom, borders.left]
+            .iter()
+            .all(|width| width.0 == 0.0)
 }
 
 #[inline]
@@ -2428,6 +2468,41 @@ mod tests {
             other.quad_pipeline.instances.buffer
         );
         Ok(())
+    }
+
+    // Arke: frames without opaque rectangles go without a depth buffer, so this must find every
+    // quad the shader's opaque pass draws.
+    #[test]
+    fn opaque_rectangles_match_the_shader() {
+        let opaque = Quad {
+            background: solid_background(hsla(0.5, 0.5, 0.5, 1.0)),
+            ..Default::default()
+        };
+        assert!(is_opaque_rectangle(&opaque));
+
+        let translucent = Quad {
+            background: solid_background(hsla(0.5, 0.5, 0.5, 0.99)),
+            ..opaque
+        };
+        assert!(!is_opaque_rectangle(&translucent));
+
+        let mut rounded = opaque;
+        rounded.corner_radii.bottom_left = ScaledPixels(2.0);
+        assert!(!is_opaque_rectangle(&rounded));
+
+        let mut bordered = opaque;
+        bordered.border_widths.right = ScaledPixels(1.0);
+        assert!(!is_opaque_rectangle(&bordered));
+
+        let gradient = Quad {
+            background: linear_gradient(
+                0.0,
+                linear_color_stop(hsla(0.0, 0.0, 0.0, 1.0), 0.0),
+                linear_color_stop(hsla(0.0, 0.0, 1.0, 1.0), 1.0),
+            ),
+            ..opaque
+        };
+        assert!(!is_opaque_rectangle(&gradient));
     }
 
     #[test]
