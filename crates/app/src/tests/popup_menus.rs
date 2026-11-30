@@ -852,9 +852,15 @@ fn a_long_path_bar_folder_menu_has_a_scrollbar(cx: &mut TestAppContext) {
             cx,
         );
     });
+    // The folders are listed on a thread of their own: the menu is placed at once, showing
+    // "Loading", and only draws its list once they arrive. Wait for the list itself, drawn and
+    // measured by the menu's window, not just for the window.
     wait_until(cx, &view, "listed", |v| {
         v.path_popup_for_test()
             .is_some_and(|(placed, ..)| placed.is_some())
+            && v.path_popup_rows_for_test().is_some()
+            && v.path_popup_scroll_for_test()
+                .is_some_and(|(_, max)| max > px(0.))
     });
     cx.run_until_parked();
 
