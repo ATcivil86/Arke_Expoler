@@ -816,6 +816,10 @@ fn a_drop_into_a_folder_a_tab_shows_takes_the_dragged_file(cx: &mut TestAppConte
 /// Drops `paths` from another program on the list's blank area with `modifiers` held, as
 /// Windows hands them over: the drag's keys first, then the drag. Returns what the cursor showed
 /// over the list.
+#[expect(
+    clippy::option_option,
+    reason = "not told yet, or told that a drop does nothing"
+)]
 fn drop_from_another_program(
     cx: &mut VisualTestContext,
     view: &Entity<Explorer>,

@@ -1503,7 +1503,7 @@ fn path_tag_element(label: String, filter: bool, cx: &mut Context<Explorer>) -> 
             cx.stop_propagation();
             cx.emit(ExplorerEvent::Activated);
             // After the workspace has handled the activation, which focuses the pane's list.
-            cx.defer_in(window, |this, window, cx| this.focus_filter_input(window, cx));
+            cx.defer_in(window, Explorer::focus_filter_input);
         }))
         .child(
             div()

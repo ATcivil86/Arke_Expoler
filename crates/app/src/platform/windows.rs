@@ -255,6 +255,7 @@ pub(crate) fn inject_drop(data: windows::Win32::System::Com::IDataObject) {
 #[cfg(test)]
 thread_local! {
     /// What [`show_drop_effect`] was last told on this thread: `None` before any call.
+    #[expect(clippy::option_option, reason = "not told yet, or told that a drop does nothing")]
     static SHOWN_DROP_EFFECT: std::cell::Cell<Option<Option<crate::platform::DropEffect>>> =
         const { std::cell::Cell::new(None) };
 }
@@ -262,6 +263,10 @@ thread_local! {
 /// What tests' drags last showed on the cursor (`Some(None)`: that a drop does nothing), and
 /// forgets it.
 #[cfg(test)]
+#[expect(
+    clippy::option_option,
+    reason = "not told yet, or told that a drop does nothing"
+)]
 pub(crate) fn take_shown_drop_effect() -> Option<Option<crate::platform::DropEffect>> {
     SHOWN_DROP_EFFECT.with(std::cell::Cell::take)
 }
