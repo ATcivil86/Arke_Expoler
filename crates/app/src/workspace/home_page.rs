@@ -464,11 +464,11 @@ impl Workspace {
                 // opened for it (#581), and File Explorer's Home doesn't toggle either.
                 this.open_home(e.modifiers().control, window, cx);
             }))
-            // Middle click opens it in a new tab.
+            // Middle click opens it in a new tab behind.
             .on_mouse_down(
                 gpui::MouseButton::Middle,
                 cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                    this.open_home(true, window, cx);
+                    this.open_page_in_background(super::pages::PageKind::Home, window, cx);
                 }),
             )
             .on_mouse_down(

@@ -1711,6 +1711,7 @@ impl Explorer {
         // In search results the item's folder isn't the one on screen: its location goes there.
         let reveal = self.search.mode;
         let rows = self.preview_details(preview);
+        let label_w = detail_label_w(rows.iter().map(|(key, _)| key.as_str()));
         div()
             .flex()
             .flex_col()
@@ -1752,7 +1753,7 @@ impl Explorer {
                     .gap(theme::s_12())
                     .child(
                         div()
-                            .w(detail_label_w())
+                            .w(label_w)
                             .flex_none()
                             .flex()
                             .items_center()
@@ -1765,7 +1766,9 @@ impl Explorer {
                                     .flex_none()
                                     .text_color(subtle)
                             }))
-                            .child(key),
+                            // Wraps inside the column when a label is longer than it was sized
+                            // for, instead of running over the value (#597).
+                            .child(div().flex_1().min_w_0().child(key)),
                     )
                     .child(div().flex_1().min_w_0().map(|d| {
                         if link {
@@ -3365,9 +3368,22 @@ fn look_stage(viewport: gpui::Size<Pixels>) -> gpui::Size<Pixels> {
     )
 }
 
-/// Width of the label column in the preview pane's Info list (the icon and the longest label).
-fn detail_label_w() -> gpui::Pixels {
-    crate::theme::scaled_px(96.)
+/// Width of the label column in the preview pane's Info list: the icon and the longest of
+/// `labels` (a language's long ones, "Fecha de modificación", get the room they need, up to a
+/// cap, past which they wrap), and never less than the column the short ones always had.
+fn detail_label_w<'a>(labels: impl Iterator<Item = &'a str>) -> gpui::Pixels {
+    // An estimate by character: wide (CJK) ones take about twice a Latin one's width.
+    let text = labels
+        .map(|label| {
+            label
+                .chars()
+                .map(|c| if c.is_ascii() { 6.4 } else { 12.5 })
+                .sum::<f32>()
+        })
+        .fold(0., f32::max);
+    // The icon and the gap after it.
+    let wanted = text + 20.;
+    crate::theme::scaled_px(wanted.clamp(96., 160.))
 }
 
 /// A path that may wrap after each separator: the line breaker doesn't break after a backslash by

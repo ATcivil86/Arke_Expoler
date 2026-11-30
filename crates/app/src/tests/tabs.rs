@@ -495,6 +495,7 @@ fn the_workspace_name_comes_back_with_the_session(cx: &mut TestAppContext) {
         pinned: false,
         synced: false,
         home: false,
+        page: None,
     };
     cx.update(|cx| {
         WorkspaceStore::global(cx).update(cx, |s, cx| {
@@ -3296,6 +3297,7 @@ fn saved_workspaces_match_pinned_tabs_in_any_spelling(cx: &mut TestAppContext) {
         pinned,
         synced: false,
         home: false,
+        page: None,
     };
     let tabs = vec![tab(r"c:\work\", true), tab(r"C:\x", false)];
     cx.update(|_, cx| {
@@ -3415,6 +3417,7 @@ fn restored_pinned_tabs_are_locked(cx: &mut TestAppContext) {
         pinned,
         synced: false,
         home: false,
+        page: None,
     };
     let session = Session {
         workspace: None,
@@ -3698,6 +3701,7 @@ fn session_restore_brings_back_several_home_tabs(cx: &mut TestAppContext) {
         pinned: false,
         synced: false,
         home,
+        page: None,
     };
     let session = Session {
         workspace: None,
@@ -3736,4 +3740,143 @@ fn session_restore_brings_back_several_home_tabs(cx: &mut TestAppContext) {
             .collect();
         assert_eq!(saved, [true, true, false]);
     });
+}
+
+/// #598: Settings and the Recycle Bin were tabs of their own: a restored session brings them back
+/// as page tabs in their place, and saves them again.
+#[gpui::test]
+fn session_restore_brings_back_settings_and_recycle_bin_tabs(cx: &mut TestAppContext) {
+    use crate::settings::{Session, SessionPage, SessionTab};
+    let fs = folders(&[r"C:\p", r"C:\q", r"C:\r"]);
+    arke_core::fs::mark_ui_thread();
+    rust_i18n::set_locale("en");
+    cx.executor().allow_parking();
+    let tab = |path: &str, page: Option<SessionPage>| SessionTab {
+        panes: vec![p(path)],
+        active_pane: 0,
+        ratio: 0.5,
+        pinned: false,
+        synced: false,
+        home: false,
+        page,
+    };
+    let session = Session {
+        workspace: None,
+        tabs: vec![
+            tab(r"C:\p", None),
+            tab(r"C:\p", Some(SessionPage::Settings)),
+            tab(r"C:\q", Some(SessionPage::Recycle)),
+            tab(r"C:\r", None),
+        ],
+        active: 1,
+    };
+    let services = Services {
+        fs,
+        shell: Arc::new(FakeShell::default()),
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let restore = session.clone();
+    let (ws, cx) = cx.add_window_view(move |window, cx| {
+        Workspace::new(
+            services,
+            p(r"C:\p"),
+            false,
+            Some(restore),
+            None,
+            Instant::now(),
+            window,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            ws.tab_titles_for_test(cx),
+            [
+                "p".to_owned(),
+                t!("settings.title").into_owned(),
+                t!("recycle.title").into_owned(),
+                "r".to_owned()
+            ]
+        );
+        let saved: Vec<Option<SessionPage>> = ws
+            .session_snapshot(cx)
+            .tabs
+            .iter()
+            .map(|t| t.page)
+            .collect();
+        assert_eq!(
+            saved,
+            [
+                None,
+                Some(SessionPage::Settings),
+                Some(SessionPage::Recycle),
+                None
+            ]
+        );
+    });
+}
+
+/// #599: a middle click on Settings or the Recycle Bin opens the page in a new tab behind the
+/// active one; the tab shown stays shown, and a page that is open already isn't opened again.
+#[gpui::test]
+fn middle_click_opens_pages_in_background_tabs(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_settings_in_background_for_test(window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            ws.tab_titles_for_test(cx),
+            ["a".to_owned(), t!("settings.title").into_owned()]
+        );
+    });
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_recycle_in_background_for_test(window, cx)
+    });
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_settings_in_background_for_test(window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), 0);
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            ws.tab_titles_for_test(cx),
+            [
+                "a".to_owned(),
+                t!("recycle.title").into_owned(),
+                t!("settings.title").into_owned()
+            ],
+            "Settings, already open, isn't opened twice"
+        );
+    });
+}
+
+/// A split pane drops the Type column only when its columns leave Name less than its minimum:
+/// switched on, it shows in panes with room for it, as the setting says, and not in narrow ones.
+#[gpui::test]
+fn split_panes_show_the_type_column_when_there_is_room(cx: &mut TestAppContext) {
+    use crate::prefs::Col;
+    let fs = folders(&[r"C:\a", r"C:\b"]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(900.)));
+    let (_, right) = split_to(&ws, cx, r"C:\b");
+    cx.run_until_parked();
+    let types = |view: &Entity<Explorer>, cx: &mut VisualTestContext| {
+        view.update(cx, |v, _| {
+            v.header_for_test().iter().any(|(col, _)| *col == Col::Type)
+        })
+    };
+    assert!(types(&right, cx), "a wide split pane shows Type");
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(900.)));
+    cx.run_until_parked();
+    assert!(!types(&right, cx), "a narrow one leaves it out");
 }

@@ -915,6 +915,25 @@ impl Workspace {
                 self.active = tab_ix;
                 self.open_home_fresh(false, false, window, cx);
             }
+            // Settings and the Recycle Bin were tabs of their own: they come back as such, in
+            // their place (#598).
+            match saved.page {
+                Some(crate::settings::SessionPage::Settings) => {
+                    self.active = tab_ix;
+                    self.show_settings(window, cx);
+                }
+                Some(crate::settings::SessionPage::Recycle) => {
+                    self.active = tab_ix;
+                    self.show_recycle(true, window, cx);
+                    let view = self.active_view().clone();
+                    if view.update(cx, |e, _| {
+                        e.enter_page(arke_core::NavPage::RecycleBin, true)
+                    }) {
+                        self.note_navigation(view.entity_id(), cx);
+                    }
+                }
+                None => {}
+            }
         }
         ids
     }
@@ -1097,7 +1116,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Pane {
         let services = self.services.clone();
-        let view = cx.new(|cx| Explorer::new(services, path, bench, started_at, window, cx));
+        // The sidebar and Home draw the active tab's places: a new tab starts with the ones
+        // already known, not an empty list that shows for the frames until its own load ends
+        // (#588).
+        let known = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.panes.get(tab.active_pane))
+            .map(|pane| Arc::clone(&pane.view.read(cx).places));
+        let view = cx.new(|cx| {
+            let mut explorer = Explorer::new(services, path, bench, started_at, window, cx);
+            if let Some(known) = known {
+                explorer.places = known;
+            }
+            explorer
+        });
         let events = cx.subscribe_in(&view, window, Self::on_explorer_event);
         // Tab titles and the sidebar follow the current folder.
         let observe = cx.observe(&view, |_, _, cx| cx.notify());

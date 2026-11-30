@@ -910,6 +910,9 @@ pub(crate) struct Explorer {
     pub(crate) ring: std::rc::Rc<op_view::RingState>,
     /// Error banner button (server unreachable: retry; login needed: log in).
     pub(crate) error_action: Option<ErrorAction>,
+    /// The full list of failed items behind an operation's error toast, with the toast's text it
+    /// belongs to (it only shows while that text does, #575).
+    pub(crate) error_failures: Option<(String, crate::shell::FailureList)>,
     /// Showing the last cached contents of a network folder (fresh listing pending, or the server
     /// is unreachable).
     pub(crate) showing_cached: bool,
@@ -1191,6 +1194,7 @@ impl Explorer {
             hscrollbar_drag: crate::scrollbar::ScrollbarDrag::default(),
             ring: std::rc::Rc::default(),
             error_action: None,
+            error_failures: None,
             showing_cached: false,
             retry_token: 0,
             last_timing: None,

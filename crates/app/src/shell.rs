@@ -264,6 +264,27 @@ pub(crate) fn items_failed_in(failed: &[ItemFailure], roots: &[PathBuf]) -> Stri
     text
 }
 
+/// Every failed item of a summarized failure, one line each ("a.txt is in use by Word"), and
+/// whether the full list is open: the toast and the operation center show a summary and offer
+/// this list behind it (#575).
+#[derive(Clone, Debug)]
+pub(crate) struct FailureList {
+    pub(crate) lines: Arc<[String]>,
+    pub(crate) open: bool,
+}
+
+/// The full list behind the summary of `error`: `None` unless more than one item failed (one
+/// failure is told whole already).
+pub(crate) fn failure_list(error: &ShellError) -> Option<FailureList> {
+    let (ShellError::Items { failed } | ShellError::Stopped { failed, .. }) = error else {
+        return None;
+    };
+    (failed.len() > 1).then(|| FailureList {
+        lines: failed.iter().map(failure_text).collect(),
+        open: false,
+    })
+}
+
 /// Most names a failure summary lists before "and N more".
 const SUMMARY_NAMES: usize = 3;
 

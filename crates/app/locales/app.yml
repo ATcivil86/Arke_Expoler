@@ -7729,6 +7729,22 @@ toast.retry:
   es: Reintentar
   pt-BR: Tentar novamente
   ja: 再試行
+toast.failures_show:
+  en: "Show all %{count}"
+  zh-TW: "顯示全部 %{count} 項"
+  zh-CN: "显示全部 %{count} 项"
+  de: "Alle %{count} anzeigen"
+  es: "Mostrar los %{count}"
+  pt-BR: "Mostrar todos (%{count})"
+  ja: "%{count} 件すべて表示"
+toast.failures_hide:
+  en: Hide list
+  zh-TW: 收合清單
+  zh-CN: 收起列表
+  de: Liste ausblenden
+  es: Ocultar lista
+  pt-BR: Ocultar lista
+  ja: 一覧を閉じる
 toast.open_default:
   en: Open with default app
   zh-TW: 用預設應用程式開啟

@@ -322,9 +322,21 @@ impl Explorer {
             && !event.keystroke.modifiers.modified()
             && let Some(confirm) = self.confirm_dialog.open.as_mut()
         {
-            confirm.space_down = true;
+            // The button shows pressed while the key is down (a held key repeats: once).
+            if !std::mem::replace(&mut confirm.space_down, true) {
+                cx.notify();
+            }
             cx.stop_propagation();
         }
+    }
+
+    /// Whether the dialog's confirm button is drawn pressed: Space is held down on it.
+    #[cfg(test)]
+    pub(crate) fn confirm_pressed_for_test(&self) -> bool {
+        self.confirm_dialog
+            .open
+            .as_ref()
+            .is_some_and(|c| c.space_down)
     }
 
     /// The release of a Space that went down in the dialog confirms.
@@ -496,6 +508,8 @@ impl Explorer {
                                             true,
                                             confirm.danger,
                                         )
+                                        // Space is held on it: pressed, as under the mouse.
+                                        .when(confirm.space_down, |d| d.opacity(0.8))
                                         .on_click(
                                             cx.listener(|this, _: &ClickEvent, window, cx| {
                                                 this.confirm_ok(&ConfirmOk, window, cx);

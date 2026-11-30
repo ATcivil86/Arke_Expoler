@@ -2309,6 +2309,29 @@ impl Explorer {
                     }));
                 (label, listener)
             });
+            // The summary's full list: the names and reasons of every item that failed.
+            let failures = self
+                .error_failures
+                .as_ref()
+                .filter(|(text, _)| text == error)
+                .map(|(_, list)| list);
+            let details: Option<(_, Listener)> = failures.map(|list| {
+                let label = if list.open {
+                    t!("toast.failures_hide")
+                } else {
+                    t!("toast.failures_show", count = list.lines.len())
+                };
+                let listener: Listener = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if let Some((_, list)) = this.error_failures.as_mut() {
+                        list.open = !list.open;
+                    }
+                    cx.notify();
+                }));
+                (label, listener)
+            });
+            if let Some(list) = failures.filter(|list| list.open) {
+                toasts.push(failure_list_card(&list.lines));
+            }
             // Errors stay until dismissed (or the folder changes), so they can always be closed.
             let close: Listener = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.error = None;
@@ -2321,8 +2344,9 @@ impl Explorer {
                 error.clone(),
                 Tone::Danger,
                 Progress::None,
-                action
+                details
                     .into_iter()
+                    .chain(action)
                     .chain(std::iter::once((t!("toast.close"), close)))
                     .collect(),
             ));
@@ -2483,6 +2507,27 @@ fn toast(
         0.,
         crate::motion::NUDGE,
     )
+}
+
+/// Every item an error summarized, name and reason each, scrolling when there are many (#575).
+fn failure_list_card(lines: &std::sync::Arc<[String]>) -> AnyElement {
+    div()
+        .id("toast-failures")
+        .debug_selector(|| "toast-failures".to_owned())
+        .max_h(crate::theme::scaled_px(220.))
+        .overflow_y_scroll()
+        .px(theme::s_16())
+        .py(theme::s_8())
+        .flex()
+        .flex_col()
+        .gap(theme::s_4())
+        .rounded(theme::r_12())
+        .bg(theme::overlay())
+        .shadow(theme::elev_float())
+        .text_size(theme::fs_12())
+        .text_color(theme::text_muted())
+        .children(lines.iter().map(|line| div().child(line.clone())))
+        .into_any_element()
 }
 
 fn toast_body(
