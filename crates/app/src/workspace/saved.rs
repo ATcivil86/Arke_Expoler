@@ -777,25 +777,9 @@ impl WorkspacesPanel {
     }
 }
 
-/// A text field in the panel (the same look as the network dialog's).
+/// A text field in the panel, growing with its row.
 fn field(input: &Entity<TextInput>, window: &Window, cx: &App) -> impl IntoElement {
-    let focused = input.focus_handle(cx).is_focused(window);
-    div()
-        .flex_1()
-        .min_w_0()
-        .h(theme::h_ctl())
-        .px(theme::s_8())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .when(focused, |d| {
-            d.bg(theme::surface()).border_color(theme::signal_line())
-        })
-        .when(!focused, |d| {
-            d.bg(theme::wash()).border_color(theme::line())
-        })
-        .child(input.clone())
+    crate::controls::field(input, window, cx).flex_1().min_w_0()
 }
 
 fn error_text(error: SharedString) -> impl IntoElement {
@@ -883,28 +867,22 @@ impl Render for WorkspacesPanel {
                     .gap(theme::s_8())
                     .child(field(&self.name, window, cx))
                     .child(
-                        div()
-                            .id("workspaces-save")
-                            .a11y_button(if replaces {
-                                t!("workspaces.replace")
-                            } else {
-                                t!("workspaces.save")
-                            })
-                            .h(theme::h_ctl())
-                            .px(theme::s_16())
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .rounded(theme::r_8())
-                            .cursor_pointer()
-                            .bg(theme::signal())
-                            .text_color(theme::on_signal())
-                            .child(if replaces {
+                        // Beside the name box, at its height.
+                        crate::controls::text_button(
+                            "workspaces-save",
+                            if replaces {
                                 t!("workspaces.replace").into_owned()
                             } else {
                                 t!("workspaces.save").into_owned()
-                            })
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save(cx))),
+                            },
+                            crate::controls::Button::primary().regular(),
+                        )
+                        .a11y_button(if replaces {
+                            t!("workspaces.replace")
+                        } else {
+                            t!("workspaces.save")
+                        })
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save(cx))),
                     ),
             )
             .children(self.error.clone().map(error_text))

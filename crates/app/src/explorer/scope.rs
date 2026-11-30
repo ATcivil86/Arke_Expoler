@@ -822,24 +822,17 @@ impl Explorer {
                     .child(t!("search.index_enable_tip").to_string()),
             )
             .child(
-                div()
-                    .id("scope-enable-index")
-                    .a11y_button(t!("scope.enable"))
-                    .mt(theme::s_8())
-                    .h(theme::h_ctl())
-                    .px(theme::s_16())
-                    .flex()
-                    .items_center()
-                    .rounded(theme::r_8())
-                    .cursor_pointer()
-                    .bg(theme::signal())
-                    .text_color(theme::on_signal())
-                    .hover(|s| s.opacity(0.9))
-                    .child(t!("scope.enable").to_string())
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        GlobalSearch::enable(cx);
-                        this.run_global(cx);
-                    })),
+                crate::controls::text_button(
+                    "scope-enable-index",
+                    t!("scope.enable").into_owned(),
+                    crate::controls::Button::primary().regular(),
+                )
+                .a11y_button(t!("scope.enable"))
+                .mt(theme::s_8())
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    GlobalSearch::enable(cx);
+                    this.run_global(cx);
+                })),
             )
             .into_any_element()
     }
@@ -879,32 +872,17 @@ impl Explorer {
         for (target, id, label) in targets {
             let target = *target;
             row = row.child(
-                div()
-                    .id(*id)
-                    .a11y_lazy(gpui::Role::Button, || label.to_string())
-                    .h(theme::h_ctl())
-                    .px(theme::s_12())
-                    .flex()
-                    .items_center()
-                    .gap(theme::s_6())
-                    .rounded(theme::r_8())
-                    .border_1()
-                    .border_color(theme::line_strong())
-                    .cursor_pointer()
-                    .text_size(theme::fs_14())
-                    .text_color(theme::text())
-                    .hover(|s| s.bg(theme::wash_strong()))
-                    .child(
-                        svg()
-                            .path(target.icon().path())
-                            .size(theme::icon_sm())
-                            .text_color(theme::text_muted()),
-                    )
-                    .child(label.to_string())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.set_scope(target, cx);
-                        this.keep_filter_focus(window, cx);
-                    })),
+                crate::controls::button(
+                    *id,
+                    Some(target.icon()),
+                    Some(label.to_string().into()),
+                    crate::controls::Button::standard().regular(),
+                )
+                .a11y_lazy(gpui::Role::Button, || label.to_string())
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.set_scope(target, cx);
+                    this.keep_filter_focus(window, cx);
+                })),
             );
         }
         Some(row.into_any_element())

@@ -567,13 +567,7 @@ fn toggle_row(switch: ViewSwitch, settings: &Settings, (claim, ring): Mark) -> A
                         .child(desc.into_owned())
                 })),
         )
-        .children(shortcut.map(|keys| {
-            div()
-                .flex_none()
-                .text_size(theme::fs_12())
-                .text_color(theme::text_subtle())
-                .child(keys)
-        }))
+        .children(shortcut.map(crate::controls::keycap))
         .child(div().flex_none().child(crate::workspace::flyout_switch(
             id,
             on,

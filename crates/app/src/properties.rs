@@ -2169,23 +2169,9 @@ fn button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let label = SharedString::from(label.to_string());
-    div()
-        .id(id)
+    crate::controls::text_button(id, label.clone(), crate::controls::Button::standard())
         .debug_selector(move || id.to_owned())
-        .a11y_row_button(label.clone())
-        .h(theme::h_ctl_sm())
-        .px(theme::s_12())
-        .flex()
-        .flex_none()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .border_color(theme::line_strong())
-        .cursor_pointer()
-        .text_size(theme::fs_12())
-        .text_color(theme::text())
-        .hover(|s| s.bg(theme::wash()))
-        .child(label)
+        .a11y_row_button(label)
         .on_click(on_click)
         .into_any_element()
 }
@@ -2198,34 +2184,16 @@ fn action(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let label = SharedString::from(label.to_string());
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .a11y_row_button(label.clone())
-        .h(theme::h_ctl_sm())
-        .px(theme::s_8())
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(theme::s_6())
-        .rounded(theme::r_8())
-        .bg(theme::card())
-        .border_1()
-        .border_color(theme::line())
-        .cursor_pointer()
-        .text_size(theme::fs_12())
-        .text_color(theme::text())
-        .hover(|s| s.bg(theme::wash()))
-        .child(
-            svg()
-                .path(icon.path())
-                .size(px(14.))
-                .flex_none()
-                .text_color(theme::text_muted()),
-        )
-        .child(label)
-        .on_click(on_click)
-        .into_any_element()
+    crate::controls::button(
+        id,
+        Some(icon),
+        Some(label.clone()),
+        crate::controls::Button::standard(),
+    )
+    .debug_selector(move || id.to_owned())
+    .a11y_row_button(label)
+    .on_click(on_click)
+    .into_any_element()
 }
 
 /// A link-like click target (accent text).

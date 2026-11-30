@@ -3375,7 +3375,7 @@ impl Explorer {
                 .flex_none()
                 .items_center()
                 .gap(theme::s_4())
-                .children(keys.iter().copied().map(key_cap))
+                .children(keys.iter().copied().map(crate::controls::keycap))
                 .child(div().ml(theme::s_2()).child(label))
         };
         let up = -std::f32::consts::FRAC_PI_2;
@@ -3556,9 +3556,8 @@ fn detail_icon(key: &str) -> Option<crate::assets::Icon> {
         .map(|(_, icon)| icon)
 }
 
-/// A small icon button for actions next to content (the preview pane's title row): its icon
-/// lights up on a light wash under the mouse, where toolbars' `ghost_button` uses the stronger
-/// pressed wash.
+/// A small icon button for actions next to content (the preview pane's title row): a quiet
+/// button whose icon lights up on a light wash under the mouse.
 fn quiet_button(
     id: &'static str,
     icon: crate::assets::Icon,
@@ -3569,32 +3568,16 @@ fn quiet_button(
     use crate::a11y::A11yExt as _;
     use crate::workspace::TooltipBelowExt as _;
     let tip = SharedString::from(tip.to_string());
-    div()
-        .id(id)
-        .group(id)
-        .a11y_button(tip.clone())
-        .a11y_disabled(!enabled)
-        .size(theme::h_ctl_sm())
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .rounded(theme::r_8())
-        .when(enabled, |d| {
-            d.cursor_pointer()
-                .hover(|s| s.bg(theme::wash()))
-                .on_click(on_click)
-        })
-        .child(
-            gpui::svg()
-                .path(icon.path())
-                .size(theme::icon())
-                .text_color(theme::text_muted())
-                .when(enabled, |s| {
-                    s.group_hover(id, |s| s.text_color(theme::text()))
-                }),
-        )
-        .tooltip_below(tip)
+    crate::controls::button(
+        id,
+        Some(icon),
+        None,
+        crate::controls::Button::quiet().enabled(enabled),
+    )
+    .a11y_button(tip.clone())
+    .a11y_disabled(!enabled)
+    .when(enabled, |d| d.on_click(on_click))
+    .tooltip_below(tip)
 }
 
 /// What sits behind Quick Look's content: the darker stage for images, PDFs and pages to read (so
@@ -3663,43 +3646,17 @@ fn open_button(
     primary: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    use crate::controls::Button;
     let label = SharedString::from(t!("menu.open").into_owned());
-    div()
-        .id(id)
+    let look = if primary {
+        Button::primary().regular()
+    } else {
+        Button::standard()
+    };
+    crate::controls::text_button(id, label.clone(), look)
         .debug_selector(move || id.to_owned())
-        .a11y_button(label.clone())
-        .h(if primary {
-            theme::h_ctl()
-        } else {
-            theme::h_ctl_sm()
-        })
-        .px(if primary {
-            theme::s_16()
-        } else {
-            theme::s_12()
-        })
-        .flex()
-        .flex_none()
-        .items_center()
-        .rounded(theme::r_8())
-        .cursor_pointer()
-        .text_size(if primary {
-            theme::fs_14()
-        } else {
-            theme::fs_12()
-        })
-        .when(primary, |d| {
-            d.bg(theme::signal())
-                .text_color(theme::on_signal())
-                .hover(|s| s.opacity(0.9))
-        })
-        .when(!primary, |d| {
-            d.border_1()
-                .border_color(theme::line_strong())
-                .hover(|s| s.bg(theme::wash()))
-        })
+        .a11y_button(label)
         .on_click(on_click)
-        .child(label)
 }
 
 /// Quick Look's empty states: the kind icon large, a title, an optional detail line, and an Open
@@ -3730,20 +3687,6 @@ fn look_empty(icon: AnyElement, detail: Option<SharedString>, open: AnyElement) 
         }))
         .child(div().mt(theme::s_12()).child(open))
         .into_any_element()
-}
-
-/// A key in Quick Look's hints, like the toolbar's shortcut badges but legible on the card.
-fn key_cap(key: &'static str) -> impl IntoElement {
-    div()
-        .min_w(theme::s_16())
-        .px(theme::s_4())
-        .flex()
-        .justify_center()
-        .rounded(theme::r_4())
-        .border_1()
-        .border_color(theme::line_strong())
-        .text_size(theme::fs_11())
-        .child(key)
 }
 
 /// Smallest card width that still shows the key hints next to the position.

@@ -533,31 +533,17 @@ impl Explorer {
             .unwrap_or_else(|| any_label(facet).into_owned());
         let remove = value.as_ref().map(|v| {
             let label = t!("filter.remove_named", name = format!("{name}: {v}")).into_owned();
-            div()
-                .id(match facet {
-                    Facet::Type => "filter-type-clear",
-                    Facet::Size => "filter-size-clear",
-                    Facet::Date | Facet::Content => "filter-date-clear",
-                })
-                .a11y_button(label)
-                .size(theme::s_24())
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded(theme::r_4())
-                .hover(|s| s.bg(theme::wash_strong()))
-                .child(
-                    svg()
-                        .path(Icon::Close.path())
-                        .size(theme::icon_sm())
-                        .text_color(theme::text_muted()),
-                )
-                .tooltip(crate::workspace::tooltip(t!("filter.remove")))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.set_facet(facet, None, window, cx);
-                }))
+            crate::controls::x_button(match facet {
+                Facet::Type => "filter-type-clear",
+                Facet::Size => "filter-size-clear",
+                Facet::Date | Facet::Content => "filter-date-clear",
+            })
+            .a11y_button(label)
+            .tooltip(crate::workspace::tooltip(t!("filter.remove")))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.set_facet(facet, None, window, cx);
+            }))
         });
         div()
             .id(facet_id(facet))
@@ -574,7 +560,8 @@ impl Explorer {
             .flex_none()
             .h(theme::h_ctl_md())
             .pl(theme::s_12())
-            .pr(if set { theme::s_2() } else { theme::s_8() })
+            // The ×'s center sits 14 px from the edge.
+            .pr(if set { theme::s_4() } else { theme::s_8() })
             .flex()
             .items_center()
             .gap(theme::s_6())

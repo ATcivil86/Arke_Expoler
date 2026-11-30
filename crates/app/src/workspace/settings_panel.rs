@@ -2270,20 +2270,8 @@ fn preview_card(s: &crate::settings::Settings, input: (&Entity<TextInput>, bool)
 /// A text box for an external program's command line (`external.rs`), as wide as the update
 /// route's.
 fn command_field((input, focused): (&Entity<TextInput>, bool)) -> AnyElement {
-    div()
+    crate::controls::field_frame(focused)
         .w(theme::scaled_px(240.))
-        .h(theme::h_ctl())
-        .px(theme::s_8())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .when(focused, |d| {
-            d.bg(theme::surface()).border_color(theme::signal_line())
-        })
-        .when(!focused, |d| {
-            d.bg(theme::wash()).border_color(theme::line())
-        })
         .child(input.clone())
         .into_any_element()
 }
@@ -3568,24 +3556,12 @@ fn accent_body(
         at,
         tiles,
     );
-    let focused = input.focus_handle(cx).is_focused(window);
-    let code = div()
+    // A short code beside the swatches: a field at a small button's height and text size.
+    let code = crate::controls::field(input, window, cx)
         .debug_selector(|| "accent-code".to_owned())
         .w(crate::theme::scaled_px(96.))
         .h(theme::h_ctl_sm())
-        .px(theme::s_8())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .text_size(theme::fs_12())
-        .when(focused, |d| {
-            d.bg(theme::surface()).border_color(theme::signal_line())
-        })
-        .when(!focused, |d| {
-            d.bg(theme::wash()).border_color(theme::line())
-        })
-        .child(input.clone());
+        .text_size(theme::fs_12());
     div()
         .flex()
         .flex_col()
@@ -3773,22 +3749,7 @@ fn background_body(
 ) -> AnyElement {
     let (thumb_w, thumb_h) = BACKDROP_THUMB;
     let input = &page.image_input;
-    let focused = input.focus_handle(cx).is_focused(window);
-    let field = div()
-        .w_full()
-        .h(theme::h_ctl())
-        .px(theme::s_8())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .when(focused, |d| {
-            d.bg(theme::surface()).border_color(theme::signal_line())
-        })
-        .when(!focused, |d| {
-            d.bg(theme::wash()).border_color(theme::line())
-        })
-        .child(input.clone());
+    let field = crate::controls::field(input, window, cx).w_full();
     let thumb = page.backdrop.as_ref();
     let image = thumb.and_then(|t| t.image.clone());
     // Thumbnail, or what stands in for it: nothing chosen, still decoding, or unreadable.
@@ -4336,22 +4297,10 @@ pub(super) fn text_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let label = SharedString::from(label.to_string());
-    div()
-        .id(id)
+    crate::controls::text_button(id, label.clone(), crate::controls::Button::standard())
         .debug_selector(move || id.to_owned())
-        .a11y_row_button(label.clone())
+        .a11y_row_button(label)
         .key_stop()
-        .h(theme::h_ctl_sm())
-        .px(theme::s_12())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .border_color(theme::line_strong())
-        .cursor_pointer()
-        .text_size(theme::fs_12())
-        .hover(|s| s.bg(theme::wash()))
-        .child(label)
         .on_click(on_click)
         .into_any_element()
 }
@@ -4722,19 +4671,7 @@ fn network_row(
     apply: impl Fn(&mut Settings) + 'static,
 ) -> AnyElement {
     let apply = std::rc::Rc::new(apply);
-    let button = div()
-        .id(id)
-        .h(theme::h_ctl_sm())
-        .px(theme::s_12())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .border_color(theme::line_strong())
-        .cursor_pointer()
-        .text_size(theme::fs_12())
-        .hover(|s| s.bg(theme::wash()))
-        .child(action)
+    let button = crate::controls::text_button(id, action, crate::controls::Button::standard())
         .on_click(move |_: &ClickEvent, _, cx: &mut App| {
             let apply = Rc::clone(&apply);
             set(cx, move |st| apply(st));

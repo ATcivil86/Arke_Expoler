@@ -1380,7 +1380,8 @@ fn message(icon: Icon, title: SharedString, hint: Option<SharedString>) -> AnyEl
         .into_any_element()
 }
 
-/// Command bar button: icon plus label, dimmed when disabled.
+/// Command bar button: icon plus label, dimmed when disabled. The same look as the actions in a
+/// folder's context bar: quiet, and red only under the pointer when it deletes.
 fn command(
     id: &'static str,
     icon: Icon,
@@ -1388,33 +1389,17 @@ fn command(
     enabled: bool,
     danger: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let color = match (enabled, danger) {
-        (false, _) => theme::text_disabled(),
-        (true, true) => theme::danger(),
-        (true, false) => theme::text(),
-    };
-    div()
-        .id(id)
-        .a11y_lazy(gpui::Role::Button, || label.to_string())
-        .a11y_disabled(!enabled)
-        .flex_none()
-        .h(theme::h_ctl())
-        .px(theme::s_8())
-        .flex()
-        .items_center()
-        .gap(theme::s_6())
-        .rounded(theme::r_8())
-        .text_color(color)
-        .when(enabled, |d| {
-            d.cursor_pointer().hover(|s| s.bg(theme::wash_strong()))
-        })
-        .child(
-            svg()
-                .path(icon.path())
-                .size(theme::icon())
-                .text_color(color),
-        )
-        .child(label.to_string())
+    let label = SharedString::from(label.to_string());
+    crate::controls::button(
+        id,
+        Some(icon),
+        Some(label.clone()),
+        crate::controls::Button::quiet()
+            .danger(danger)
+            .enabled(enabled),
+    )
+    .a11y_lazy(gpui::Role::Button, || label.to_string())
+    .a11y_disabled(!enabled)
 }
 
 fn menu_row(
@@ -1459,25 +1444,11 @@ fn dialog_button(
     primary: bool,
     danger: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .a11y_button(label.clone())
-        .h(theme::h_ctl())
-        .px(theme::s_16())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .cursor_pointer()
-        .when(primary && danger, |d| {
-            d.bg(theme::danger()).text_color(theme::on_signal())
-        })
-        .when(primary && !danger, |d| {
-            d.bg(theme::signal()).text_color(theme::on_signal())
-        })
-        .when(!primary, |d| {
-            d.border_1()
-                .border_color(theme::line_strong())
-                .hover(|s| s.bg(theme::wash()))
-        })
-        .child(label)
+    use crate::controls::Button;
+    let look = if primary {
+        Button::primary().danger(danger)
+    } else {
+        Button::standard()
+    };
+    crate::controls::text_button(id, label.clone(), look.regular()).a11y_button(label)
 }

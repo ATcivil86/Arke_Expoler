@@ -631,27 +631,13 @@ pub(super) fn dialog_button(
     primary: bool,
     danger: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .a11y_button(label.clone())
-        .h(theme::h_ctl())
-        .px(theme::s_16())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .cursor_pointer()
-        .when(primary && danger, |d| {
-            d.bg(theme::danger()).text_color(theme::on_signal())
-        })
-        .when(primary && !danger, |d| {
-            d.bg(theme::signal()).text_color(theme::on_signal())
-        })
-        .when(!primary, |d| {
-            d.border_1()
-                .border_color(theme::line_strong())
-                .hover(|s| s.bg(theme::wash()))
-        })
-        .child(label)
+    use crate::controls::Button;
+    let look = if primary {
+        Button::primary().danger(danger)
+    } else {
+        Button::standard()
+    };
+    crate::controls::text_button(id, label.clone(), look.regular()).a11y_button(label)
 }
 
 /// Whether a rename changes the extension (folders and case-only changes don't count).

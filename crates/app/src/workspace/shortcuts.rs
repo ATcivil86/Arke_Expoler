@@ -5,8 +5,8 @@
 //! change, so a new shortcut works at once.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, Focusable, Keystroke, SharedString, Subscription,
-    Window, div, prelude::*,
+    AnyElement, App, ClickEvent, Context, Entity, Keystroke, SharedString, Subscription, Window,
+    div, prelude::*,
 };
 use rust_i18n::t;
 
@@ -152,23 +152,10 @@ fn button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     let label = label.into();
-    div()
-        .id(id)
+    crate::controls::text_button(id, label.clone(), crate::controls::Button::standard())
         .debug_selector(move || selector)
-        .a11y_button(label.clone())
+        .a11y_button(label)
         .key_stop()
-        .h(theme::h_ctl_sm())
-        .px(theme::s_12())
-        .flex()
-        .flex_none()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .border_color(theme::line_strong())
-        .cursor_pointer()
-        .text_size(theme::fs_12())
-        .hover(|s| s.bg(theme::wash()))
-        .child(label)
         .on_click(on_click)
 }
 
@@ -195,23 +182,9 @@ pub(super) fn section(
             .collect()
     };
 
-    let focused = page.search.focus_handle(cx).is_focused(window);
-    let field = div()
+    let field = crate::controls::field(&page.search, window, cx)
         .flex_1()
-        .min_w_0()
-        .h(theme::h_ctl())
-        .px(theme::s_8())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .when(focused, |d| {
-            d.bg(theme::surface()).border_color(theme::signal_line())
-        })
-        .when(!focused, |d| {
-            d.bg(theme::wash()).border_color(theme::line())
-        })
-        .child(page.search.clone());
+        .min_w_0();
     let reset_all = (!overrides.is_empty()).then(|| {
         let selector = "shortcuts-reset-all".to_owned();
         button(

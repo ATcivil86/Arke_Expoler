@@ -205,12 +205,20 @@ impl Render for ArchivePasswordDialog {
                     .justify_end()
                     .gap(theme::s_8())
                     .child(
-                        button("archive-password-cancel", t!("confirm.cancel").into_owned(), false)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
+                        button(
+                            "archive-password-cancel",
+                            t!("confirm.cancel").into_owned(),
+                            crate::controls::Button::standard(),
+                        )
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
                     )
                     .child(
-                        button("archive-password-ok", t!("archive_password.ok").into_owned(), true)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
+                        button(
+                            "archive-password-ok",
+                            t!("archive_password.ok").into_owned(),
+                            crate::controls::Button::primary(),
+                        )
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
                     ),
             );
         // Backdrop: clicking outside cancels.
