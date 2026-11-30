@@ -254,8 +254,14 @@ fn a_video_previews_a_frame(cx: &mut TestAppContext) {
             .contains(&PathBuf::from(r"C:\clips\trip.mp4"))
     );
     let rows = view.update(cx, |v, _| v.preview_info_for_test());
+    // The size shown is the video's own, from its details, not the frame's (#574).
     let dimensions = t!("preview.dimensions").to_string();
-    assert!(rows.iter().all(|(key, _)| *key != dimensions), "{rows:?}");
+    let shown: Vec<&str> = rows
+        .iter()
+        .filter(|(key, _)| *key == dimensions)
+        .map(|(_, value)| value.as_str())
+        .collect();
+    assert_eq!(shown, ["1920 × 1080"], "{rows:?}");
 }
 
 /// Put a video into the loading state (past the grace period) and keep the real load from
