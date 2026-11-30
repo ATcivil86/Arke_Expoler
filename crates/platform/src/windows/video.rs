@@ -60,6 +60,7 @@ const WRITE_WAIT_MS: u32 = 100;
 
 /// What [`Player::open`] needs to know.
 pub struct OpenRequest<'a> {
+    /// The video file.
     pub path: &'a Path,
     /// The adapter Arke renders with (`LUID::HighPart` in the upper 32 bits); the textures must be
     /// made on it for Arke to open them.
@@ -68,6 +69,7 @@ pub struct OpenRequest<'a> {
     pub arke_pid: u32,
     /// Frames are scaled down to fit this (device pixels, the screen's size), never up.
     pub max_width: u32,
+    /// See `max_width`.
     pub max_height: u32,
 }
 
@@ -77,9 +79,11 @@ pub struct Opened {
     /// The textures' size: the picture's display size (its pixel aspect ratio applied), fitted
     /// within the request's maximum.
     pub width: u32,
+    /// See `width`.
     pub height: u32,
     /// Length in seconds; `None` when unknown (a live or broken stream).
     pub duration: Option<f64>,
+    /// Whether it has a sound track.
     pub has_audio: bool,
     /// The ring's textures, as NT handles valid in Arke's process ([`RING`] of them).
     pub handles: Vec<u64>,
@@ -88,8 +92,11 @@ pub struct Opened {
 /// Something the engine reports between ticks.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerEvent {
+    /// Playback started (or went on after a seek or a stall).
     Playing,
+    /// Playback paused.
     Paused,
+    /// Playback reached the end.
     Ended,
     /// Playback failed (a decoder error mid-stream, the device gone).
     Error(String),
@@ -335,13 +342,16 @@ impl Player {
                 .GetNativeVideoSize(Some(&raw mut width), Some(&raw mut height))
         }
         .map_err(|e| VideoError::Media(format!("video size: {e}")))?;
-        let (mut ax, mut ay) = (0u32, 0u32);
+        let (mut horizontal, mut vertical) = (0u32, 0u32);
         // SAFETY: as above.
         let aspect = unsafe {
             self.engine
-                .GetVideoAspectRatio(Some(&raw mut ax), Some(&raw mut ay))
+                .GetVideoAspectRatio(Some(&raw mut horizontal), Some(&raw mut vertical))
         };
-        let aspect = aspect.ok().filter(|()| ax > 0 && ay > 0).map(|()| (ax, ay));
+        let aspect = aspect
+            .ok()
+            .filter(|()| horizontal > 0 && vertical > 0)
+            .map(|()| (horizontal, vertical));
         display_size((width, height), aspect, (max_width, max_height))
             .ok_or_else(|| VideoError::Media("no picture".into()))
     }
@@ -436,6 +446,7 @@ impl Player {
         Ok(handles)
     }
 
+    /// Plays from where it is (from the start after the end).
     pub fn play(&self) {
         // SAFETY: plain call on the engine.
         if let Err(err) = unsafe { self.engine.Play() } {
@@ -443,6 +454,7 @@ impl Player {
         }
     }
 
+    /// Pauses where it is.
     pub fn pause(&self) {
         // SAFETY: plain call on the engine.
         if let Err(err) = unsafe { self.engine.Pause() } {
@@ -465,6 +477,7 @@ impl Player {
         }
     }
 
+    /// The sound's volume, 0 (silent) to 1 (full).
     pub fn set_volume(&self, volume: f64) {
         // SAFETY: plain call on the engine.
         if let Err(err) = unsafe { self.engine.SetVolume(volume.clamp(0., 1.)) } {
@@ -472,6 +485,7 @@ impl Player {
         }
     }
 
+    /// Mutes or unmutes the sound, keeping the volume.
     pub fn set_muted(&self, muted: bool) {
         // SAFETY: plain call on the engine.
         if let Err(err) = unsafe { self.engine.SetMuted(muted) } {
@@ -533,8 +547,8 @@ impl Player {
         let rect = RECT {
             left: 0,
             top: 0,
-            right: self.width as i32,
-            bottom: self.height as i32,
+            right: i32::try_from(self.width).unwrap_or(i32::MAX),
+            bottom: i32::try_from(self.height).unwrap_or(i32::MAX),
         };
         let black = MFARGB {
             rgbBlue: 0,
@@ -630,7 +644,7 @@ fn device_on(luid: u64) -> Result<ID3D11Device, VideoError> {
     let factory: IDXGIFactory4 = unsafe { CreateDXGIFactory1() }.map_err(adapter("DXGI"))?;
     let luid = LUID {
         LowPart: luid as u32,
-        HighPart: (luid >> 32) as u32 as i32,
+        HighPart: (luid >> 32) as i32,
     };
     // SAFETY: plain lookup on the factory.
     let gpu: IDXGIAdapter =
@@ -682,8 +696,8 @@ fn display_size(
     if let Some((x, y)) = aspect.filter(|&(x, y)| x > 0 && y > 0 && x != y) {
         w = w * f64::from(x) / f64::from(y);
     }
-    let (max_w, max_h) = (f64::from(max.0.max(1)), f64::from(max.1.max(1)));
-    let scale = (max_w / w).min(max_h / h).min(1.);
+    let (room_width, room_height) = (f64::from(max.0.max(1)), f64::from(max.1.max(1)));
+    let scale = (room_width / w).min(room_height / h).min(1.);
     Some((
         ((w * scale).round() as u32).max(1),
         ((h * scale).round() as u32).max(1),

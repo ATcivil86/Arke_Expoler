@@ -194,8 +194,12 @@ pub(crate) fn run() {
                     break;
                 }
             }
-            Err(flume::RecvTimeoutError::Timeout) if open.is_none() => break,
-            Err(flume::RecvTimeoutError::Timeout) => {}
+            // Idle long enough with nothing open, or Arke is gone.
+            Err(flume::RecvTimeoutError::Timeout) => {
+                if open.is_none() {
+                    break;
+                }
+            }
             Err(flume::RecvTimeoutError::Disconnected) => break,
         }
         let Some((session, player)) = open.as_mut() else {
