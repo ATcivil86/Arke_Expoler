@@ -528,6 +528,14 @@ pub(crate) fn assign(overrides: &mut Overrides, id: &str, chord: &str, swap: boo
     set(overrides, command, vec![chord.to_owned()]);
 }
 
+/// Takes every key away from `id`: stored as an empty list, which is a change like any other
+/// (a command without keys by default has nothing to store). Resetting brings the defaults back.
+pub(crate) fn clear(overrides: &mut Overrides, id: &str) {
+    if let Some(command) = find(id) {
+        set(overrides, command, Vec::new());
+    }
+}
+
 /// Keeps `keys` for `command` unless they are its defaults.
 fn set(overrides: &mut Overrides, command: &Command, keys: Vec<String>) {
     if keys

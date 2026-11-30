@@ -10072,13 +10072,13 @@ shortcuts.search:
   pt-BR: Pesquisar comandos ou teclas
   ja: コマンドまたはキーを検索
 shortcuts.press:
-  en: Press a key (Esc to cancel)
-  zh-TW: 請按下按鍵（Esc 取消）
-  zh-CN: 请按下按键（Esc 取消）
-  de: Taste drücken (Esc zum Abbrechen)
-  es: Presione una tecla (Esc para cancelar)
-  pt-BR: Pressione uma tecla (Esc para cancelar)
-  ja: キーを押してください (Esc でキャンセル)
+  en: Press a key (Esc to cancel, Backspace to clear)
+  zh-TW: 請按下按鍵（Esc 取消，Backspace 清除）
+  zh-CN: 请按下按键（Esc 取消，Backspace 清除）
+  de: Taste drücken (Esc zum Abbrechen, Rücktaste zum Löschen)
+  es: Presione una tecla (Esc para cancelar, Retroceso para borrar)
+  pt-BR: Pressione uma tecla (Esc para cancelar, Backspace para limpar)
+  ja: キーを押してください (Esc でキャンセル、Backspace で解除)
 shortcuts.none:
   en: Not set
   zh-TW: 未設定

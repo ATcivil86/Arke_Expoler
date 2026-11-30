@@ -1794,6 +1794,22 @@ mod tests {
         assert!(old.shortcuts.is_empty() && old.recent_commands.is_empty());
     }
 
+    /// #604: a command cleared in Settings is stored as an empty list of keys and stays cleared
+    /// after a save.
+    #[test]
+    fn a_cleared_shortcut_is_stored_as_an_empty_list() {
+        let mut s = Settings::default();
+        crate::commands::clear(&mut s.shortcuts, "refresh");
+        assert_eq!(s.shortcuts.get("refresh"), Some(&Vec::new()));
+        let bytes = serde_json::to_vec(&s).unwrap();
+        let back = parse_settings(&bytes, Path::new("settings.json")).unwrap();
+        assert_eq!(back.shortcuts, s.shortcuts);
+        let refresh = crate::commands::find("refresh").unwrap();
+        assert!(crate::commands::keys_of(refresh, &back.shortcuts).is_empty());
+        crate::commands::clear(&mut s.shortcuts, "no_such_command");
+        assert_eq!(s.shortcuts.len(), 1);
+    }
+
     /// #278: pinned commands learned to have no source of their own before 0.8.0-rc.2 (a file
     /// without `menu_pin_seen`) are learned again; once it is written by this version, they keep it.
     #[test]
