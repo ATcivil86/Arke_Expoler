@@ -763,24 +763,35 @@ impl Explorer {
         (widths, more)
     }
 
-    /// While search results show in place of the folder: the tag after the breadcrumbs saying so
-    /// (#562), with the place searched.
-    fn search_tag_label(&self) -> Option<String> {
-        self.search_place()
-            .map(|place| t!("search.results_in", place = place).into_owned())
+    /// The tag after the breadcrumbs, and whether it is a filter's. While search results show in
+    /// place of the folder it says so (#562), with the place searched. A filtered pane beside the
+    /// active one says its query: the search box shows the active pane's, and this keeps a
+    /// filtered pane standing out at a glance (#216); a click brings it back to the box.
+    fn path_tag(&self) -> Option<(String, bool)> {
+        if let Some(place) = self.search_place() {
+            return Some((t!("search.results_in", place = place).into_owned(), false));
+        }
+        let filtered = self.pane.split && !self.pane.active && !self.query.trim().is_empty();
+        filtered.then(|| (self.query.clone(), true))
     }
 
-    /// The room [`search_tag`] takes after the breadcrumbs (none without search results).
+    /// The room [`Self::path_tag`] takes after the breadcrumbs (none without a tag).
     fn search_tag_width(&self, window: &Window) -> Pixels {
-        self.search_tag_label().map_or(Pixels::ZERO, |label| {
+        self.path_tag().map_or(Pixels::ZERO, |(label, filter)| {
             let text = super::top_bar::text_width(
                 &label,
                 theme::fs_12(),
                 gpui::FontWeight::NORMAL,
                 window,
             )
-            .ceil();
-            theme::s_4() + theme::s_6() * 2. + theme::icon_sm() + theme::s_4() + text
+            .ceil()
+            .min(tag_text_max());
+            let clear = if filter {
+                theme::s_16() + theme::s_2()
+            } else {
+                Pixels::ZERO
+            };
+            theme::s_4() + theme::s_6() * 2. + theme::icon_sm() + theme::s_4() + text + clear
         })
     }
 
@@ -1014,7 +1025,9 @@ impl Explorer {
             .then(|| Self::roots_chevron(open_menu == Some(Menu::Roots), cx));
         // Search results shown in place of the folder: a tag saying so takes the place of the
         // trailing › (#562), as File Explorer's address bar ends in "Search results in …".
-        let search_tag = self.search_tag_label().map(search_tag);
+        let search_tag = self
+            .path_tag()
+            .map(|(label, filter)| path_tag_element(label, filter, cx));
         // Trailing ›: subfolders of the current folder (left out while the bar is shrunk).
         let tail_open = open_menu == Some(Menu::Tail);
         let tail = current_dir
@@ -1431,11 +1444,28 @@ fn more_piece(i: usize, hidden: Vec<(String, PathBuf)>, cx: &mut Context<Explore
         .into_any_element()
 }
 
-/// The tag after the breadcrumbs while search results show in place of the folder (#562): the
-/// scope chip's look, so it reads as the search box's.
-fn search_tag(label: String) -> AnyElement {
-    div()
-        .debug_selector(|| "path-search-tag".to_owned())
+/// Widest the text of the tag after the breadcrumbs gets (cut off with "…").
+fn tag_text_max() -> Pixels {
+    crate::theme::scaled_px(180.)
+}
+
+/// The tag after the breadcrumbs ([`Explorer::path_tag`]): the scope chip's look, so it reads as
+/// the search box's. A filter's (`filter`) brings the pane back to the box when clicked, and its
+/// × clears the filter.
+fn path_tag_element(label: String, filter: bool, cx: &mut Context<Explorer>) -> AnyElement {
+    let tag = div()
+        .id(if filter {
+            "path-filter-tag"
+        } else {
+            "path-search-tag"
+        })
+        .debug_selector(move || {
+            if filter {
+                "path-filter-tag".to_owned()
+            } else {
+                "path-search-tag".to_owned()
+            }
+        })
         .flex()
         .flex_shrink(1.)
         .min_w_0()
@@ -1455,7 +1485,47 @@ fn search_tag(label: String) -> AnyElement {
                 .flex_none()
                 .text_color(theme::signal()),
         )
-        .child(div().min_w_0().truncate().child(label))
+        .child(
+            div()
+                .min_w_0()
+                .max_w(tag_text_max())
+                .truncate()
+                .child(label),
+        );
+    if !filter {
+        return tag.into_any_element();
+    }
+    tag.cursor_pointer()
+        .a11y_button(t!("filter.chip_tip"))
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            cx.emit(ExplorerEvent::Activated);
+            this.focus_filter_input(window, cx);
+        }))
+        .child(
+            div()
+                .id("path-filter-tag-clear")
+                .debug_selector(|| "path-filter-tag-clear".to_owned())
+                .a11y_button(t!("a11y.clear_filter"))
+                .size(theme::s_16())
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(theme::r_4())
+                .hover(|s| s.bg(theme::wash_strong()))
+                .child(
+                    svg()
+                        .path(Icon::Close.path())
+                        .size(theme::icon_sm())
+                        .text_color(theme::text_muted()),
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.reset_filter(cx);
+                    cx.notify();
+                })),
+        )
         .into_any_element()
 }
 

@@ -746,6 +746,22 @@ filter.remove_named:
   es: Quitar filtro %{name}
   pt-BR: Remover filtro %{name}
   ja: フィルター %{name} を削除
+filter.conditions_one:
+  en: "1 filter"
+  zh-TW: "%{count} 個篩選"
+  zh-CN: "%{count} 个筛选"
+  de: "1 Filter"
+  es: "1 filtro"
+  pt-BR: "1 filtro"
+  ja: "フィルター %{count} 個"
+filter.conditions_other:
+  en: "%{count} filters"
+  zh-TW: "%{count} 個篩選"
+  zh-CN: "%{count} 个筛选"
+  de: "%{count} Filter"
+  es: "%{count} filtros"
+  pt-BR: "%{count} filtros"
+  ja: "フィルター %{count} 個"
 
 # ─── Context bar
 ctx.paste:

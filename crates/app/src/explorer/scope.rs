@@ -597,13 +597,14 @@ impl Explorer {
         let Some(text) = keys.key_char.as_deref().filter(|c| !c.trim().is_empty()) else {
             return;
         };
-        let query = format!("{}{text}", self.query);
-        let end = query.len();
+        // Onto the box's text, after its tokens (`search_tokens.rs`).
+        let typed = format!("{}{text}", self.filter_input.read(cx).text());
+        let end = typed.len();
         self.filter_input.update(cx, |input, cx| {
-            input.replace_text(query.clone(), cx);
+            input.replace_text(typed.clone(), cx);
             input.select_range(end..end, cx);
         });
-        self.query = query;
+        self.query = arke_core::index_query::join_conditions(&self.filter_terms, &typed);
         self.panel.menu = None;
         self.panel.strip_open = false;
         self.on_query_changed(cx);
@@ -991,7 +992,8 @@ impl Explorer {
     ) -> Option<AnyElement> {
         let scope = self.scope();
         let here = scope == Scope::Here;
-        if here && (!focused || self.query.is_empty()) {
+        // "This folder" shows while the box holds a query, so the box says where it filters.
+        if here && self.query.is_empty() {
             return None;
         }
         Some(
