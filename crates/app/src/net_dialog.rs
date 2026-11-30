@@ -638,36 +638,14 @@ pub(crate) fn label(text: impl Into<SharedString>) -> impl IntoElement {
 
 /// Input frame (accent border when focused).
 pub(crate) fn field(input: &Entity<TextInput>, window: &Window, cx: &App) -> gpui::Div {
-    let focused = input.focus_handle(cx).is_focused(window);
-    div()
-        .h(theme::h_ctl())
-        .px(theme::s_8())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .when(focused, |d| {
-            d.bg(theme::surface()).border_color(theme::signal_line())
-        })
-        .when(!focused, |d| {
-            d.bg(theme::wash()).border_color(theme::line())
-        })
-        .child(input.clone())
+    crate::controls::field(input, window, cx)
 }
 
 /// A field the form ignores (the Server field holds a whole URL): the value that applies, dimmed,
 /// in the place of the input, whose own text stays for when the URL goes.
 fn locked_field(id: &'static str, text: &str) -> gpui::Div {
-    div()
-        .h(theme::h_ctl())
-        .px(theme::s_8())
-        .flex()
-        .items_center()
+    crate::controls::field_frame(false)
         .overflow_hidden()
-        .rounded(theme::r_8())
-        .border_1()
-        .border_color(theme::line())
-        .bg(theme::wash())
         .text_color(theme::text_disabled())
         .debug_selector(move || id.into())
         .child(div().truncate().child(text.to_owned()))
@@ -683,30 +661,14 @@ fn labeled(text: impl Into<SharedString>, input: gpui::Div) -> gpui::Div {
         .child(input)
 }
 
+/// A dialog button (`look` is made [`crate::controls::Button::regular`] here).
 pub(crate) fn button(
     id: &'static str,
     text: impl Into<SharedString>,
-    primary: bool,
+    look: crate::controls::Button,
 ) -> gpui::Stateful<gpui::Div> {
     let text = text.into();
-    div()
-        .id(id)
-        .a11y_button(text.clone())
-        .h(theme::h_ctl())
-        .px(theme::s_16())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .cursor_pointer()
-        .when(primary, |d| {
-            d.bg(theme::signal()).text_color(theme::on_signal())
-        })
-        .when(!primary, |d| {
-            d.border_1()
-                .border_color(theme::line_strong())
-                .hover(|s| s.bg(theme::wash()))
-        })
-        .child(text)
+    crate::controls::text_button(id, text.clone(), look.regular()).a11y_button(text)
 }
 
 /// One choice in a row of chips (drive letters, protocol, sign-in method).
@@ -1123,8 +1085,12 @@ impl Render for NetDialog {
                     })
                     .child(div().flex_1())
                     .child(
-                        button("net-cancel", t!("confirm.cancel").into_owned(), false)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
+                        button(
+                            "net-cancel",
+                            t!("confirm.cancel").into_owned(),
+                            crate::controls::Button::standard(),
+                        )
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
                     )
                     .child(
                         button(
@@ -1134,10 +1100,11 @@ impl Render for NetDialog {
                             } else {
                                 ok
                             },
-                            true,
+                            // While connecting it can't be pressed again (`submit` waits).
+                            crate::controls::Button::primary()
+                                .danger(ok_danger)
+                                .enabled(!self.busy),
                         )
-                        .when(ok_danger, |d| d.bg(theme::danger()))
-                        .when(self.busy, |d| d.opacity(0.6))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
                     ),
             );

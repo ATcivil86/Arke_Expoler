@@ -422,24 +422,10 @@ impl Workspace {
                     ),
             )
             .child(
-                div()
-                    .id(("shelf-remove", ix))
+                crate::controls::x_button(("shelf-remove", ix))
                     .a11y_button(t!("shelf.remove"))
-                    .size(theme::s_20())
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded(theme::r_4())
                     .invisible()
                     .group_hover(group, gpui::Styled::visible)
-                    .hover(|s| s.bg(theme::wash_strong()))
-                    .child(
-                        svg()
-                            .path(Icon::Close.path())
-                            .size(theme::icon_sm())
-                            .text_color(theme::text_muted()),
-                    )
                     .tooltip(tooltip_text(t!("shelf.remove").into_owned()))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();

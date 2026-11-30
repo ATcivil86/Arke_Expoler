@@ -224,24 +224,9 @@ impl SearchBox {
 
     /// The × in the box: empties it, and the keyboard goes back to the list.
     fn clear_button(cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("page-search-clear")
+        crate::controls::x_button("page-search-clear")
             .debug_selector(|| "page-search-clear".to_owned())
             .a11y_button(t!("a11y.clear_filter"))
-            .size(theme::s_20())
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(theme::r_4())
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::wash_strong()))
-            .child(
-                svg()
-                    .path(Icon::Close.path())
-                    .size(theme::icon_sm())
-                    .text_color(theme::text_muted()),
-            )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.clear(cx);
@@ -280,7 +265,7 @@ impl Render for SearchBox {
             .as_ref()
             .filter(|_| elsewhere || (focused && text))
             .map(Self::scope_chip);
-        div()
+        crate::controls::search_frame(focused, text)
             .id("page-search")
             .debug_selector(|| "page-search".to_owned())
             .key_context(CONTEXT)
@@ -288,26 +273,8 @@ impl Render for SearchBox {
                 cx.emit(SearchBoxEvent::ToList { select_first: true });
             }))
             .w_full()
-            .h(theme::h_ctl())
-            .flex()
-            .items_center()
-            .gap(theme::s_6())
-            .pl(theme::s_12())
-            .pr(theme::s_4())
             .overflow_hidden()
-            .rounded(theme::r_8())
-            .border_1()
             .cursor_text()
-            .when(focused, |d| {
-                d.bg(theme::surface()).border_color(theme::signal_line())
-            })
-            .when(!focused, |d| {
-                d.bg(theme::wash()).border_color(if text {
-                    theme::line_strong()
-                } else {
-                    theme::clear()
-                })
-            })
             // A press on the magnifier or around the text: into the box (the text box takes
             // presses on itself).
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {

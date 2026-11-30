@@ -222,23 +222,8 @@ impl Explorer {
 
     /// The × in the filter box: clear the text and go back to "this folder".
     fn filter_clear(cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("filter-clear")
+        crate::controls::x_button("filter-clear")
             .a11y_button(t!("a11y.clear_filter"))
-            .size(theme::s_20())
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(theme::r_4())
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::wash_strong()))
-            .child(
-                svg()
-                    .path(Icon::Close.path())
-                    .size(theme::icon_sm())
-                    .text_color(theme::text_muted()),
-            )
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.reset_filter(cx);
                 window.focus(&this.list_focus, cx);
@@ -2793,24 +2778,9 @@ const fn hide_order(peer: bool, count: usize) -> &'static [Act] {
 /// nothing selected): it opens the selection's context menu under it, or the folder's, which
 /// have them all (see [`Explorer::open_more_menu`]).
 fn more_button(id: &'static str, cx: &mut Context<Explorer>) -> impl IntoElement + use<> {
-    div()
-        .id(id)
+    crate::controls::button(id, Some(Icon::More), None, crate::controls::Button::quiet())
         .debug_selector(move || id.to_owned())
         .a11y_button(t!("sel.more"))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(theme::h_ctl_sm())
-        .rounded(theme::r_8())
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::wash()))
-        .child(
-            svg()
-                .path(Icon::More.path())
-                .size(theme::icon())
-                .text_color(theme::text_muted()),
-        )
         .tooltip_below(t!("sel.more").to_string())
         // A screen reader's Enter and the keyboard in the pane row: opens where Shift+F10 would
         // (#322).
@@ -3045,50 +3015,20 @@ fn action_button(
     compact: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    // Destructive actions look like the others until pointed at: a red icon sitting in the bar
-    // all the time draws the eye to the one button you least want to hit by accident.
+    // Destructive actions look like the others until pointed at (`Button::danger`).
     let danger = tone == Tone::Danger;
     let label = SharedString::from(label.to_string());
-    div()
-        .id(id)
-        .debug_selector(|| id.to_owned())
-        .a11y_button(label.clone())
-        .group(id)
-        .h(theme::h_ctl_sm())
-        .px(theme::s_8())
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(theme::s_6())
-        .rounded(theme::r_8())
-        .cursor_pointer()
-        .text_size(theme::fs_12())
-        .text_color(theme::text_muted())
-        .hover(|s| {
-            let s = s.bg(theme::wash());
-            if danger {
-                s.text_color(theme::danger())
-            } else {
-                s.text_color(theme::text())
-            }
-        })
-        .child(
-            svg()
-                .path(icon.path())
-                .size(theme::icon())
-                .text_color(theme::text_muted())
-                .group_hover(id, move |s| {
-                    s.text_color(if danger {
-                        theme::danger()
-                    } else {
-                        theme::text()
-                    })
-                }),
-        )
-        // At half width keep only the icon and move the label to the tooltip.
-        .when(compact, |d| d.px(theme::s_6()).tooltip_below(label.clone()))
-        .when(!compact, |d| d.child(label.clone()))
-        .toolbar_button(id, on_click)
+    // At half width keep only the icon and move the label to the tooltip.
+    crate::controls::button(
+        id,
+        Some(icon),
+        (!compact).then(|| label.clone()),
+        crate::controls::Button::quiet().danger(danger),
+    )
+    .debug_selector(|| id.to_owned())
+    .a11y_button(label.clone())
+    .when(compact, |d| d.tooltip_below(label))
+    .toolbar_button(id, on_click)
 }
 
 /// Outlined button ("Retry", "Up" on the error screen).
@@ -3097,21 +3037,8 @@ fn outline_button(
     label: impl std::fmt::Display,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    div()
-        .id(id)
+    crate::controls::text_button(id, label.to_string(), crate::controls::Button::standard())
         .a11y_lazy(gpui::Role::Button, || label.to_string())
-        .h(theme::h_ctl_sm())
-        .px(theme::s_12())
-        .flex()
-        .flex_none()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .border_color(theme::line_strong())
-        .cursor_pointer()
-        .text_size(theme::fs_12())
-        .hover(|s| s.bg(theme::wash()))
-        .child(label.to_string())
         .on_click(on_click)
 }
 

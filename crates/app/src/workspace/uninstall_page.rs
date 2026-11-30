@@ -51,25 +51,16 @@ fn danger_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::AnyElement {
     let label = SharedString::from(label.into_owned());
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .a11y_button(label.clone())
-        .key_stop()
-        .h(theme::h_ctl_sm())
-        .px(theme::s_12())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .border_1()
-        .border_color(theme::danger())
-        .text_color(theme::danger())
-        .cursor_pointer()
-        .text_size(theme::fs_12())
-        .hover(|s| s.bg(theme::danger_surface()))
-        .child(label)
-        .on_click(on_click)
-        .into_any_element()
+    crate::controls::text_button(
+        id,
+        label.clone(),
+        crate::controls::Button::standard().danger(true),
+    )
+    .debug_selector(move || id.to_owned())
+    .a11y_button(label)
+    .key_stop()
+    .on_click(on_click)
+    .into_any_element()
 }
 
 /// Settings > About row.
@@ -92,29 +83,17 @@ fn dialog_button(
     label: Cow<'static, str>,
     primary: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    use crate::controls::Button;
     let label = SharedString::from(label.into_owned());
-    div()
-        .id(id)
+    let look = if primary {
+        Button::primary().danger(true)
+    } else {
+        Button::standard()
+    };
+    crate::controls::text_button(id, label.clone(), look.regular())
         .debug_selector(move || id.to_owned())
-        .a11y_button(label.clone())
+        .a11y_button(label)
         .key_stop()
-        .h(theme::h_ctl())
-        .px(theme::s_16())
-        .flex()
-        .items_center()
-        .rounded(theme::r_8())
-        .cursor_pointer()
-        .when(primary, |d| {
-            d.bg(theme::danger())
-                .text_color(theme::on_signal())
-                .hover(|s| s.opacity(0.9))
-        })
-        .when(!primary, |d| {
-            d.border_1()
-                .border_color(theme::line_strong())
-                .hover(|s| s.bg(theme::wash()))
-        })
-        .child(label)
 }
 
 impl Workspace {

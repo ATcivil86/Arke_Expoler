@@ -519,6 +519,7 @@ fn footer(step: Step, cx: &mut Context<Workspace>) -> AnyElement {
         .into_any_element()
 }
 
+/// The guide's buttons: Next primary, Back standard, Skip quiet.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Look {
     Primary,
@@ -532,35 +533,17 @@ fn button(
     label: std::borrow::Cow<'static, str>,
     look: Look,
 ) -> gpui::Stateful<gpui::Div> {
+    use crate::controls::Button;
     let label = SharedString::from(label.into_owned());
-    div()
-        .id(id)
+    let look = match look {
+        Look::Primary => Button::primary(),
+        Look::Outline => Button::standard(),
+        Look::Quiet => Button::quiet(),
+    };
+    crate::controls::text_button(id, label.clone(), look)
         .debug_selector(move || id.to_owned())
-        .a11y_button(label.clone())
+        .a11y_button(label)
         .key_stop()
-        .h(theme::h_ctl_sm())
-        .px(theme::s_12())
-        .flex()
-        .flex_none()
-        .items_center()
-        .rounded(theme::r_8())
-        .cursor_pointer()
-        .text_size(theme::fs_12())
-        .when(look == Look::Primary, |d| {
-            d.bg(theme::signal())
-                .text_color(theme::on_signal())
-                .hover(|s| s.opacity(0.9))
-        })
-        .when(look == Look::Outline, |d| {
-            d.border_1()
-                .border_color(theme::line_strong())
-                .hover(|s| s.bg(theme::wash()))
-        })
-        .when(look == Look::Quiet, |d| {
-            d.text_color(theme::text_muted())
-                .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-        })
-        .child(label)
 }
 
 /// Focus and keyboard state of a tile group.
