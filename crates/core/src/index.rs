@@ -17,7 +17,9 @@
 //!   mask (a single AND) and handing the rest to nucleo. Then threads take small chunks of
 //!   items (faster cores do more), apply filters and look each name up in the first pass;
 //!   per-thread top results are merged. Full paths are built only for the winners. Can search
-//!   only within the previous matches (narrowing while typing; item by item, no first pass).
+//!   only within the previous matches (narrowing while typing; item by item, no first pass). A
+//!   query of short terms that most names have (`a`) also goes item by item: its matching is too
+//!   cheap for the first pass to pay.
 //! - **Updates**: changes after the build go into an [`Overlay`] (added/removed paths) that
 //!   queries merge in; too many triggers a rebuild.
 //! - **Folder sizes** ([`Index::child_dir_sizes`]): one pass over the nodes sums every file under
@@ -641,6 +643,18 @@ fn push_name(names: &mut Names, marks: &mut Column<u32>, count: &mut usize, name
 
 /// Distinct names per piece of a query's first pass ([`Index::match_names`]).
 const NAME_CHUNK: usize = 4096;
+
+/// Terms of at most this many chars are matched as substrings ([`fuzzy_text`]), the cheapest
+/// match there is: for a query of only such terms the first pass may not pay
+/// ([`Index::first_pass_pays`]).
+const SHORT_TERM: usize = 2;
+/// Distinct names the char mask is tried on to tell how broad a query of short terms is, spread
+/// over the whole pool ([`Index::mask_share`]).
+const SAMPLE_NAMES: usize = 4096;
+/// The share of sampled names (out of [`BROAD_OF`]) the char mask lets through from which a query
+/// of short terms is matched item by item ([`Index::first_pass_pays`]).
+const BROAD_SHARE: usize = 8;
+const BROAD_OF: usize = 16;
 
 /// Bytes of a pool entry's char mask: 7 bits each (ASCII, so the pool stays valid UTF-8), enough
 /// for all 32 bits of [`char_mask`].
@@ -1382,6 +1396,13 @@ fn scan_pool() -> Option<&'static rayon_core::ThreadPool> {
 thread_local! {
     /// Scan scratch kept per pool thread (the matcher allocates on creation).
     static WORK: std::cell::RefCell<Option<Work>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests and benchmarks force the first pass on (`Some(true)`) or off instead of letting
+    /// [`Index::first_pass_pays`] decide; set on the thread that calls [`Index::search`].
+    static FORCE_FIRST_PASS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 pub(crate) fn unix_secs(time: SystemTime) -> u64 {
@@ -2783,17 +2804,20 @@ impl Index {
             names: None,
         };
         let cancelled = || s.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
-        // First pass over the distinct names; not when narrowing (`within` holds far fewer).
+        // First pass over the distinct names; not when narrowing (`within` holds far fewer), nor
+        // for a query so broad that it doesn't pay.
         let first = match (matching.pattern, s.within) {
-            (Some(_), None) => match self.match_names(&matching, s.threads.max(1), &cancelled) {
-                Some(first) => Some(first),
-                None => {
-                    return SearchResult {
-                        cancelled: true,
-                        ..empty
-                    };
+            (Some(_), None) if self.first_pass_pays(name_part, matching.needle) => {
+                match self.match_names(&matching, s.threads.max(1), &cancelled) {
+                    Some(first) => Some(first),
+                    None => {
+                        return SearchResult {
+                            cancelled: true,
+                            ..empty
+                        };
+                    }
                 }
-            },
+            }
             _ => None,
         };
         let matching = Matching {
@@ -2968,6 +2992,58 @@ impl Index {
             }
             work.top.push(Reverse(rank));
         }
+    }
+
+    /// Whether a query's first pass over the distinct names pays off. It matches each name once
+    /// instead of once per item, but then every item looks its name up again, and the matches are
+    /// gathered on one thread. When most names match a query of short terms (`a`), the matching
+    /// saved is cheap (a substring) and that extra work is not: matching item by item is faster.
+    /// Only such a query costs anything here: [`SAMPLE_NAMES`] masks read, about 20 µs.
+    fn first_pass_pays(&self, name_part: &str, needle: Option<Needle>) -> bool {
+        #[cfg(test)]
+        if let Some(forced) = FORCE_FIRST_PASS.get() {
+            return forced;
+        }
+        let short = name_part.split_whitespace().all(|term| {
+            term.trim_start_matches(['!', '^', '\''])
+                .trim_end_matches('$')
+                .chars()
+                .count()
+                <= SHORT_TERM
+        });
+        let Some(needle) = needle.filter(|_| short) else {
+            return true;
+        };
+        let (passed, sampled) = self.mask_share(needle);
+        passed * BROAD_OF < sampled * BROAD_SHARE
+    }
+
+    /// Of a sample of the distinct names (a few from each piece of the pool, so not only the
+    /// first folders walked), how many the char mask lets through for `needle`, and how many were
+    /// looked at.
+    fn mask_share(&self, needle: Needle) -> (usize, usize) {
+        let pool: &str = &self.names;
+        let marks: &[u32] = &self.name_marks;
+        let per_piece = (SAMPLE_NAMES / marks.len().max(1)).clamp(1, NAME_CHUNK);
+        let (mut passed, mut sampled) = (0, 0);
+        for (k, &from) in marks.iter().enumerate() {
+            let end = marks.get(k + 1).map_or(pool.len(), |&at| at as usize);
+            let mut at = from as usize;
+            for _ in 0..per_piece {
+                if at >= end {
+                    break;
+                }
+                let Some(entry) = pool_entry(pool, at) else {
+                    break;
+                };
+                sampled += 1;
+                if needle.may_match(entry.mask) || entry.spelled.may_match(Some(needle)) {
+                    passed += 1;
+                }
+                at = entry.next;
+            }
+        }
+        (passed, sampled)
     }
 
     /// A query's first pass: matches every distinct name once, in pool order, split at the
@@ -6836,6 +6912,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Runs `f` with the first pass forced on or off ([`Index::first_pass_pays`] not asked).
+    fn forced_first_pass<T>(on: bool, f: impl FnOnce() -> T) -> T {
+        FORCE_FIRST_PASS.set(Some(on));
+        let out = f();
+        FORCE_FIRST_PASS.set(None);
+        out
+    }
+
     /// Searches `index` twice: with the first pass over the distinct names, and item by item (the
     /// narrowing path, given every id), and checks both give the same hits and matched ids.
     fn same_both_ways(index: &Index, query: &Query, show_hidden: bool) -> Vec<IndexHit> {
@@ -6851,7 +6935,9 @@ mod tests {
                 cancel: None,
             })
         };
-        let (two_pass, per_item) = (search(None), search(Some(&all)));
+        // The first pass even where it doesn't pay (a broad query), so it is checked everywhere.
+        let two_pass = forced_first_pass(true, || search(None));
+        let per_item = search(Some(&all));
         assert_eq!(two_pass.hits, per_item.hits, "{:?}", query.text);
         assert_eq!(two_pass.matched, per_item.matched, "{:?}", query.text);
         // A small limit keeps the best ones, in the same order (with a folder part a small limit
@@ -6943,6 +7029,61 @@ mod tests {
         }
         drop(mapped);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A query of short terms that most names have skips the first pass and finds what it finds;
+    /// a rare letter, a longer term or a filter-only query keep their way.
+    #[test]
+    fn broad_short_queries_match_item_by_item() {
+        let (index, _) = generated();
+        let pays = |text: &str| {
+            let (_, name) = split_query(text);
+            index.first_pass_pays(name, Some(Needle::new(name)))
+        };
+        // Nearly every generated name has an `e` (report-…, index.js, package.json, secret-…).
+        assert!(!pays("e"));
+        assert!(!pays("re"));
+        assert!(!pays(r"proj\e"));
+        // Rare letters, and terms long enough to match fuzzily.
+        assert!(pays("z"));
+        assert!(pays("vh"));
+        assert!(pays("report"));
+        assert!(pays("e report"));
+        // The sample spreads over every piece of a pool of several.
+        let big = flat(3 * NAME_CHUNK as u32 + 5);
+        assert_eq!(big.name_marks.len(), 4);
+        let (passed, sampled) = big.mask_share(Needle::new("r"));
+        assert!(sampled > SAMPLE_NAMES / 2, "{sampled}");
+        // `C:\` has no `r`; every report_… does.
+        assert_eq!(passed, sampled - 1);
+        assert_eq!(big.mask_share(Needle::new("z")).0, 0);
+
+        for text in ["e", "re", "E", "e ext:txt", "e !txt", "z", r"proj3\e", "季"] {
+            for names in [NameMatch::Any, NameMatch::Exact, NameMatch::Similar] {
+                let mut query = q(text);
+                query.names = names;
+                for show_hidden in [false, true] {
+                    let search = || {
+                        index.search(&Search {
+                            query: &query,
+                            limit: 10_000,
+                            show_hidden,
+                            threads: 3,
+                            within: None,
+                            collect_matched: true,
+                            cancel: None,
+                        })
+                    };
+                    let (two_pass, per_item) = (
+                        forced_first_pass(true, search),
+                        forced_first_pass(false, search),
+                    );
+                    assert_eq!(two_pass.hits, per_item.hits, "{text:?}");
+                    assert_eq!(two_pass.matched, per_item.matched, "{text:?}");
+                    assert_eq!(search().hits, two_pass.hits, "{text:?}");
+                }
+            }
+        }
     }
 
     /// The pool is split into pieces of NAME_CHUNK names; a failed listing that cuts the pool
@@ -8278,6 +8419,70 @@ mod tests {
         }
         drop(index);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Where the first pass over the distinct names stops paying, from a real disk's paths (the
+    /// list `index_bench_from_paths` takes, `ARKE_INDEX_BENCH_NAMES`): `cargo test --release -p
+    /// arke-core -- --ignored --nocapture first_pass_crossover`. Per query of short terms: the
+    /// share of names the char mask lets through, the median of 20 runs with the first pass and
+    /// item by item, and which one `first_pass_pays` picks. [`BROAD_SHARE`] should sit where the
+    /// faster one changes.
+    #[test]
+    #[ignore = "benchmark; run manually"]
+    #[expect(
+        clippy::print_stdout,
+        reason = "a benchmark run by hand prints its numbers"
+    )]
+    fn first_pass_crossover() {
+        let Ok(list) = std::env::var("ARKE_INDEX_BENCH_NAMES") else {
+            println!("set ARKE_INDEX_BENCH_NAMES to a file with one full path per line");
+            return;
+        };
+        let paths = std::fs::read_to_string(&list).unwrap();
+        let (index, unique) = index_from_paths(&paths);
+        println!("items {}, unique names {}", index.len(), unique.len());
+        let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+        let letters: Vec<String> = ('a'..='z').map(String::from).collect();
+        let more = [
+            "ab",
+            "er",
+            "in",
+            "st",
+            "zq",
+            "e s",
+            "a ext:txt",
+            "1",
+            "_",
+            ".",
+        ];
+        for text in letters.iter().map(String::as_str).chain(more) {
+            let query = q(text);
+            let (_, name) = split_query(query.text.trim());
+            let (passed, sampled) = index.mask_share(Needle::new(name));
+            let median = |on: Option<bool>| {
+                let mut times: Vec<Duration> = (0..20)
+                    .map(|_| {
+                        FORCE_FIRST_PASS.set(on);
+                        let t = std::time::Instant::now();
+                        std::hint::black_box(index.find(&query, 100, false, threads));
+                        let took = t.elapsed();
+                        FORCE_FIRST_PASS.set(None);
+                        took
+                    })
+                    .collect();
+                times.sort_unstable();
+                times[times.len() / 2]
+            };
+            let (two_pass, per_item, auto) =
+                (median(Some(true)), median(Some(false)), median(None));
+            let picks = index.first_pass_pays(name, Some(Needle::new(name)));
+            println!(
+                "{text:>10}: mask share {:>5.1}%, first pass {two_pass:>9.2?}, item by item \
+                 {per_item:>9.2?}, picked {} ({auto:>9.2?})",
+                100.0 * passed as f64 / sampled.max(1) as f64,
+                if picks { "first pass" } else { "item by item" }
+            );
+        }
     }
 
     /// Query speed over many items (`cargo test -p arke-core -- --ignored --nocapture

@@ -5,7 +5,8 @@
 //!   too old we rebuild in the background and swap it in. Also rechecked periodically.
 //! - **Changes**: one recursive watch per root. Changed paths accumulate briefly, then get `stat`ed
 //!   in the background (attributes only, no open, so cloud placeholders aren't downloaded) and
-//!   recorded in the [`Overlay`].
+//!   recorded in the [`Overlay`], which checkpoints save (also when quitting), so a restart that
+//!   loads the saved index as is still has what was seen while Arke ran.
 //! - **Merge**: when the overlay grows too large, it is folded into a new saved index
 //!   ([`Index::merged`]) without walking again.
 //! - **Rebuild**: when too many changes arrive at once or watch events are lost (buffer overflow);
@@ -303,6 +304,8 @@ struct Shared {
     resumed_from: Mutex<Vec<Option<Cursor>>>,
     /// When the last checkpoint was written in this run and the overlay sequence it covered.
     last_checkpoint: Mutex<Option<(Instant, u64)>>,
+    /// Held while a checkpoint is written ([`Shared::save_checkpoint`]).
+    saving: Mutex<()>,
     /// Checkpoints written and their total bytes (to keep SSD writes in check; tests read them).
     checkpoint_writes: std::sync::atomic::AtomicU64,
     checkpoint_bytes: std::sync::atomic::AtomicU64,
@@ -506,6 +509,7 @@ impl IndexService {
             checkpointed: Mutex::new(Vec::new()),
             resumed_from: Mutex::new(Vec::new()),
             last_checkpoint: Mutex::new(None),
+            saving: Mutex::new(()),
             checkpoint_writes: std::sync::atomic::AtomicU64::new(0),
             checkpoint_bytes: std::sync::atomic::AtomicU64::new(0),
             no_index: Mutex::new(Rebuild::NoIndex),
@@ -591,7 +595,7 @@ impl IndexService {
                     }
                     if since_checkpoint >= CHECKPOINT_EVERY {
                         since_checkpoint = Duration::ZERO;
-                        shared.save_checkpoint();
+                        shared.save_checkpoint(false);
                     }
                     if shared.deferred.load(Ordering::Relaxed) && (shared.opts.can_build)() {
                         let reason = shared.deferred_reason.lock().unwrap_or(Rebuild::Stale);
@@ -1084,6 +1088,13 @@ impl IndexService {
         *self.shared.last_rebuild.lock()
     }
 
+    /// Saves the changes recorded since the last checkpoint now, if there are any (the app calls
+    /// this when quitting): on roots without the journal, changes the periodic checkpoints didn't
+    /// get to yet would be lost. Writes a file (a few MB at most): background threads only.
+    pub fn save_changes(&self) {
+        self.shared.save_checkpoint(true);
+    }
+
     /// Checkpoints written by this service so far, and their total size in bytes.
     pub fn checkpoint_writes(&self) -> (u64, u64) {
         (
@@ -1459,19 +1470,22 @@ impl Shared {
 
     /// Saves a checkpoint: the latest journal position per root plus changes recorded since the
     /// build. After a reboot the journal has usually overwritten the build-time position; with this
-    /// we resume from the latest one instead of rebuilding. Skipped while changes are pending or a
-    /// rebuild runs.
-    fn save_checkpoint(&self) {
+    /// we resume from the latest one instead of rebuilding. Roots without the journal are watched,
+    /// and what the watcher saw can't be seen again after a restart: saved here too, it is found
+    /// after one (until then a fresh saved index was loaded without it). Skipped while changes are
+    /// pending or a rebuild runs. `now`: whenever anything changed since the last one, not when
+    /// [`CHECKPOINTS`] says (quitting).
+    fn save_checkpoint(&self, now: bool) {
         let Some(cache) = &self.opts.cache else {
             return;
         };
-        if !self.journaled.lock().iter().any(|j| *j) {
-            return;
-        }
+        // One at a time: the periodic one and the one at quit write the same files.
+        let _saving = self.saving.lock();
+        let watched = !self.opts.passive && self.has_unjournaled();
         // Take positions before checking the queue: anything arriving later has a newer position
         // and is replayed on restart, never lost.
         let cursors = self.latest.lock().clone();
-        if cursors.iter().all(Option::is_none) {
+        if !watched && cursors.iter().all(Option::is_none) {
             return;
         }
         let moved = cursors != *self.checkpointed.lock();
@@ -1481,7 +1495,12 @@ impl Shared {
             .lock()
             .seq()
             .saturating_sub(last.map_or(0, |(_, seq)| seq));
-        if !CHECKPOINTS.due(changes, moved, last.map(|(at, _)| at.elapsed())) {
+        let due = if now {
+            changes > 0 || moved
+        } else {
+            CHECKPOINTS.due(changes, moved, last.map(|(at, _)| at.elapsed()))
+        };
+        if !due {
             return;
         }
         if !self.pending.lock().is_empty()
@@ -1496,8 +1515,10 @@ impl Shared {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(CHECKPOINT_MAGIC);
         bytes.extend_from_slice(&crate::index::unix_secs(index.built_at()).to_le_bytes());
-        bytes.extend_from_slice(&(cursors.len() as u32).to_le_bytes());
-        for cursor in &cursors {
+        // One per root, `None` for one without the journal (and for every one before it follows).
+        let roots = self.opts.roots.len();
+        bytes.extend_from_slice(&(roots as u32).to_le_bytes());
+        for cursor in (0..roots).map(|i| cursors.get(i).copied().flatten()) {
             match cursor {
                 Some(c) => {
                     bytes.push(1);
@@ -3007,6 +3028,50 @@ mod tests {
         );
         std::thread::sleep(Duration::from_millis(50));
         assert!(found(&svc, "$R1").is_empty());
+    }
+
+    /// Without the journal, what the watcher saw while Arke ran is saved with the index: a file
+    /// added then is found after a restart that loads the saved index as is (fresh enough, no
+    /// walk), whether a periodic checkpoint or the one at quit (`save_changes`) has it.
+    #[test]
+    fn watched_changes_are_found_after_a_restart() {
+        let (dir, cache, _tmp) = temp_cache("watched");
+        let me = Path::new(r"C:\Users\me");
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            me,
+            vec![Entry::new("report.docx", EntryKind::File, 1, None, 0)],
+        );
+        let fresh = || IndexOptions {
+            refresh_after: Duration::from_hours(24),
+            ..opts(Some(cache.clone()))
+        };
+        let add = |name: &str| {
+            fs.add_file(me, name, 1);
+            fs.emit(Path::new(r"C:\"), &WatchEvent::Changed(vec![me.join(name)]));
+        };
+        {
+            let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, fresh(), || {});
+            wait("index built", || ready(&svc));
+            add("new-report.md");
+            wait("new file appears", || found(&svc, "new-report").len() == 1);
+            wait("periodic checkpoint", || svc.checkpoint_is_current());
+            assert!(dir.join("index.checkpoint").exists());
+            // Just before quitting: the periodic one would wait, the one at quit doesn't.
+            add("late-note.txt");
+            wait("late file appears", || found(&svc, "late-note").len() == 1);
+            // Skipped while the stat of a change is still being applied: asked again then.
+            wait("saved at quit", || {
+                svc.save_changes();
+                svc.checkpoint_is_current()
+            });
+        }
+        let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, fresh(), || {});
+        wait("loaded", || ready(&svc));
+        assert_eq!(svc.last_rebuild(), None, "the saved index, as is, no walk");
+        assert_eq!(found(&svc, "new-report"), [r"C:\Users\me\new-report.md"]);
+        assert_eq!(found(&svc, "late-note"), [r"C:\Users\me\late-note.txt"]);
+        assert_eq!(found(&svc, "report.docx"), [r"C:\Users\me\report.docx"]);
     }
 
     /// Temporary files made and deleted since the build leave no removal records behind; a file
