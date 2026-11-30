@@ -123,3 +123,18 @@ fn the_dialog_over_a_rename_owns_enter_and_escape(cx: &mut TestAppContext) {
     assert_eq!(shell.ops(), purged_a());
     assert!(!quick_look_open(&view, cx));
 }
+
+/// Y confirms the permanent delete and N cancels it, like the access keys of Explorer's dialog
+/// (#603).
+#[gpui::test]
+fn y_confirms_and_n_cancels_the_permanent_delete(cx: &mut TestAppContext) {
+    let (view, shell, cx) = folder(cx);
+    cx.simulate_keystrokes("down shift-delete n");
+    cx.run_until_parked();
+    assert!(shell.ops().is_empty(), "N deletes nothing");
+    wait_until(cx, &view, "closed", |v| v.confirm_title().is_none());
+
+    cx.simulate_keystrokes("shift-delete y");
+    wait_until(cx, &view, "purged", |v| names(v) == ["b.txt"]);
+    assert_eq!(shell.ops(), purged_a());
+}
