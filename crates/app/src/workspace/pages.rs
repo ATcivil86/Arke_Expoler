@@ -48,7 +48,7 @@ pub(super) struct Pages {
 
 /// Which page a list view shows.
 #[derive(Clone, Copy)]
-enum PageKind {
+pub(super) enum PageKind {
     Settings,
     Recycle,
     Home,
@@ -398,6 +398,39 @@ impl Workspace {
         true
     }
 
+    /// A middle click on a page's entry (Home, Settings, the Recycle Bin): the page opens in a
+    /// new tab behind the active one, which stays shown. A page that exists once and is open
+    /// already isn't opened again: its tab flashes instead, as a folder's does (#599).
+    pub(super) fn open_page_in_background(
+        &mut self,
+        kind: PageKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let existing = match kind {
+            PageKind::Settings => self.pages.settings.as_ref().map(|p| &p.owner),
+            PageKind::Recycle => self.pages.recycle.as_ref().map(|p| &p.owner),
+            PageKind::Home | PageKind::WhatsNew => None,
+        };
+        if let Some(ix) = existing.and_then(|owner| self.tab_of(owner)) {
+            self.flash_tab(ix, cx);
+            return;
+        }
+        let Some(back) = self.tabs.get(self.active).map(|t| t.id) else {
+            return;
+        };
+        match kind {
+            PageKind::Home => self.open_home_fresh(true, true, window, cx),
+            PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),
+            PageKind::Recycle => self.open_recycle(true, window, cx),
+            PageKind::WhatsNew => return,
+        }
+        // The page took the tab it opened as the active one: the tab that was shown comes back.
+        if let Some(ix) = self.tabs.iter().position(|t| t.id == back) {
+            self.activate(ix, window, cx);
+        }
+    }
+
     /// Opens a tab for a page, at the current folder, right after the active tab.
     pub(super) fn open_page_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.current_dir(cx);
@@ -506,6 +539,24 @@ impl Workspace {
 
     pub(crate) fn close_home_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_home(window, cx);
+    }
+
+    /// A middle click on the Settings button.
+    pub(crate) fn open_settings_in_background_for_test(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_page_in_background(PageKind::Settings, window, cx);
+    }
+
+    /// A middle click on the Recycle Bin row.
+    pub(crate) fn open_recycle_in_background_for_test(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_page_in_background(PageKind::Recycle, window, cx);
     }
 
     pub(crate) fn open_settings_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {

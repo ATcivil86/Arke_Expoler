@@ -1082,6 +1082,13 @@ impl Workspace {
                     this.open_settings(&OpenSettings, window, cx);
                 }
             }))
+            // Middle click opens it in a new tab behind (#599).
+            .on_mouse_down(
+                gpui::MouseButton::Middle,
+                cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+                    this.open_page_in_background(super::pages::PageKind::Settings, window, cx);
+                }),
+            )
     }
 
     /// Settings page for the content area, or `None` when closed.

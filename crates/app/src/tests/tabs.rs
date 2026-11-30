@@ -3816,3 +3816,44 @@ fn session_restore_brings_back_settings_and_recycle_bin_tabs(cx: &mut TestAppCon
         );
     });
 }
+
+/// #599: a middle click on Settings or the Recycle Bin opens the page in a new tab behind the
+/// active one; the tab shown stays shown, and a page that is open already isn't opened again.
+#[gpui::test]
+fn middle_click_opens_pages_in_background_tabs(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_settings_in_background_for_test(window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            ws.tab_titles_for_test(cx),
+            ["a".to_owned(), t!("settings.title").into_owned()]
+        );
+    });
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_recycle_in_background_for_test(window, cx)
+    });
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_settings_in_background_for_test(window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), 0);
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            ws.tab_titles_for_test(cx),
+            [
+                "a".to_owned(),
+                t!("recycle.title").into_owned(),
+                t!("settings.title").into_owned()
+            ],
+            "Settings, already open, isn't opened twice"
+        );
+    });
+}
