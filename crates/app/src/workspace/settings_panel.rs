@@ -2389,8 +2389,8 @@ fn about_link(
         .into_any_element()
 }
 
-/// "Licenses": writes the embedded license texts to `%LOCALAPPDATA%\Arke` as a `.txt`, which every
-/// PC can open (Notepad by default), and opens it. On a background thread.
+/// "Licenses": writes the embedded third-party notices and license texts to `%LOCALAPPDATA%\Arke`
+/// as a `.txt`, which every PC can open (Notepad by default), and opens it. On a background thread.
 fn open_licenses() {
     crate::explorer::spawn_thread("open-licenses", || {
         let Some(dir) = crate::paths::local_dir() else {
@@ -2398,7 +2398,7 @@ fn open_licenses() {
         };
         let path = dir.join("THIRD_PARTY_LICENSES.txt");
         let written = std::fs::create_dir_all(&dir)
-            .and_then(|()| std::fs::write(&path, crate::build_info::THIRD_PARTY_LICENSES));
+            .and_then(|()| std::fs::write(&path, crate::build_info::licenses_text()));
         match written {
             Ok(()) => {
                 let _ = std::process::Command::new("rundll32.exe")
