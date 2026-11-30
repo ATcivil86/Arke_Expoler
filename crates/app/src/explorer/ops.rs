@@ -53,6 +53,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-x", CutFiles, root),
         KeyBinding::new("ctrl-v", PasteFiles, root),
         KeyBinding::new("delete", DeleteFiles, root),
+        KeyBinding::new("ctrl-d", DeleteFiles, root),
         KeyBinding::new("shift-delete", DeletePermanently, root),
         KeyBinding::new("f2", RenameFile, root),
         KeyBinding::new("ctrl-shift-n", NewFolder, root),
