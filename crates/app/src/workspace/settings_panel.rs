@@ -1872,7 +1872,7 @@ impl Workspace {
             search::forget(&t!("settings.start_menu"));
         }
         search::page(SEARCH);
-        let search = search_page(s, cx);
+        let search = search_page(s, ui, cx);
         search::page(ABOUT);
         let route_focused = page.route_input.focus_handle(cx).is_focused(window);
         let update = super::update_page::update_card(
@@ -4386,18 +4386,40 @@ const LARGE_NETWORK_INDEX: usize = 1_000_000;
 
 /// Settings › Search. The whole-PC switch comes first; everything else only matters while it is
 /// on, so it is dimmed and can't be clicked otherwise.
-fn search_page(s: &Settings, cx: &mut Context<Workspace>) -> Vec<AnyElement> {
+fn search_page(s: &Settings, ui: &Ui, cx: &mut Context<Workspace>) -> Vec<AnyElement> {
+    use crate::explorer::scope::Scope;
     let on = s.global_search;
     let main = group(
         None,
-        vec![card(
-            Icon::Search,
-            t!("settings.global_search"),
-            Some(t!("settings.global_search_desc")),
-            switch("global-search", on, |st| {
-                st.global_search = !st.global_search;
-            }),
-        )],
+        vec![
+            div()
+                .flex()
+                .flex_col()
+                .child(card(
+                    Icon::Search,
+                    t!("settings.global_search"),
+                    Some(t!("settings.global_search_desc")),
+                    switch("global-search", on, |st| {
+                        st.global_search = !st.global_search;
+                    }),
+                ))
+                // Where Ctrl+F searches (#513).
+                .child(sub_row(
+                    t!("settings.search_default"),
+                    choice(
+                        "search-default",
+                        &[
+                            (Scope::Here, Scope::Here.label()),
+                            (Scope::Subfolders, Scope::Subfolders.label()),
+                            (Scope::Computer, Scope::Computer.label()),
+                        ],
+                        s.search_default,
+                        |st, v| st.search_default = v,
+                        ui,
+                    ),
+                ))
+                .into_any_element(),
+        ],
     );
     let index = group(
         Some(t!("settings.search_index")),

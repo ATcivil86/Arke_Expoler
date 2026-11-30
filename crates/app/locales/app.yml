@@ -3276,6 +3276,14 @@ settings.search_ranking:
   es: Resultados
   pt-BR: Resultados
   ja: 結果
+settings.search_default:
+  en: Ctrl+F searches
+  zh-TW: Ctrl+F 搜尋範圍
+  zh-CN: Ctrl+F 搜索范围
+  de: Strg+F durchsucht
+  es: Ctrl+F busca en
+  pt-BR: Ctrl+F pesquisa em
+  ja: Ctrl+F の検索範囲
 settings.search_history:
   en: "Put what you open first"
   zh-TW: "常用的排前面"
