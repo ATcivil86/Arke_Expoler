@@ -1382,6 +1382,11 @@ impl Explorer {
                             .filter(|(name, _)| *name == entry.name)
                             .map(|(_, rename)| rename.clone());
                         let image = images.get(k).cloned().flatten();
+                        // A video's frame wears a play mark, so it isn't taken for a photo (#481).
+                        let play = image
+                            .as_deref()
+                            .filter(|_| !shares && file_kind(entry) == FileKind::Video)
+                            .and_then(|frame| video_badge(frame, tile.image));
                         let label = self.tile_label(ix, entry, rename_input, cx);
                         // Folder compare badge in the tile's top-right
                         let badge = super::compare::compare_badge(self.compare_mark(&entry.name))
@@ -1421,6 +1426,7 @@ impl Explorer {
                             .when(cut.get(k).copied().unwrap_or(false), |d| d.opacity(0.5))
                             .child(
                                 div()
+                                    .relative()
                                     .size(tile.image)
                                     .flex_none()
                                     .flex()
@@ -1428,7 +1434,8 @@ impl Explorer {
                                     .justify_center()
                                     .child(listed_visual(
                                         shares, entry, image, tile.image, tile.icon,
-                                    )),
+                                    ))
+                                    .children(play),
                             )
                             .child(label)
                             .into_any_element()
@@ -3597,6 +3604,50 @@ pub(crate) fn listed_visual(
         return crate::assets::tinted(Icon::NetDrive, icon_size, theme::text_muted());
     }
     entry_visual(entry, image, image_size, icon_size)
+}
+
+/// The play mark on a video's frame in the icons view (#481): a small round badge in the
+/// picture's bottom-right corner, on the overlay surface like the app's other badges. `frame` is
+/// drawn contained in a `side` square, so the mark sits on the picture, not on the space beside
+/// it. `None` for an image drawn as an icon (see `plain_visual`), and on tiles smaller than
+/// large icons.
+fn video_badge(frame: &RenderImage, side: Pixels) -> Option<AnyElement> {
+    let size = frame.size(0);
+    let (w, h) = (size.width.0 as f32, size.height.0 as f32);
+    // Small and medium icons have no room for it beside the picture's own content.
+    if size.width.0 <= 64 || h <= 0. || side < theme::scaled_px(72.) {
+        return None;
+    }
+    let side_px = f32::from(side);
+    // The empty bands beside a contained picture.
+    let (band_x, band_y) = if w >= h {
+        (0., (side_px - side_px * h / w) / 2.)
+    } else {
+        ((side_px - side_px * w / h) / 2., 0.)
+    };
+    let mark = (side * 0.14).max(theme::s_16()).min(theme::s_24());
+    let inset = theme::s_4();
+    Some(
+        div()
+            .debug_selector(|| "video-badge".to_owned())
+            .absolute()
+            .right(px(band_x) + inset)
+            .bottom(px(band_y) + inset)
+            .size(mark)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::R_FULL)
+            .bg(theme::overlay())
+            .shadow(theme::elev_tooltip())
+            .child(
+                svg()
+                    .path(Icon::PlayBadge.path())
+                    .size(mark * 0.6)
+                    .text_color(theme::text()),
+            )
+            .into_any_element(),
+    )
 }
 
 /// Whether `dir` is a server whose items are its shares (see [`listed_visual`]).

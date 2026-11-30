@@ -442,6 +442,15 @@ pub(super) fn tile_height(large: bool) -> Pixels {
     theme::scaled_px(if large { 56. } else { 48. })
 }
 
+/// A favorite tile's icon size: the large ones have the larger icon.
+fn tile_icon_size(large: bool) -> Pixels {
+    if large {
+        theme::s_20()
+    } else {
+        theme::scaled_px(18.)
+    }
+}
+
 /// How a dragged tile looks in its slot, for its copy under the pointer.
 #[derive(Clone, Copy)]
 struct TileLook {
@@ -1582,6 +1591,37 @@ impl Workspace {
         }
     }
 
+    /// The custom icons of the favorite folders that have one (#274), drawn `size` wide: asked of
+    /// the media cache each frame the tiles draw (so it keeps them), and `None` for the rest,
+    /// which keep their own icon. Only on local disks, where the list asks for folder icons too.
+    fn favorite_icons(
+        &self,
+        favorites: &[(PathBuf, String, Icon)],
+        size: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Vec<Option<Arc<gpui::RenderImage>>> {
+        let view = self.active_view().clone();
+        let media = view.read(cx).media.clone();
+        let px = view.read(cx).icon_px_for(size);
+        let keys: Vec<Option<crate::media::MediaKey>> = media.update(cx, |m, _| {
+            favorites
+                .iter()
+                .map(|(path, ..)| {
+                    // Drive roots have no desktop.ini of their own to show.
+                    (path.parent().is_some() && m.media_allowed(path))
+                        .then(|| crate::media::MediaKey::favorite_icon(path.clone(), px))
+                })
+                .collect()
+        });
+        let workspace = cx.entity_id();
+        let wanted: Vec<crate::media::MediaKey> = keys.iter().flatten().cloned().collect();
+        media.update(cx, |m, cx| m.want(workspace, wanted, cx));
+        let store = media.read(cx);
+        keys.iter()
+            .map(|key| key.as_ref().and_then(|key| store.get(key)))
+            .collect()
+    }
+
     /// Favorite tiles: the user's list, or six common folders by default.
     pub(super) fn favorites(&self, cx: &mut Context<Self>) -> Vec<(PathBuf, String, Icon)> {
         // The places borrowed, not copied: the sidebar asks for these on every frame.
@@ -1620,10 +1660,11 @@ impl Workspace {
         // Slots count every favorite, tiles or rows: drops and the saved order use them.
         let tile_count = favorites.len();
         let layout = self.tile_layout(tile_count);
+        let custom = self.favorite_icons(&favorites, tile_icon_size(layout.large()), cx);
         let mut tiles: Vec<AnyElement> = Vec::new();
-        for (ix, (path, label, icon)) in favorites.into_iter().enumerate() {
+        for (ix, ((path, label, icon), custom)) in favorites.into_iter().zip(custom).enumerate() {
             let here = current == Some(path.as_path());
-            let tile = self.render_tile(ix, &path, label, icon, here, layout, cx);
+            let tile = self.render_tile(ix, &path, label, (icon, custom), here, layout, cx);
             let cell = tiles.len();
             tiles.push(self.tile_drag_shell(ix, cell, &path, tile, cx));
         }
@@ -2959,12 +3000,29 @@ impl Workspace {
         ix: usize,
         path: &Path,
         label: String,
-        icon: Icon,
+        (icon, custom): (Icon, Option<Arc<gpui::RenderImage>>),
         here: bool,
         layout: TileLayout,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let large = layout.large();
+        // The folder's own icon from its desktop.ini (#274) in its own colors, else the place's.
+        let glyph = match custom {
+            Some(image) => gpui::img(image)
+                .size(tile_icon_size(large))
+                .flex_none()
+                .object_fit(gpui::ObjectFit::Contain)
+                .into_any_element(),
+            None => crate::assets::tinted(
+                icon,
+                tile_icon_size(large),
+                if here {
+                    theme::signal()
+                } else {
+                    theme::text_muted()
+                },
+            ),
+        };
         let open = path.to_path_buf();
         let tab_path = path.to_path_buf();
         let menu_path = path.to_path_buf();
@@ -3020,15 +3078,7 @@ impl Workspace {
                 d.text_color(theme::text_muted())
                     .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
             })
-            .child(crate::assets::tinted(
-                icon,
-                if large { theme::s_20() } else { crate::theme::scaled_px(18.) },
-                if here {
-                    theme::signal()
-                } else {
-                    theme::text_muted()
-                },
-            ))
+            .child(glyph)
             .child(name)
             .with_file_drop(Rc::from(path), cx)
             // Drag to reorder (live, see `tile_drag_shell`) or onto the list below.

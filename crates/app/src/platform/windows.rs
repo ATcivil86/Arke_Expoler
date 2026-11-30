@@ -45,9 +45,9 @@ pub(crate) use arke_platform::windows::{
 };
 pub(crate) use arke_platform::windows::{
     cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy, fast_recycle,
-    fileops, folder_visit, hotkey, http, icons, jumplist, menu, menu_parts, net, openinfolder,
-    optical, packaged, pdf, picker, process, quick_access, recycle, redirection_guard, registry,
-    takeover, text, tray, viewsite, virtual_drop,
+    fileops, folder_visit, hotkey, http, icons, jumplist, media_info, menu, menu_parts, net,
+    openinfolder, optical, packaged, pdf, picker, process, quick_access, recycle,
+    redirection_guard, registry, takeover, text, tray, viewsite, virtual_drop,
 };
 #[cfg(test)]
 pub(crate) use arke_platform::windows::{long_tempdir, set_file_times};
@@ -971,6 +971,24 @@ impl Shell for WinShell {
         debug_assert!(!arke_core::fs::is_ui_thread());
         crate::thumb_host::video_thumbnail(path, max_side)
             .map_err(|e| ShellError::Host(e.to_string()))
+    }
+
+    fn media_details(
+        &self,
+        path: &Path,
+    ) -> Result<Option<arke_core::media_info::MediaDetails>, ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        crate::thumb_host::media_details(path).map_err(|e| ShellError::Host(e.to_string()))
+    }
+
+    fn icon_resource(
+        &self,
+        path: &Path,
+        index: i32,
+        px: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        crate::platform::windows::icons::resource_icon(path, index, px)
     }
 
     fn shell_menu(

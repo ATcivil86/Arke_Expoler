@@ -74,6 +74,8 @@ icons![
     LinkBadgeFill => "link-badge-fill",
     LinkBadgeFrame => "link-badge-frame",
     LinkBadgeArrow => "link-badge-arrow",
+    // The play mark on a video's thumbnail in the icons view (#481)
+    PlayBadge => "play-badge",
     TabsTop => "tabs-top",
     TabsSide => "tabs-side",
     // File icon layers
