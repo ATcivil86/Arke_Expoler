@@ -330,6 +330,9 @@ fn go_up_keys(cx: &mut VisualTestContext) -> usize {
 #[gpui::test]
 fn backspace_clears_a_key_and_reset_brings_it_back(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
+    // The default key, once for each page it works on.
+    let default = go_up_keys(cx);
+    assert!(default > 0);
     open_shortcuts(&ws, cx, "up one");
     click(cx, "shortcut-key-go_up");
     cx.simulate_keystrokes("backspace");
@@ -360,7 +363,7 @@ fn backspace_clears_a_key_and_reset_brings_it_back(cx: &mut TestAppContext) {
     // Reset gives the default back.
     click(cx, "shortcut-reset-go_up");
     assert!(shortcuts(cx).is_empty());
-    assert_eq!(go_up_keys(cx), 1);
+    assert_eq!(go_up_keys(cx), default);
 
     // Clear again, then Reset all.
     click(cx, "shortcut-key-go_up");
@@ -369,7 +372,7 @@ fn backspace_clears_a_key_and_reset_brings_it_back(cx: &mut TestAppContext) {
     assert_eq!(go_up_keys(cx), 0);
     click(cx, "shortcuts-reset-all");
     assert!(shortcuts(cx).is_empty());
-    assert_eq!(go_up_keys(cx), 1);
+    assert_eq!(go_up_keys(cx), default);
 }
 
 /// #604: only a lone Backspace clears; with a modifier it is an ordinary key to record or ignore.

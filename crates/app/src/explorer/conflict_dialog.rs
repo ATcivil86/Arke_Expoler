@@ -76,7 +76,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
 
 /// A row's height: the name and a line for each side.
 fn row_h() -> gpui::Pixels {
-    theme::scaled_px(60.)
+    // The name and two detail lines, with room above and below so that a row's last line
+    // doesn't read as the first of the next.
+    theme::scaled_px(76.)
 }
 
 /// The open dialog.
@@ -604,7 +606,11 @@ impl Explorer {
                 let conflict = open.ask.scan.conflicts.get(ix)?;
                 let choice = *open.choices.get(ix)?;
                 let at_cursor = open.cursor == ix;
-                let newer = conflict.incoming_newer();
+                // Marked only where the times shown differ: a few seconds apart reads as the same.
+                let newer = conflict.incoming_newer().filter(|_| {
+                    let shown = |side: &Side| side.modified.map(&time);
+                    shown(&conflict.incoming) != shown(&conflict.existing)
+                });
                 let line = |label: String, mark: bool| {
                     div()
                         .flex()

@@ -11053,7 +11053,7 @@ conflict.many:
   pt-BR: "%{count} itens têm nomes que já existem em “%{dest}”."
   ja: "%{count} 個の項目と同じ名前が「%{dest}」に既にあります。"
 conflict.merged:
-  en: "Folders with the same name are merged; the items inside them that meet are listed too."
+  en: "Folders with the same name are merged, and same-named items inside them are listed too."
   zh-TW: "同名的資料夾會合併，其中同名的項目也列在下面。"
   zh-CN: "同名的文件夹会合并，其中同名的项目也列在下面。"
   de: "Ordner mit gleichem Namen werden zusammengeführt; gleichnamige Elemente darin stehen auch in der Liste."
