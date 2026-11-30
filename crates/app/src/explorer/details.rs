@@ -116,12 +116,24 @@ impl Render for HeaderGhost {
 
 impl Explorer {
     /// The Details columns after Name that are switched on, left to right. A split pane is half
-    /// as wide, so it always leaves Type out.
+    /// as wide: Type gives way there only when the columns don't leave Name its minimum, so a
+    /// wide screen's panes show it as the setting says and a narrow one's don't (the other
+    /// columns keep to their sizes and scroll).
     pub(super) fn detail_columns(&self) -> impl Iterator<Item = Col> + use<> {
-        let split = self.pane.split;
-        crate::prefs::order()
+        let order = crate::prefs::order();
+        let drop_type = self.pane.split && {
+            let others = order
+                .iter()
+                .filter(|col| col.shown())
+                .fold(px(0.), |sum, col| {
+                    sum + layout::col_gap() + crate::prefs::width(*col)
+                });
+            let pad = layout::row_pad_l() + layout::row_pad_r();
+            self.measured.pane_width - layout::list_chrome() < pad + layout::name_min() + others
+        };
+        order
             .into_iter()
-            .filter(move |&col| col.shown() && !(split && col == Col::Type))
+            .filter(move |&col| col.shown() && !(drop_type && col == Col::Type))
     }
 
     /// The fixed-width columns of the Details view or search results in this pane (`None` in the

@@ -3857,3 +3857,26 @@ fn middle_click_opens_pages_in_background_tabs(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// A split pane drops the Type column only when its columns leave Name less than its minimum:
+/// switched on, it shows in panes with room for it, as the setting says, and not in narrow ones.
+#[gpui::test]
+fn split_panes_show_the_type_column_when_there_is_room(cx: &mut TestAppContext) {
+    use crate::prefs::Col;
+    let fs = folders(&[r"C:\a", r"C:\b"]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(900.)));
+    let (_, right) = split_to(&ws, cx, r"C:\b");
+    cx.run_until_parked();
+    let types = |view: &Entity<Explorer>, cx: &mut VisualTestContext| {
+        view.update(cx, |v, _| {
+            v.header_for_test().iter().any(|(col, _)| *col == Col::Type)
+        })
+    };
+    assert!(types(&right, cx), "a wide split pane shows Type");
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(900.)));
+    cx.run_until_parked();
+    assert!(!types(&right, cx), "a narrow one leaves it out");
+}
