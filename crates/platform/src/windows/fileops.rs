@@ -787,7 +787,8 @@ pub fn perform_settled(
     progress: &std::sync::Arc<crate::types::OpProgress>,
 ) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
     match &op.op {
-        FileOp::Copy { dest, .. } if fast_copy::enabled() => {
+        // With fast copy off too when items come from WSL, which the engine can't copy (#594).
+        FileOp::Copy { sources, dest } if fast_copy::takes(sources, fast_copy::enabled()) => {
             copy_tracked(op, dest, owner, progress)
         }
         FileOp::Copy { .. } => {
@@ -919,9 +920,10 @@ fn free_in(placed: &Placed, dest: &Path) -> bool {
         && arke_core::path::compare_key(&placed.folder) == arke_core::path::compare_key(dest)
 }
 
-/// A settled copy with fast copy on (windows/fast_copy.rs): Arke copies what it can take of the
-/// items going under their own names into the destination, then the engine copies the rest, so
-/// whatever it renames sees Arke's copies. Failures and undo are merged.
+/// A settled copy with fast copy on, or with items from WSL (windows/fast_copy.rs): Arke copies
+/// what it can take of the items going under their own names into the destination, then the
+/// engine copies the rest, so whatever it renames sees Arke's copies. Failures and undo are
+/// merged.
 fn copy_tracked(
     op: &SettledOp,
     dest: &Path,
