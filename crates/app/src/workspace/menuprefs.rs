@@ -525,6 +525,8 @@ pub(super) fn menu_section(
             .child(
                 div()
                     .flex_1()
+                    // Wraps instead of running off the page's edge.
+                    .min_w_0()
                     .text_size(theme::fs_12())
                     .text_color(theme::text_subtle())
                     .child(t!("menupref.intro").to_string()),

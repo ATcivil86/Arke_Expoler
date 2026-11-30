@@ -400,10 +400,11 @@ impl Workspace {
                             .child(name),
                     )
                     // Where it is, smaller and fainter than its name; a long path loses its
-                    // middle, keeping the drive and the folder it is in.
+                    // middle, keeping the drive and the folder it is in. It gives way long
+                    // before the name does.
                     .child(
                         div()
-                            .flex_shrink(2.)
+                            .flex_shrink(1000.)
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -539,13 +540,12 @@ impl Workspace {
                 }),
             )
             .child(
-                button(
-                    "shelf-clear",
-                    Icon::Close,
-                    t!("shelf.clear_short").into_owned(),
-                    None,
-                    Ghost::Quiet,
-                )
+                // Just its icon, so the three fit one row of the sidebar; the label is the
+                // tooltip and what screen readers say.
+                ghost_button("shelf-clear", Some(Icon::Close), None, Ghost::Quiet)
+                    .debug_selector(|| "shelf-clear".to_owned())
+                    .a11y_button(t!("shelf.clear_short").into_owned())
+                    .tooltip(tooltip_text(t!("shelf.clear_short").into_owned()))
                 // Set a little apart from the two that act on the folder.
                 .ml(theme::s_8())
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
