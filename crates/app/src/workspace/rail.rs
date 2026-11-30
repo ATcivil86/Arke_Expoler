@@ -123,6 +123,11 @@ pub(super) struct SidebarUi {
     pub(super) frame_wanted: std::cell::Cell<bool>,
     /// The keyboard in the sidebar (`sidebar_keys`).
     pub(super) keys: super::sidebar_keys::SidebarKeys,
+    /// The highlight of the current folder among the places (a tile or a row) travels to the
+    /// new one when it changes (#605).
+    pub(super) places_glide: crate::motion::Glide<PathBuf>,
+    /// The highlight of the active tab, in the sidebar's list or on the strip, the same way.
+    pub(super) tabs_glide: crate::motion::Glide<u64>,
 }
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;

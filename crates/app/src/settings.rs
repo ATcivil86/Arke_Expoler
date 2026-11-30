@@ -176,13 +176,17 @@ impl From<Accent> for String {
 }
 
 /// Tint applied to the frame (sidebar, top bar). Stored as a string: `"none"` (neutral gray),
-/// `"accent"` (follow accent) or `"#rrggbb"`.
+/// `"accent"` (follow accent), `"paper"` (the file list's color, #576) or `"#rrggbb"`. A version
+/// that doesn't know a value reads it as `"none"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "String", into = "String")]
 pub(crate) enum Tint {
     #[default]
     None,
     Accent,
+    /// The paper's color, as the file list: its white in the light theme, its dark in the dark
+    /// one (#576).
+    Paper,
     Color(u32),
 }
 
@@ -190,6 +194,7 @@ impl From<String> for Tint {
     fn from(text: String) -> Self {
         match text.trim().to_ascii_lowercase().as_str() {
             "accent" => Self::Accent,
+            "paper" => Self::Paper,
             other => Accent::parse_hex(other).map_or(Self::None, Self::Color),
         }
     }
@@ -200,6 +205,7 @@ impl From<Tint> for String {
         match tint {
             Tint::None => "none".into(),
             Tint::Accent => "accent".into(),
+            Tint::Paper => "paper".into(),
             Tint::Color(color) => Accent::hex(color).to_ascii_lowercase(),
         }
     }
@@ -2353,6 +2359,9 @@ mod tests {
         assert_eq!(load(&path).unwrap().material, Material::Acrylic);
         std::fs::write(&path, br##"{"tint":"#102030"}"##).unwrap();
         assert_eq!(load(&path).unwrap().tint, Tint::Color(0x10_2030));
+        // The file list's color for the frame (#576) is read back as it was chosen.
+        std::fs::write(&path, br#"{"tint":"paper"}"#).unwrap();
+        assert_eq!(load(&path).unwrap().tint, Tint::Paper);
         assert_eq!(Accent::parse_hex("#0af"), Some(0x00aaff));
         assert_eq!(Accent::parse_hex("0078d4"), Some(0x0078d4));
         assert_eq!(Accent::parse_hex("#0078d"), None);

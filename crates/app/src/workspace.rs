@@ -566,10 +566,12 @@ pub(crate) fn apply_theme(window: &mut Window, cx: &mut App) {
     theme::set_sidebar_collapsed(look.sidebar_collapsed);
     theme::set_accent(accent);
     theme::set_tint(match look.tint {
-        crate::settings::Tint::None => None,
+        crate::settings::Tint::None | crate::settings::Tint::Paper => None,
         crate::settings::Tint::Accent => Some(accent.unwrap_or(theme::ARKE_ACCENT)),
         crate::settings::Tint::Color(color) => Some(color),
     });
+    // The sidebar and top bar in the file list's color (#576).
+    theme::set_frame_paper(look.tint == crate::settings::Tint::Paper);
     crate::prefs::apply(&look);
     theme::set_font(&look.font);
     theme::set_scale(look.ui_scale);
@@ -3437,6 +3439,9 @@ impl Workspace {
     }
 
     fn render_tab_strip(&self, _window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The active tab's highlight travels to the new one when it changes (#605).
+        let active = self.tabs.get(self.active).map(|t| t.id);
+        self.sidebar_ui.tabs_glide.target(active.as_ref());
         let tabs: Vec<AnyElement> = (0..self.tabs.len())
             .map(|ix| {
                 // Pinned tabs are narrow and don't shrink, like a browser's.
@@ -3488,6 +3493,8 @@ impl Workspace {
             .when(edges.overflow, |d| {
                 d.child(Self::strip_scroll_button(false, edges.back, cx))
             })
+            // Under the tabs: where the active tab's highlight travels.
+            .child(self.sidebar_ui.tabs_glide.layer(scroll.clone()))
             // Too many tabs to fit: they scroll sideways (the wheel scrolls them too) instead of
             // the last ones being cut off.
             .child(

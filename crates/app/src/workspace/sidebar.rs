@@ -1058,6 +1058,18 @@ pub(super) fn scrolling(
     scroll: &ScrollHandle,
     frame: Div,
 ) -> Div {
+    scrolling_over(None, list, items, scroll, frame)
+}
+
+/// [`scrolling`], with `under` drawn before the list, under its rows (the highlight travelling
+/// to the current row, [`crate::motion::Glide::layer`]).
+fn scrolling_over(
+    under: Option<AnyElement>,
+    list: Stateful<Div>,
+    items: Vec<AnyElement>,
+    scroll: &ScrollHandle,
+    frame: Div,
+) -> Div {
     // Row positions are laid out unscrolled (from the last frame); the bottom edge in those terms
     // follows the current scroll.
     let edge = scroll.bounds().bottom() - scroll.offset().y;
@@ -1078,7 +1090,7 @@ pub(super) fn scrolling(
             None => item,
         }
     });
-    frame.flex().flex_col().child(
+    frame.flex().flex_col().children(under).child(
         list.flex_initial()
             .min_h_0()
             .overflow_y_scroll()
@@ -1817,7 +1829,7 @@ impl Workspace {
             return out;
         }
         let start = out.len();
-        let flip = &self.tab_drag.rows;
+        let rows = &self.tab_drag.rows;
         // Where a tile dropped into the list lands (first of the pinned folders), so the block
         // turns into its gap in place when it gets there.
         if tile_dragged {
@@ -1832,7 +1844,7 @@ impl Workspace {
                 .zip(pinned_keys)
                 .enumerate()
                 .map(|(ix, (row, key))| {
-                    flip.row(
+                    rows.item(
                         key,
                         div()
                             .id(("pinned", ix))
@@ -1847,7 +1859,7 @@ impl Workspace {
             self.render_shelf(cx)
                 .into_iter()
                 .enumerate()
-                .map(|(ix, row)| flip.row(PlaceRow::Shelf(ix), row)),
+                .map(|(ix, row)| rows.item(PlaceRow::Shelf(ix), row)),
         );
         self.drop_in(SidebarSection::Favorites, &mut out, start);
         out
@@ -2230,7 +2242,8 @@ impl Workspace {
         if already {
             return;
         }
-        self.tab_drag.rows.moved();
+        self.tab_drag.tiles.moving();
+        self.tab_drag.rows.moving();
         self.move_pin(&path, PinSlot::List(at), cx);
         self.tab_drag.mark_moved();
         self.tab_drag.set_tile(None);
@@ -2323,8 +2336,9 @@ impl Workspace {
         let Some(origin) = self.tab_drag.origin.take() else {
             return;
         };
-        // The rows slide back with it.
-        self.tab_drag.rows.moved();
+        // The tiles and rows slide back with it.
+        self.tab_drag.tiles.moving();
+        self.tab_drag.rows.moving();
         SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(
                 |st| {
@@ -2536,7 +2550,10 @@ impl Workspace {
         // changes: the places take their height and the tabs follow right under them.
         let horizontal = Self::horizontal_tabs(cx);
         // The favorites, their list and the Shelf.
-        self.tab_drag.rows.frame();
+        self.tab_drag.tiles.frame(self.tab_drag.pin_dragging);
+        self.tab_drag.rows.frame(self.tab_drag.pin_dragging);
+        // The current folder's highlight travels to its row (or tile) when it changes (#605).
+        self.sidebar_ui.places_glide.target(current.as_ref());
         let mut items = self.render_pins(current.as_deref(), cx);
         let pins_end = items.len();
         // After the favorites are drawn: whether the current folder is one of them is known.
@@ -2577,7 +2594,7 @@ impl Workspace {
                 after
                     .into_iter()
                     .enumerate()
-                    .map(|(ix, row)| self.tab_drag.rows.row(PlaceRow::After(ix), row)),
+                    .map(|(ix, row)| self.tab_drag.rows.item(PlaceRow::After(ix), row)),
             );
         }
         // The tiles and rows went under the Home row: a shadow there says so.
@@ -2590,7 +2607,12 @@ impl Workspace {
         // The line between the places and the tabs dragged (now, or before): the places take
         // at most that height, as far as the tabs' three rows leave room.
         let split = (!horizontal).then(|| self.places_split(cx)).flatten();
-        let places_area = scrolling(
+        let places_area = scrolling_over(
+            Some(
+                self.sidebar_ui
+                    .places_glide
+                    .layer(self.sidebar_ui.places_scroll.clone()),
+            ),
             places,
             items,
             &self.sidebar_ui.places_scroll,
@@ -2694,13 +2716,20 @@ impl Workspace {
             });
         let sidebar = sidebar.child(header);
         let sidebar = {
+            let active = self.tabs.get(self.active).map(|t| t.id);
+            self.sidebar_ui.tabs_glide.target(active.as_ref());
             let tabs: Vec<AnyElement> = (0..self.tabs.len())
                 .map(|ix| self.render_tab(ix, cx))
                 .collect();
             let tab_count = tabs.len();
             self.reveal_active_tab();
             sidebar.child(
-                scrolling(
+                scrolling_over(
+                    Some(
+                        self.sidebar_ui
+                            .tabs_glide
+                            .layer(self.sidebar_ui.tabs_scroll.clone()),
+                    ),
                     div()
                         .id("tab-list")
                         .a11y(gpui::Role::TabList, self.tabs_label(cx))
@@ -2849,12 +2878,19 @@ impl Workspace {
     pub(super) fn drop_tab_at_end(
         &mut self,
         dragged: &DraggedTab,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // The tab may already have moved during the drag; use its current index.
         let from = self.tab_drag.tab.take().unwrap_or(dragged.ix);
         let last = self.tabs.len().saturating_sub(1);
+        // The tabs after it slide over, and it glides from under the pointer to the end.
+        self.tab_drag.tabs.moving();
+        if let Some(tab) = self.tabs.get(from) {
+            self.tab_drag
+                .tabs
+                .settle(tab.id, window.mouse_position(), 1.);
+        }
         self.move_tab(from, last, cx);
     }
 
@@ -3071,7 +3107,12 @@ impl Workspace {
             .cursor_pointer()
             .text_size(theme::fs_12())
             .when(here, |d| {
-                d.relative().child(here_layer()).text_color(theme::text())
+                // Drawn by the tile once its highlight has travelled here (#605).
+                let glide = &self.sidebar_ui.places_glide;
+                d.relative()
+                    .when(!glide.moving(), |d| d.child(here_layer()))
+                    .child(glide.mark(here_look()))
+                    .text_color(theme::text())
             })
             // No background by default (six gray tiles look heavy), only on hover. The current location gets the paper surface.
             .when(!here, |d| {
@@ -3269,8 +3310,13 @@ impl Workspace {
                 .pr(theme::s_8())
                 .rounded(theme::r_8())
                 .cursor_pointer()
-                // Current location: neutral wash.
-                .when(here, |d| d.bg(theme::selection()))
+                // Current location: neutral wash, drawn by the row once its highlight has
+                // travelled here (#605).
+                .when(here, |d| {
+                    let glide = &self.sidebar_ui.places_glide;
+                    d.when(!glide.moving(), |d| d.bg(theme::selection()))
+                        .child(glide.mark(row_look()))
+                })
                 .when(!here, |d| d.hover(|s| s.bg(theme::wash())))
                 .child(Self::tree_chevron(
                     Rc::clone(&shared),
@@ -4882,7 +4928,13 @@ impl Workspace {
             // Slides from the old position after a reorder (the offset is relative).
             .relative()
             // The active tab shares the paper surface with the list.
-            .when(active, |d| d.child(here_layer()).text_color(theme::text()))
+            .when(active, |d| {
+                // Drawn by the tab once its highlight has travelled here (#605).
+                let glide = &self.sidebar_ui.tabs_glide;
+                d.when(!glide.moving(), |d| d.child(here_layer()))
+                    .child(glide.mark(here_look()))
+                    .text_color(theme::text())
+            })
             // Asked for again in the background (middle click): fades out from the accent color.
             .when_some(self.tab_flash(ix), |d, serial| {
                 d.child(
@@ -4906,11 +4958,7 @@ impl Workspace {
             .when_some(self.tab_drop_folder(ix, cx), |d, dest| {
                 self.with_tab_file_drop(ix, dest, d)
             })
-            // Position was already updated during the drag.
-            .on_drop(cx.listener(move |this, _: &DraggedTab, _, cx| {
-                this.tab_drag.tab = None;
-                cx.notify();
-            }))
+            // A tab let go over the tabs: its slot takes it (`Self::tab_drag_shell`).
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.activate(ix, window, cx);
             }))
@@ -4951,9 +4999,12 @@ impl Workspace {
                 ix,
                 title: drag_title,
             },
-            move |dragged, _, _, cx| {
+            move |dragged, grab, _, cx| {
                 let _ = workspace.update(cx, |ws, cx| {
                     ws.tab_drag.tab = Some(dragged.ix);
+                    if let Some(tab) = ws.tabs.get(dragged.ix) {
+                        ws.tab_drag.tabs.lift(tab.id, grab);
+                    }
                     cx.notify();
                 });
                 cx.new(|_| dragged.clone())
@@ -5211,6 +5262,11 @@ impl Workspace {
         TILE_LIFT
     }
 
+    /// Where the active tab's highlight is travelling from, while it travels (#605).
+    pub(crate) fn tab_glide_for_test(&self) -> Option<Bounds<Pixels>> {
+        self.sidebar_ui.tabs_glide.moving_from()
+    }
+
     /// Scrolls the sidebar's places `y` down from the top.
     pub(crate) fn scroll_places_for_test(&mut self, y: Pixels, cx: &mut Context<Self>) {
         self.sidebar_ui
@@ -5277,9 +5333,10 @@ fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
         )
 }
 
-/// Highlight for the current location (favorite tile, tab): a paper surface. Background and border
-/// are drawn on this layer, text above it. It moves at once when the tab or folder changes, like a
-/// selection (no fade: a tab or folder switch never waits on an animation).
+/// Highlight for the current location (favorite tile, tab): a paper surface (the selection's
+/// wash when the frame is the paper already, #576). Background and border are drawn on this
+/// layer, text above it. The tab or folder changes at once; the highlight travels to it
+/// (`motion::Glide`, see [`here_look`]) and this layer is drawn once it is there.
 fn here_layer() -> AnyElement {
     div()
         .absolute()
@@ -5287,12 +5344,30 @@ fn here_layer() -> AnyElement {
         .left_0()
         .size_full()
         .rounded(theme::r_8())
-        .bg(theme::paper())
+        .bg(theme::here_fill())
         // The outline goes inside: a shadow outside is cut off where a tile or a row touches the
         // edge of the scrolling sidebar (#220).
         .border_1()
         .border_color(theme::line())
         .into_any_element()
+}
+
+/// How [`here_layer`] looks, for its highlight travelling between tiles and tabs.
+fn here_look() -> crate::motion::Look {
+    crate::motion::Look {
+        fill: theme::here_fill(),
+        line: Some(theme::line()),
+        radius: theme::r_8(),
+    }
+}
+
+/// How the current folder's row looks in the tree: the neutral selection.
+fn row_look() -> crate::motion::Look {
+    crate::motion::Look {
+        fill: theme::selection(),
+        line: None,
+        radius: theme::r_8(),
+    }
 }
 
 /// Whether `path` is on the drive whose root is `drive` (letters in any case).

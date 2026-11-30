@@ -284,6 +284,7 @@ fn draggable(row: gpui::Stateful<gpui::Div>, drag: DraggedMenuRow) -> AnyElement
     let row_key: RowKey = (pinned, key.clone());
     let lifted = REORDER.with(|r| r.is_lifted(&row_key));
     let group = SharedString::from(format!("menu-drag-{}-{key}", u8::from(pinned)));
+    let slot_id = SharedString::from(format!("menu-slot-{}-{key}", u8::from(pinned)));
     let grip = div()
         .absolute()
         .left_0()
@@ -304,8 +305,8 @@ fn draggable(row: gpui::Stateful<gpui::Div>, drag: DraggedMenuRow) -> AnyElement
                 .group_hover(group.clone(), gpui::Styled::visible)
         });
     let row = crate::reorder::draggable(row.relative().group(group).child(grip), lifted)
-        .on_drag(drag, |row, _, _, cx| {
-            REORDER.with(|r| r.lift((row.pinned, row.key.clone())));
+        .on_drag(drag, |row, grab, _, cx| {
+            REORDER.with(|r| r.lift((row.pinned, row.key.clone()), grab));
             let width = px(ROW_W.get());
             cx.new(|_| MenuRowPreview {
                 row: row.clone(),
@@ -315,7 +316,18 @@ fn draggable(row: gpui::Stateful<gpui::Div>, drag: DraggedMenuRow) -> AnyElement
         .on_drag_move(move |e: &DragMoveEvent<DraggedMenuRow>, _, cx| {
             reorder(&key, pinned, e, cx);
         });
-    REORDER.with(|r| r.item(row_key, row.into_any_element()))
+    // The row's place: it takes the drop even under the row being dragged, which is hidden and
+    // so takes none. Let go over the list, the row glides from under the pointer into its place.
+    div()
+        .id(slot_id)
+        .flex()
+        .flex_col()
+        .child(REORDER.with(|r| r.item(row_key, row.into_any_element())))
+        .on_drop(|row: &DraggedMenuRow, window, _| {
+            let key = (row.pinned, row.key.clone());
+            REORDER.with(|r| r.settle(key, window.mouse_position(), 1.));
+        })
+        .into_any_element()
 }
 
 /// The dragged row is over row `key` of the list: it takes that row's place, once the pointer is

@@ -403,23 +403,6 @@ impl Render for CardPreview {
     }
 }
 
-/// Offset each card slides back from after a reorder: a card now in cell j came from cell i.
-fn card_offsets(
-    cells: &[(f32, f32)],
-    old: &[PathBuf],
-    new: &[PathBuf],
-) -> Vec<(PathBuf, (f32, f32))> {
-    new.iter()
-        .zip(cells)
-        .filter_map(|(item, &(x, y))| {
-            let was = old.iter().position(|o| o == item)?;
-            let &(ox, oy) = cells.get(was)?;
-            let delta = (ox - x, oy - y);
-            (delta.0.abs() > 0.5 || delta.1.abs() > 0.5).then(|| (item.clone(), delta))
-        })
-        .collect()
-}
-
 /// The name on a drive or network card: text, or the box it is being renamed in.
 enum CardName {
     Text(String),
@@ -465,12 +448,9 @@ pub(crate) struct HomePage {
     selected_card: Option<String>,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    /// The favorite card being dragged: its cell stays empty while the card is under the pointer.
-    dragging: Option<PathBuf>,
-    /// Where each favorite card's cell is, as last reported while dragging.
-    card_cells: std::collections::HashMap<usize, Bounds<Pixels>>,
-    /// Cards sliding into their new cell after a reorder.
-    card_shift: std::collections::HashMap<PathBuf, crate::motion::Slide<(f32, f32)>>,
+    /// The favorite cards' drag to reorder, as the sidebar's tiles: the dragged card's cell stays
+    /// empty while the card is under the pointer, the others slide into their new cells.
+    cards: crate::reorder::Reorder<PathBuf>,
     /// The cards and recent files drawn this frame, in order; only recorded while the page has
     /// the keyboard or a screen reader is attached.
     spots: RefCell<Vec<KeySpot>>,
@@ -628,9 +608,7 @@ impl HomePage {
             selected_card: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
-            dragging: None,
-            card_cells: std::collections::HashMap::new(),
-            card_shift: std::collections::HashMap::new(),
+            cards: crate::reorder::Reorder::default(),
             spots: RefCell::new(Vec::new()),
             focused: false,
             ring: Ring::Off,
@@ -709,6 +687,16 @@ impl HomePage {
     /// The sidebar's favorites changed (reordered, renamed, added, removed).
     pub(crate) fn set_favorites(&mut self, favorites: Vec<Favorite>) {
         self.favorites = favorites;
+    }
+
+    /// The favorite card `path` while a card is dragged: whether its cell is left empty (it is
+    /// the one dragged), and where it slides in from, if it slides (tests).
+    #[cfg(test)]
+    pub(crate) fn card_drag_for_test(&self, path: &Path) -> (bool, Option<(f32, f32)>) {
+        (
+            self.cards.is_lifted(path),
+            self.cards.sliding_from(&path.to_path_buf()),
+        )
     }
 
     /// The favorites the page lists, as `(path, name)` (tests).
@@ -1015,12 +1003,10 @@ impl HomePage {
     /// takes its place, and the cards in between slide over (#173).
     fn card_drag_move(
         &mut self,
-        cell: usize,
         path: &Path,
         e: &DragMoveEvent<DraggedCard>,
         cx: &mut Context<Self>,
     ) {
-        self.card_cells.insert(cell, e.bounds);
         let dragged = e.drag(cx).path.clone();
         if dragged == path || !e.bounds.contains(&e.event.position) {
             return;
@@ -1032,33 +1018,10 @@ impl HomePage {
         ) else {
             return;
         };
+        // The cards in between slide over from where they are drawn.
+        self.cards.moving();
         let moving = self.favorites.remove(from);
         self.favorites.insert(to, moving);
-        let new: Vec<PathBuf> = self.favorites.iter().map(|(p, ..)| p.clone()).collect();
-        let cells: Option<Vec<(f32, f32)>> = (0..old.len())
-            .map(|c| {
-                self.card_cells
-                    .get(&c)
-                    .map(|b| (f32::from(b.origin.x), f32::from(b.origin.y)))
-            })
-            .collect();
-        if let Some(cells) = cells.filter(|_| crate::motion::enabled()) {
-            let now = std::time::Instant::now();
-            for (p, (dx, dy)) in card_offsets(&cells, &old, &new) {
-                let (lx, ly) = self
-                    .card_shift
-                    .get(&p)
-                    .filter(|s| s.live(now))
-                    .map_or((0., 0.), |s| s.left(now));
-                self.card_shift.insert(
-                    p,
-                    crate::motion::Slide {
-                        from: (dx + lx, dy + ly),
-                        started: now,
-                    },
-                );
-            }
-        }
         cx.emit(HomeEvent::MoveFavorite { path: dragged, to });
         cx.notify();
     }
@@ -1076,13 +1039,7 @@ impl HomePage {
         icon: Icon,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let dragged = self.dragging.as_deref() == Some(path) && cx.has_active_drag();
-        let now = std::time::Instant::now();
-        let shift = self
-            .card_shift
-            .get(path)
-            .filter(|s| s.live(now))
-            .map(|s| s.left(now));
+        let dragged = self.cards.is_lifted(path) && cx.has_active_drag();
         let drag = DraggedCard {
             path: path.to_path_buf(),
             label: label.to_owned(),
@@ -1095,8 +1052,6 @@ impl HomePage {
         let card = div()
             .id(SharedString::from(card_id.clone()))
             .relative()
-            .when_some(shift, |d, (dx, dy)| d.left(px(dx)).top(px(dy)))
-            .when(dragged, gpui::Styled::invisible)
             .a11y_lazy(gpui::Role::Link, || label.to_owned())
             .w(quick_w())
             .h(quick_h())
@@ -1158,11 +1113,12 @@ impl HomePage {
             },
             cx,
         );
-        Self::quick_cell(ix, card, drag, cx)
+        self.quick_cell(ix, crate::reorder::draggable(card, dragged), drag, cx)
     }
 
     /// The cell a favorite card sits in, which is what is dragged to reorder the favorites.
     fn quick_cell(
+        &self,
         ix: usize,
         card: Stateful<Div>,
         drag: DraggedCard,
@@ -1170,17 +1126,17 @@ impl HomePage {
     ) -> AnyElement {
         let home = cx.entity().downgrade();
         let key = drag.path.clone();
-        // The cell holds still while its card slides: drag moves are read against where the
-        // cells are, never against a card midway through a slide (which threw reorders off).
+        // The cell holds still while its card slides (only the card's drawing moves): drag moves
+        // are read against where the cells are, never against a card midway through a slide
+        // (which threw reorders off).
         div()
             .id(("home-quick-cell", ix))
             .w(quick_w())
             .h(quick_h())
-            .child(card)
+            .child(self.cards.item(key.clone(), card.into_any_element()))
             .on_drag(drag, move |card, grab, _, cx| {
                 let _ = home.update(cx, |home, cx| {
-                    home.dragging = Some(card.path.clone());
-                    home.card_cells.clear();
+                    home.cards.lift(card.path.clone(), grab);
                     cx.notify();
                 });
                 cx.new(|_| CardPreview {
@@ -1190,11 +1146,14 @@ impl HomePage {
             })
             .on_drag_move(cx.listener(
                 move |this, e: &DragMoveEvent<DraggedCard>, _: &mut Window, cx| {
-                    this.card_drag_move(ix, &key, e, cx);
+                    this.card_drag_move(&key, e, cx);
                 },
             ))
-            .on_drop(cx.listener(|this, _: &DraggedCard, _, cx| {
-                this.dragging = None;
+            // Let go over the cards: it glides from under the pointer into its cell.
+            .on_drop(cx.listener(|this, card: &DraggedCard, window, cx| {
+                this.cards
+                    .settle(card.path.clone(), window.mouse_position(), CARD_LIFT);
+                this.cards.end();
                 cx.notify();
             }))
             .into_any_element()
@@ -1583,9 +1542,7 @@ impl Render for HomePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A card drag that ended without a drop on a card (empty space, Esc): forgotten, so a
         // later drag of something else doesn't hide that card.
-        if !cx.has_active_drag() {
-            self.dragging = None;
-        }
+        self.cards.frame(cx.has_active_drag());
         // The cards record themselves again as they are drawn.
         let (was_focused, was_ring) = (self.focused, self.ring);
         self.focused = self.focus.is_focused(window);
@@ -1615,12 +1572,6 @@ impl Render for HomePage {
                 .map(|(ix, (path, label, icon))| self.quick_card(ix, path, label, *icon, cx))
                 .collect()
         };
-        // Cards still sliding into their cells after a reorder.
-        let now = std::time::Instant::now();
-        self.card_shift.retain(|_, s| s.live(now));
-        if !self.card_shift.is_empty() {
-            window.request_animation_frame();
-        }
         // Network hidden in the sidebar (#584) hides the block here too, as for Favorites (#539);
         // the mapped drives then stay in reach among the drives, as the sidebar keeps them under
         // This PC (#387). Collapsed is not hidden.

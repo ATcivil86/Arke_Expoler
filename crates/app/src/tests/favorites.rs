@@ -343,7 +343,9 @@ fn a_dragged_tile_leaves_a_gap_and_settles_into_it(cx: &mut TestAppContext) {
         "the order is kept"
     );
     // Held 6, 4 right of and below its center, the lifted copy's center was that much (lifted)
-    // up and left of the pointer: the tile glides in from there.
+    // up and left of the pointer: the tile glides in from there, from the next time it is drawn.
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
     let (dx, dy) = ws
         .update(cx, |ws, _| ws.tile_slide_from_for_test(&p("a")))
         .expect("it settles into its slot");

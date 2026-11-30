@@ -3880,3 +3880,146 @@ fn split_panes_show_the_type_column_when_there_is_room(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert!(!types(&right, cx), "a narrow one leaves it out");
 }
+
+/// Tabs drag with the favorites' reorder (`arke_ui::reorder`): the dragged tab's place stays
+/// empty while its copy follows the pointer, the tab it passes slides into its new place, and let
+/// go over its own empty place it stays there (not sent to the end), gliding in from under the
+/// pointer.
+#[gpui::test]
+fn tabs_reorder_with_the_shared_drag(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    crate::motion::force_for_test(true);
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b", r"C:\c"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    open_tabs(&ws, cx, &[r"C:\b", r"C:\c"]);
+    settle(cx);
+    let second = cx.debug_bounds("tab-1").expect("tab b");
+
+    start_tab_drag(cx, 0);
+    settle(cx);
+    assert!(
+        ws.update(cx, |ws, _| ws.tab_lifted_for_test(0)),
+        "a's place is left empty"
+    );
+    // Past b's middle: a takes its place and b slides up into a's.
+    let over = point(second.center().x, second.center().y + px(4.));
+    cx.simulate_mouse_move(over, Some(MouseButton::Left), Modifiers::none());
+    settle(cx);
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            tab_paths(ws, cx),
+            [Some(p(r"C:\b")), Some(p(r"C:\a")), Some(p(r"C:\c"))]
+        );
+    });
+    let slide = ws.update(cx, |ws, _| ws.tab_slide_from_for_test(0));
+    assert!(
+        slide.is_some_and(|(dx, dy)| dx.abs() < 0.5 && dy > 0.),
+        "b slides up from below: {slide:?}"
+    );
+
+    // Let go over its own place, where only the slot is drawn.
+    let at = point(second.center().x + px(6.), second.center().y + px(6.));
+    cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            tab_paths(ws, cx),
+            [Some(p(r"C:\b")), Some(p(r"C:\a")), Some(p(r"C:\c"))],
+            "it stays where it was let go"
+        );
+        assert!(!ws.tab_lifted_for_test(1), "put back once let go");
+    });
+    assert!(
+        ws.update(cx, |ws, _| ws.tab_slide_from_for_test(1)).is_some(),
+        "it glides into its place from under the pointer"
+    );
+    crate::motion::force_for_test(false);
+}
+
+/// #605: switching tabs is done at once, and the active tab's highlight travels from the tab
+/// that was active to the new one instead of jumping; with animations off it doesn't travel.
+#[gpui::test]
+fn the_active_tab_highlight_travels_to_the_new_tab(cx: &mut TestAppContext) {
+    crate::motion::force_for_test(true);
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    open_tabs(&ws, cx, &[r"C:\b"]);
+    settle(cx);
+    assert_eq!(active(&ws, cx), 1);
+    let was = cx.debug_bounds("tab-1").expect("tab b");
+
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), 0, "the switch itself is at once");
+    let from = ws
+        .update(cx, |ws, _| ws.tab_glide_for_test())
+        .expect("the highlight travels");
+    assert!(
+        (from.top() - was.top()).abs() < gpui::px(0.5)
+            && (from.size.height - was.size.height).abs() < gpui::px(0.5),
+        "from the tab that was active: {from:?} {was:?}"
+    );
+
+    crate::motion::force_for_test(false);
+    settle(cx);
+    ws.update_in(cx, |ws, window, cx| ws.activate(1, window, cx));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.tab_glide_for_test()),
+        None,
+        "animations off: it is simply there"
+    );
+}
+
+/// #574: the sidebar's Home row lines up with the first row beside it, under the title row they
+/// share: the pane's row of buttons with tabs in the sidebar, the tabs with tabs on top.
+#[gpui::test]
+fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    settle(cx);
+    let middle = |cx: &mut VisualTestContext, selector: &'static str| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} drawn"))
+            .center()
+            .y
+    };
+    let (home, row) = (middle(cx, "open-home"), middle(cx, "pane-row"));
+    assert!(
+        (home - row).abs() < gpui::px(0.5),
+        "tabs in the sidebar: Home at {home:?}, the pane's row at {row:?}"
+    );
+
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Horizontal,
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    let (home, tab) = (middle(cx, "open-home"), middle(cx, "tab-0"));
+    assert!(
+        (home - tab).abs() < gpui::px(0.5),
+        "tabs on top: Home at {home:?}, the tab at {tab:?}"
+    );
+}
