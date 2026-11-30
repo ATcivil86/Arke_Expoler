@@ -96,7 +96,7 @@ impl<K: Eq + Hash + Clone + 'static> Reorder<K> {
         self.lifted
             .borrow()
             .as_ref()
-            .is_some_and(|lifted| lifted.borrow() == key)
+            .is_some_and(|lifted| <K as std::borrow::Borrow<Q>>::borrow(lifted) == key)
     }
 
     /// The order is about to change under the drag: the items that move slide from where they
