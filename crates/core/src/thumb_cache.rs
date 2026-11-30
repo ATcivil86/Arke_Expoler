@@ -522,13 +522,14 @@ impl Disk {
         let saved = fs::read(self.dir.join(INDEX_NAME))
             .ok()
             .and_then(|b| parse_index(&b));
-        let mut seqs: Vec<u32> = fs::read_dir(&self.dir)
-            .map(|d| {
+        let mut seqs: Vec<u32> = fs::read_dir(&self.dir).map_or_else(
+            |_| Vec::new(),
+            |d| {
                 d.flatten()
                     .filter_map(|e| segment_seq(&e.file_name().to_string_lossy()))
                     .collect()
-            })
-            .unwrap_or_default();
+            },
+        );
         seqs.sort_unstable();
         // Above every segment there is, or the index names: a new one never takes an old name.
         let highest = saved
@@ -586,7 +587,7 @@ impl Disk {
             });
         }
         // What the index has, where it is still there.
-        for (hash, slot) in saved.map(|s| s.slots).unwrap_or_default() {
+        for (hash, slot) in saved.map_or_default(|s| s.slots) {
             let inside = pack.segment(slot.seq).is_some_and(|s| {
                 u64::from(slot.offset) >= SEGMENT_HEADER
                     && u64::from(slot.offset) + u64::from(slot.len) <= s.len
@@ -635,6 +636,10 @@ impl Disk {
         }
     }
 
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the locked pack is read to the end of the block"
+    )]
     fn read(&self, key: &ThumbKey) -> Option<Vec<u8>> {
         self.ready();
         let key_bytes = key.bytes();
@@ -657,6 +662,10 @@ impl Disk {
 
     /// Appends `image` under `key`; whether the files are over their cap now. A record cut short
     /// by a crash is found at the next start and written over.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the locked pack is read to the end of the block"
+    )]
     fn write(&self, key: &ThumbKey, image: &[u8]) -> io::Result<bool> {
         self.ready();
         let key_bytes = key.bytes();
@@ -746,6 +755,10 @@ impl Disk {
     }
 
     /// The index, if anything changed since it was saved.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the locked pack is read to the end of the block"
+    )]
     fn unsaved_index(&self) -> Option<Vec<u8>> {
         let mut guard = self.pack.write();
         let pack = guard.as_mut()?;
@@ -779,6 +792,10 @@ impl Disk {
     /// a segment of them): least recently used go first, as a clock. Down to a segment below the
     /// cap, so it doesn't run again after every write. Reads go on meanwhile; writes wait only
     /// while one segment's kept thumbnails are appended.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the locked pack is read to the end of the block"
+    )]
     fn trim(&self) {
         self.ready();
         self.remove_leftovers();
@@ -1036,6 +1053,10 @@ impl ThumbCache {
     }
 
     /// Empties memory and the cache files.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the locked pack is read to the end of the block"
+    )]
     pub fn clear(&self) -> io::Result<()> {
         self.memory.lock().clear();
         let Some(disk) = &self.disk else {
@@ -1198,6 +1219,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the locked pack is read to the end of the block"
+    )]
     fn a_record_of_another_key_reads_as_a_miss() {
         let tmp = TempDir::new("collision");
         let disk = disk(&tmp.0, 1 << 20);
@@ -1220,6 +1245,10 @@ mod tests {
     /// A record cut short (a crash while writing) reads as a miss and the next one is written
     /// where it started; one damaged later reads as a miss, and those after it are still found.
     #[test]
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the locked pack is read to the end of the block"
+    )]
     fn cut_or_damaged_records_read_as_misses() {
         let tmp = TempDir::new("damage");
         let (a, b, c) = (key("a.jpg", 192), key("b.jpg", 192), key("c.jpg", 192));
@@ -1379,7 +1408,7 @@ mod tests {
         fs::write(old.join("ab12cd34ef567890"), b"ARKT1").unwrap();
         let other = tmp.0.join("notes");
         fs::create_dir_all(&other).unwrap();
-        let cache = ThumbCache::new(1 << 20, Some((tmp.0.clone(), 1 << 20)));
+        let cache = ThumbCache::new(1 << 20, Some((tmp.0, 1 << 20)));
         assert_eq!(cache.disk_bytes(), 0);
         let start = std::time::Instant::now();
         while old.exists() {
