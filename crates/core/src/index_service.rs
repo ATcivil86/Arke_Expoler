@@ -20,7 +20,11 @@
 //!   without the service keep using watching.
 //!
 //! - **Folder sizes**: on a journaled volume that is caught up, [`IndexService::child_dir_sizes`]
-//!   answers from the index instead of walking (folders the index skips are still walked).
+//!   and [`IndexService::usage_below`] (Properties, a whole drive too) answer from the index
+//!   instead of walking. The build folders and exclusions it skips count with the totals taken
+//!   from the listing it was built from; changes inside them aren't recorded, only that they
+//!   happened, so one that changed is walked (once: that walk counts until it changes again).
+//!   Other folders the index has no contents for are walked.
 //!
 //! Dropping the service stops it: walks end early and watches are removed.
 
@@ -32,11 +36,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::dirsize::Usage;
 use crate::frecency::FrecencySnapshot;
 use crate::fs::{Fs, WatchEvent};
 use crate::index::{
-    BuildProgress, BuildRules, Index, IndexHeader, IndexHit, Overlay, Search, Seen, descends_into,
-    is_indexable,
+    BuildProgress, BuildRules, Index, IndexHeader, IndexHit, Overlay, SKIPPED_CLUSTER, Search,
+    Seen, descends_into, is_indexable,
 };
 use crate::index_query::{Clock, NameMatch, Query};
 use crate::journal::{Change, Cursor, Journal, JournalEvent};
@@ -126,8 +131,16 @@ const CHECKPOINTS: CheckpointPolicy = if cfg!(test) {
 } else {
     CheckpointPolicy::DEFAULT
 };
-/// Checkpoint file magic.
-const CHECKPOINT_MAGIC: &[u8; 8] = b"ARKECKP1";
+/// Checkpoint file magic. 2 (0.11): the folders the index skips that changed since it counted
+/// them follow the changes.
+const CHECKPOINT_MAGIC: &[u8; 8] = b"ARKECKP2";
+
+/// A little-endian `u32` from the front of `r`, which then starts after it.
+fn take_u32(r: &mut &[u8]) -> Option<usize> {
+    let (head, rest) = r.split_at_checked(4)?;
+    *r = rest;
+    Some(u32::from_le_bytes(head.try_into().ok()?) as usize)
+}
 /// How often to ask again when a rebuild is deferred (low memory, power saving).
 #[cfg(not(test))]
 const DEFERRED_RETRY: Duration = Duration::from_secs(30);
@@ -328,6 +341,8 @@ struct Shared {
     caught_up: Mutex<Vec<bool>>,
     /// Matches of the previous query, used to narrow the next one.
     narrow: Mutex<Narrows>,
+    /// Folders the index skips that changed since it counted them.
+    skipped: Mutex<SkippedChanges>,
     /// The folder watcher works: attached to every watched root, and no events lost since.
     watch_alive: AtomicBool,
     /// Bumped each time the watcher is attached to every watched root.
@@ -372,6 +387,73 @@ impl Narrow {
 struct Narrows {
     exact: Option<Narrow>,
     fuzzy: Option<Narrow>,
+}
+
+/// A count from the index taken apart ([`IndexService::split_count`]).
+struct Split {
+    /// What the index knows of each child, with its skipped folders' totals that still hold.
+    known: Vec<Usage>,
+    /// What to walk, each with its group: the children's first, then one per `rewalk`.
+    roots: Vec<(PathBuf, usize)>,
+    /// Skipped folders that changed since the index counted them, each with its child.
+    rewalk: Vec<(PathBuf, usize)>,
+}
+
+/// The folders the index skips (build folders, exclusions) whose totals it took from a listing
+/// ([`crate::index::IndexedDirSize::skipped`]), and which of them changed since. Changes inside
+/// them aren't recorded, so one that changed is walked instead when counted, and that walk's
+/// totals stand in until it changes again. Saved with checkpoints: a restart that replays the
+/// journal from one doesn't see the changes before it again.
+#[derive(Default)]
+struct SkippedChanges {
+    /// The number of each folder's last change, by path key (lowercase).
+    changed: HashMap<String, u64>,
+    /// Totals from walks, by path key: the numbered changes when the walk started, the cluster
+    /// size it counted space on disk for, and what it found.
+    walked: HashMap<String, (u64, u64, Usage)>,
+    /// Changes numbered so far.
+    seq: u64,
+}
+
+impl SkippedChanges {
+    /// Something changed inside `folder`.
+    fn mark(&mut self, folder: &Path) {
+        self.seq += 1;
+        self.changed
+            .insert(crate::index::path_key(folder), self.seq);
+    }
+
+    /// What to count for the skipped folder `path`, whose totals in the index are `recorded`:
+    /// those when nothing changed in it since (and `cluster` is the size they are for, or
+    /// `None` for sizes alone), else a walk's from after its last change; `None`: walk it.
+    fn usage(&self, path: &Path, recorded: &Usage, cluster: Option<u64>) -> Option<Usage> {
+        let key = crate::index::path_key(path);
+        let changed = self.changed.get(&key).copied();
+        if changed.is_none() && cluster.is_none_or(|c| c == SKIPPED_CLUSTER) {
+            return Some(*recorded);
+        }
+        let &(since, counted_for, usage) = self.walked.get(&key)?;
+        (changed.is_none_or(|c| c <= since) && cluster.is_none_or(|c| c == counted_for))
+            .then_some(usage)
+    }
+
+    /// Keeps the totals of a walk of `path` that started when `since` changes were numbered,
+    /// unless it changed during the walk.
+    fn walked(&mut self, path: &Path, since: u64, cluster: u64, usage: Usage) {
+        let key = crate::index::path_key(path);
+        if self.changed.get(&key).is_none_or(|&c| c <= since) {
+            self.walked.insert(key, (since, cluster, usage));
+        }
+    }
+
+    /// A new index was built from listings that started when `since` changes were numbered: its
+    /// totals have the changes before.
+    fn rebuilt(&mut self, since: u64) {
+        self.changed.retain(|_, c| *c > since);
+        self.walked.retain(|_, w| w.0 >= since);
+        self.changed.shrink_to_fit();
+        self.walked.shrink_to_fit();
+    }
 }
 
 /// Plain name query (no filters, folders, exclusions or other syntax): can search within the
@@ -444,6 +526,7 @@ impl IndexService {
             live: std::sync::atomic::AtomicUsize::new(0),
             caught_up: Mutex::new(Vec::new()),
             narrow: Mutex::new(Narrows::default()),
+            skipped: Mutex::new(SkippedChanges::default()),
             watch_alive: AtomicBool::new(false),
             watch_epoch: std::sync::atomic::AtomicU64::new(0),
             fresh_epoch: std::sync::atomic::AtomicU64::new(0),
@@ -699,12 +782,15 @@ impl IndexService {
     /// Everything below `dir` as [`crate::dirsize::usage`] would walk it (totals, categories,
     /// space on disk for `cluster`-byte clusters, and the size of each folder directly inside),
     /// answered from the index in one pass when it covers `dir` live, as
-    /// [`Self::child_dir_sizes`] does. Folders the index has no contents for are walked and
-    /// added, other people's profiles too (`profiles`: the service lists them without contents).
-    /// Those walks are one parallel pass
-    /// ([`crate::dirsize::usage_of_many`]), and `progress` is called with the running total (the
-    /// index's part plus what is walked so far) while that goes on. `None`: not covered, inside
-    /// one of those profiles, or cancelled; walk instead. Background threads only.
+    /// [`Self::child_dir_sizes`] does. The folders it skips (build folders, exclusions) count
+    /// with the totals it took from the listing it was built from, so a whole drive needs no
+    /// walk of them; those changed since, and the folders the index has no contents for, are
+    /// walked and added, other people's profiles too (`profiles`: the service lists them without
+    /// contents). Those walks are one parallel pass ([`crate::dirsize::usage_of_many`]), and
+    /// `progress` is called with the running total (the index's part plus what is walked so far)
+    /// while that goes on. A walk of a skipped folder that changed is kept for the next count,
+    /// until it changes again. `None`: not covered, inside one of those profiles, or cancelled;
+    /// walk instead. Background threads only.
     pub fn usage_below(
         &self,
         dir: &Path,
@@ -717,52 +803,77 @@ impl IndexService {
             return None;
         }
         let (index, overlay) = self.live_index_for(dir)?;
+        // Changes numbered so far: a walk of a skipped folder is kept unless it changes after.
+        let since = self.shared.skipped.lock().seq;
         let (direct, children) = index.usage_below(dir, &overlay, cluster, cancel)?;
-        // What the index holds, and the folders it has no contents for: all of those are walked
-        // together in one pass (the walkers stay busy across folders), each into its child's group.
-        let mut index_usage = direct;
-        let mut roots: Vec<(PathBuf, usize)> = Vec::new();
-        for (i, child) in children.iter().enumerate() {
-            index_usage += child.usage;
-            roots.extend(child.unindexed.iter().map(|path| (path.clone(), i)));
-        }
-        let mut report = |walked: &[crate::dirsize::Usage]| {
-            let mut usage = index_usage;
+        let groups = children.len();
+        let Split {
+            known,
+            roots,
+            rewalk,
+        } = self.split_count(&children, cluster);
+        let index_usage = known.iter().fold(direct, |mut all, usage| {
+            all += *usage;
+            all
+        });
+        // What was walked for each child: its group and its changed skipped folders'.
+        let per_child = |walked: &[Usage]| {
+            let mut out = vec![Usage::default(); groups];
+            for (slot, more) in out.iter_mut().zip(walked) {
+                *slot += *more;
+            }
+            for (j, (_, i)) in rewalk.iter().enumerate() {
+                if let (Some(slot), Some(more)) = (out.get_mut(*i), walked.get(groups + j)) {
+                    *slot += *more;
+                }
+            }
+            out
+        };
+        let mut report = |walked: &[Usage]| {
             let mut so_far = crate::dirsize::Space {
                 usage: index_usage,
-                children: Vec::with_capacity(children.len()),
+                children: Vec::with_capacity(groups),
             };
-            for (child, more) in children.iter().zip(walked) {
-                usage += *more;
+            for ((child, known), more) in children.iter().zip(&known).zip(per_child(walked)) {
+                so_far.usage += more;
                 so_far
                     .children
-                    .push((dir.join(&child.name), child.usage.bytes + more.bytes));
+                    .push((dir.join(&child.name), known.bytes + more.bytes));
             }
-            so_far.usage = usage;
             progress(&so_far);
         };
         // Nothing to walk: no thread, no report (the caller has the whole answer at once).
         let walked = if roots.is_empty() {
             None
         } else {
-            let groups = children.len();
             let walked = crate::dirsize::usage_of_many(
                 self.shared.fs.as_ref(),
                 roots,
-                groups,
+                groups + rewalk.len(),
                 cluster,
                 cancel,
                 &mut report,
             );
             Some(walked?)
         };
+        if let Some(walked) = &walked
+            && !rewalk.is_empty()
+        {
+            let mut skipped = self.shared.skipped.lock();
+            for (j, (path, _)) in rewalk.iter().enumerate() {
+                if let Some(usage) = walked.get(groups + j).filter(|u| !u.partial) {
+                    skipped.walked(path, since, cluster, *usage);
+                }
+            }
+        }
+        let more = walked.as_deref().map(&per_child);
         let mut space = crate::dirsize::Space {
             usage: direct,
-            children: Vec::with_capacity(children.len()),
+            children: Vec::with_capacity(groups),
         };
-        for (i, child) in children.into_iter().enumerate() {
-            let mut usage = child.usage;
-            if let Some(more) = walked.as_ref().and_then(|w| w.get(i)) {
+        for (i, (child, known)) in children.into_iter().zip(known).enumerate() {
+            let mut usage = known;
+            if let Some(more) = more.as_ref().and_then(|m| m.get(i)) {
                 usage += *more;
             }
             space.usage += usage;
@@ -774,6 +885,43 @@ impl IndexService {
             self.add_hidden_profiles(&index, profiles, &way, cluster, cancel, &mut space)?;
         }
         Some(space)
+    }
+
+    /// Splits the children of a count from the index ([`Index::usage_below`]) into what the
+    /// index knows of each, with the totals of its skipped folders that still hold, and what to
+    /// walk. All of that is walked together in one pass (the walkers stay busy across folders):
+    /// the folders the index has no contents for, each in its child's group, then the skipped
+    /// ones that changed since, each in a group of its own (also returned, with its child) so
+    /// its total can be kept.
+    fn split_count(&self, children: &[crate::index::IndexedDirSize], cluster: u64) -> Split {
+        let mut known: Vec<Usage> = Vec::with_capacity(children.len());
+        let mut roots: Vec<(PathBuf, usize)> = Vec::new();
+        let mut rewalk: Vec<(PathBuf, usize)> = Vec::new();
+        let skipped = self.shared.skipped.lock();
+        for (i, child) in children.iter().enumerate() {
+            let mut usage = child.usage;
+            for (path, recorded) in &child.skipped {
+                match skipped.usage(path, recorded, Some(cluster)) {
+                    Some(counted) => usage += counted,
+                    None => rewalk.push((path.clone(), i)),
+                }
+            }
+            known.push(usage);
+            roots.extend(child.unindexed.iter().map(|path| (path.clone(), i)));
+        }
+        drop(skipped);
+        let groups = children.len();
+        roots.extend(
+            rewalk
+                .iter()
+                .enumerate()
+                .map(|(j, (path, _))| (path.clone(), groups + j)),
+        );
+        Split {
+            known,
+            roots,
+            rewalk,
+        }
     }
 
     /// Walks the profile folders below a count (`way`: from it down to the profiles folder) that
@@ -827,7 +975,8 @@ impl IndexService {
 
     /// Sizes of the subfolders of `dir` (name, size), when the index follows `dir`'s volume
     /// through the change journal and is caught up, so it is complete and current. Folders the
-    /// index has no contents for (build folders, exclusions, hidden system folders) are walked
+    /// index has no contents for (hidden system folders; build folders and exclusions unless
+    /// counted from the listing and unchanged since, see [`Self::usage_below`]) are walked
     /// through `fs` and added, so totals match [`crate::dirsize::dir_size`]. `None`: not covered
     /// (no journal, not caught up, folder not indexed) or cancelled; walk instead. Background
     /// threads only.
@@ -855,7 +1004,21 @@ impl IndexService {
         let mut out = Vec::with_capacity(sizes.len());
         for child in sizes {
             let mut size = child.size;
-            for path in &child.unindexed {
+            // Skipped folders: their totals from the listing, or a walk's since they changed.
+            let mut walk = child.unindexed;
+            {
+                let skipped = shared.skipped.lock();
+                for (path, recorded) in child.skipped {
+                    match skipped.usage(&path, &recorded, None) {
+                        Some(counted) => {
+                            size.bytes += counted.bytes;
+                            size.files += counted.files;
+                        }
+                        None => walk.push(path),
+                    }
+                }
+            }
+            for path in &walk {
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
@@ -1351,6 +1514,16 @@ impl Shared {
             }
             overlay.seq()
         };
+        // The skipped folders changed since the index counted them: the journal isn't replayed
+        // from before this position again.
+        {
+            let skipped = self.skipped.lock();
+            bytes.extend_from_slice(&(skipped.changed.len() as u32).to_le_bytes());
+            for key in skipped.changed.keys() {
+                bytes.extend_from_slice(&(key.len() as u32).to_le_bytes());
+                bytes.extend_from_slice(key.as_bytes());
+            }
+        }
         let path = checkpoint_path(cache);
         // Not flushed to disk (`fs::replace_file`): checkpoints are frequent, and one cut short by a
         // power loss fails its magic check on load and is rebuilt.
@@ -1380,7 +1553,7 @@ impl Shared {
         let Some(index) = self.index.read().clone() else {
             return;
         };
-        let parsed = (|| -> Option<(Vec<Option<Cursor>>, Overlay)> {
+        let parsed = (|| -> Option<(Vec<Option<Cursor>>, Overlay, Vec<String>)> {
             let mut r = bytes.as_slice();
             let mut take = |n: usize| -> Option<&[u8]> {
                 let (head, rest) = r.split_at_checked(n)?;
@@ -1407,12 +1580,27 @@ impl Shared {
                 }));
             }
             let overlay = Overlay::read_from(&mut r).ok()?;
-            Some((cursors, overlay))
+            let changed = take_u32(&mut r)?;
+            let mut skipped = Vec::new();
+            for _ in 0..changed {
+                let len = take_u32(&mut r)?;
+                let (key, rest) = r.split_at_checked(len)?;
+                skipped.push(String::from_utf8(key.to_vec()).ok()?);
+                r = rest;
+            }
+            Some((cursors, overlay, skipped))
         })();
         match parsed {
-            Some((cursors, overlay)) => {
+            Some((cursors, overlay, skipped)) => {
                 log::info!("resuming index from checkpoint ({} changes)", overlay.len());
                 *self.overlay.lock() = overlay;
+                let mut changes = self.skipped.lock();
+                for key in skipped {
+                    changes.seq += 1;
+                    let seq = changes.seq;
+                    changes.changed.insert(key, seq);
+                }
+                drop(changes);
                 self.checkpointed.lock().clone_from(&cursors);
                 *self.resumed_from.lock() = cursors;
             }
@@ -1502,43 +1690,60 @@ impl Shared {
         }
     }
 
-    /// With skip-build-dirs: whether the path is inside `node_modules`, a Rust project's `target`
-    /// and the like (the last segment itself is still recorded). `target` only counts next to a
-    /// `Cargo.toml`; results are cached.
-    fn in_build_dir(&self, path: &Path) -> bool {
+    /// With skip-build-dirs: the `node_modules`, Rust project's `target` and the like the path is
+    /// inside (the outermost; the last segment itself is still recorded, so a path that is one
+    /// isn't inside it). `target` only counts next to a `Cargo.toml`; results are cached.
+    fn build_dir_of(&self, path: &Path) -> Option<PathBuf> {
         if !self.opts.skip_build_dirs {
-            return false;
+            return None;
         }
         let parts: Vec<_> = path.components().collect();
         let mut prefix = PathBuf::new();
         for part in parts.iter().take(parts.len().saturating_sub(1)) {
             let name = part.as_os_str().to_string_lossy().to_lowercase();
-            if crate::index::is_named_build_dir(&name) {
-                return true;
-            }
-            if name == "target" {
-                let known = self.cargo_targets.lock().get(&prefix).copied();
-                let cargo = known.unwrap_or_else(|| {
-                    let found = self.fs.stat(&prefix.join("Cargo.toml")).is_ok();
-                    self.cargo_targets.lock().insert(prefix.clone(), found);
-                    found
+            let build = crate::index::is_named_build_dir(&name)
+                || (name == "target" && {
+                    let known = self.cargo_targets.lock().get(&prefix).copied();
+                    known.unwrap_or_else(|| {
+                        let found = self.fs.stat(&prefix.join("Cargo.toml")).is_ok();
+                        self.cargo_targets.lock().insert(prefix.clone(), found);
+                        found
+                    })
                 });
-                if cargo {
-                    return true;
-                }
-            }
             prefix.push(part);
+            if build {
+                return Some(prefix);
+            }
         }
-        false
+        None
     }
 
-    /// Takes possibly changed paths and stats them in the background.
+    /// The folder the index skips that `path` is inside (a build folder, an exclusion), whose
+    /// changes aren't recorded.
+    fn skipped_folder_of(&self, path: &Path) -> Option<PathBuf> {
+        self.build_dir_of(path)
+            .or_else(|| self.rules.excluded_folder_of(path).map(Path::to_path_buf))
+    }
+
+    /// Takes possibly changed paths and stats them in the background. A change inside a folder
+    /// the index skips only marks that folder changed ([`SkippedChanges`]).
     fn enqueue(self: &Arc<Self>, paths: impl Iterator<Item = (PathBuf, bool)>) {
         let roots = &self.opts.roots;
+        let mut skipped: Vec<PathBuf> = Vec::new();
         let too_many = {
             let mut pending = self.pending.lock();
             pending.extend(paths.filter(|(p, _)| {
-                is_indexable(roots, p) && !self.in_build_dir(p) && !self.rules.is_inside_excluded(p)
+                if !is_indexable(roots, p) {
+                    return false;
+                }
+                let Some(folder) = self.skipped_folder_of(p) else {
+                    return true;
+                };
+                // A build marks the same folder thousands of times in a row.
+                if skipped.last() != Some(&folder) {
+                    skipped.push(folder);
+                }
+                false
             }));
             // Too many at once (e.g. replaying a long absence): a rebuild is faster.
             let too_many = (pending.len() > OVERLAY_MAX).then_some(pending.len());
@@ -1547,6 +1752,12 @@ impl Shared {
             }
             too_many
         };
+        if !skipped.is_empty() {
+            let mut changes = self.skipped.lock();
+            for folder in &skipped {
+                changes.mark(folder);
+            }
+        }
         if let Some(count) = too_many {
             self.request_build(Rebuild::TooManyChanges(count));
             return;
@@ -1920,6 +2131,7 @@ impl Shared {
         });
         let started = Instant::now();
         let seq = self.overlay.lock().seq();
+        let skipped_since = self.skipped.lock().seq;
         // Record journal positions before walking: changes during the walk are replayed from here
         // (duplicates are harmless).
         let cursors: Vec<Option<Cursor>> = {
@@ -2037,6 +2249,8 @@ impl Shared {
         self.fresh_epoch.store(watched_from, Ordering::Release);
         self.building.store(false, Ordering::Release);
         self.set_index(index);
+        // After the new index is in: until then the old one's totals still need the marks.
+        self.skipped.lock().rebuilt(skipped_since);
         // Old file: can't be deleted while queries still use it; leave it (overwritten next save,
         // cleaned at startup).
         if let Some(old) = replaced {
@@ -3467,6 +3681,119 @@ mod tests {
             stop.store(true, Ordering::Relaxed);
         });
         assert_eq!(stopped, None);
+        drop(svc);
+    }
+
+    /// Built from the service's listing, the index counts the build folders it skips: a whole
+    /// drive is counted without walking anything, the same as walking it. One that changes after
+    /// the build is walked when counted (so the change counts) and that walk stands in from then
+    /// on, until it changes again; a restart that resumes from a checkpoint still knows it
+    /// changed.
+    #[test]
+    fn skipped_build_folders_count_from_the_listing_and_follow_changes() {
+        let (dir, cache, _tmp) = temp_cache("skipped-totals");
+        let fs = FakeFs::new();
+        let file = |name: &str, size| Entry::new(name, EntryKind::File, size, None, 0);
+        let folder = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0x10);
+        fs.insert_dir(r"C:\", vec![folder("proj"), folder("docs")]);
+        fs.insert_dir(
+            r"C:\proj",
+            vec![
+                file("main.rs", 10),
+                file("Cargo.toml", 1),
+                folder("target"),
+                folder("sub"),
+            ],
+        );
+        fs.insert_dir(r"C:\proj\target", vec![file("a.o", 1000), folder("deep")]);
+        fs.insert_dir(r"C:\proj\target\deep", vec![file("b.o", 200)]);
+        fs.insert_dir(
+            r"C:\proj\sub",
+            vec![file("s.rs", 5), folder("node_modules")],
+        );
+        fs.insert_dir(r"C:\proj\sub\node_modules", vec![file("x.js", 30)]);
+        fs.insert_dir(r"C:\docs", vec![file("a.pdf", 50)]);
+        let journal = FakeJournal::new(3);
+        journal.set_listing_from(fs.as_ref(), r"C:\");
+        let options = || IndexOptions {
+            skip_build_dirs: true,
+            ..journal_opts(&cache, &journal)
+        };
+        let cancel = AtomicBool::new(false);
+        let walk =
+            || crate::dirsize::usage(&*fs, Path::new(r"C:\"), 4096, &cancel, &mut |_| {}).unwrap();
+        let by_name = |s: &crate::dirsize::Space| {
+            let mut v: Vec<_> = s.children.iter().map(|(p, b)| (p.clone(), *b)).collect();
+            v.sort();
+            v
+        };
+        let target = Path::new(r"C:\proj\target");
+        {
+            let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, options(), || {});
+            wait("journal caught up", || ready(&svc) && svc.status().live);
+            let count = || {
+                svc.usage_below(Path::new(r"C:\"), 4096, None, &cancel, &mut |_| {})
+                    .expect("from the index")
+            };
+            let want = walk();
+            let calls = fs.read_dir_calls();
+            let space = count();
+            assert_eq!(fs.read_dir_calls(), calls, "nothing walked");
+            assert_eq!(space.usage, want.usage);
+            assert_eq!(by_name(&space), by_name(&want));
+            let sizes = svc.child_dir_sizes(Path::new(r"C:\proj"), &cancel).unwrap();
+            assert_eq!(fs.read_dir_calls(), calls, "folder sizes too");
+            assert!(sizes.contains(&(
+                "target".to_string(),
+                crate::dirsize::DirSize {
+                    bytes: 1200,
+                    files: 2,
+                    partial: false,
+                }
+            )));
+
+            // A build writes into target: it is walked once, then its walk counts.
+            fs.add_file(target, "c.o", 7);
+            journal.push(target.join("c.o"), false);
+            let want = walk();
+            let calls = fs.read_dir_calls();
+            let space = count();
+            assert_eq!(space.usage, want.usage, "the change counts");
+            assert_eq!(by_name(&space), by_name(&want));
+            assert_eq!(
+                fs.read_dir_calls(),
+                calls + 2,
+                "target and target\\deep walked"
+            );
+            let calls = fs.read_dir_calls();
+            assert_eq!(count().usage, want.usage);
+            assert_eq!(fs.read_dir_calls(), calls, "the walk stands in");
+            // Gone from node_modules: walked again for the change.
+            fs.remove(Path::new(r"C:\proj\sub\node_modules"), "x.js");
+            journal.push(r"C:\proj\sub\node_modules\x.js", false);
+            let want = walk();
+            assert_eq!(count().usage, want.usage);
+            wait("checkpoint with the changes", || {
+                svc.checkpoint_is_current()
+            });
+            assert!(dir.join("index.checkpoint").exists());
+        }
+        // Closed, the journal wraps: the next start resumes from the checkpoint, which says
+        // target changed after the build (its walk wasn't kept).
+        journal.forget_all();
+        let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, options(), || {});
+        wait("resumed", || ready(&svc) && svc.status().live);
+        let want = walk();
+        let calls = fs.read_dir_calls();
+        let space = svc
+            .usage_below(Path::new(r"C:\"), 4096, None, &cancel, &mut |_| {})
+            .expect("from the index");
+        assert_eq!(space.usage, want.usage, "no stale totals after the restart");
+        assert_eq!(
+            fs.read_dir_calls(),
+            calls + 3,
+            "target, its deep and node_modules walked"
+        );
         drop(svc);
     }
 

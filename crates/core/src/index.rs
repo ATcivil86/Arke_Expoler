@@ -22,7 +22,10 @@
 //!   queries merge in; too many triggers a rebuild.
 //! - **Folder sizes** ([`Index::child_dir_sizes`]): one pass over the nodes sums every file under
 //!   each subfolder, with the overlay applied, instead of walking the disk. Same rules as
-//!   [`crate::dirsize`]: links are not counted, every hard link name counts.
+//!   [`crate::dirsize`]: links are not counted, every hard link name counts. Folders the rules
+//!   skip (build folders, exclusions) are counted while the index is built from a whole-volume
+//!   listing, which has their contents anyway ([`IndexedDirSize::skipped`]), so a whole drive
+//!   is counted without walking them.
 //!
 //! Background threads only.
 
@@ -58,6 +61,27 @@ const FLAG_CLOUD: u8 = FLAG_PRUNED;
 /// `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`: what an item of a cloud placeholder carries, so
 /// [`Entry::is_cloud_placeholder`] holds for it as for a listed one.
 const ATTR_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+/// `FILE_ATTRIBUTE_DIRECTORY`.
+const ATTR_DIRECTORY: u32 = 0x10;
+/// The attributes of a cloud file whose contents aren't on this device, as
+/// [`Entry::is_cloud_placeholder`] reads them (recall on data access, recall on open, offline).
+const ATTR_NOT_HERE: u32 = ATTR_RECALL_ON_DATA_ACCESS | 0x4_0000 | 0x1000;
+
+/// The cluster size skipped folders' space on disk is counted for ([`IndexedDirSize::skipped`]):
+/// NTFS's default, which nearly every drive has. A count for another size walks those folders.
+pub const SKIPPED_CLUSTER: u64 = 4096;
+/// Words of one skipped folder's totals: bytes, space on disk, files, folders, then bytes per
+/// [`crate::dirsize::Category`].
+const SKIPPED_WORDS: usize = 4 + crate::dirsize::CATEGORY_COUNT;
+/// In a skipped folder's bytes: its totals aren't known (a folder inside it the listing doesn't go
+/// into, such as a hidden system one, which a walk would count).
+const SKIPPED_UNKNOWN: u64 = u64::MAX;
+/// What [`Index::add_entries`] gives for a folder the rules skip that a walk would go into (build
+/// folders, exclusions): its id with this bit.
+const RULE_SKIPPED: u32 = 1 << 30;
+/// While a listing is added: what the items inside the `k`-th skipped folder map to (this plus
+/// `k`; ids are below it).
+const IN_SKIPPED: u32 = 1 << PARENT_BITS;
 
 /// Whether node flags mark a cloud placeholder file ([`FLAG_CLOUD`]).
 const fn is_cloud_file(flags: u8) -> bool {
@@ -302,7 +326,8 @@ fn name_hash(name: &str) -> u64 {
 /// [`Index::write_to`]).
 /// 8 (0.11): the pruned bit on a file marks a cloud placeholder ([`FLAG_CLOUD`]); an index of 7
 /// doesn't know them, so it is rebuilt. Names with Han characters carry their pinyin spellings
-/// in the pool (#217, [`SPELLED`]).
+/// in the pool (#217, [`SPELLED`]), and the folders the rules skip have their totals when the
+/// index was built from a listing (`skipped_ids`).
 const MAGIC: &[u8; 8] = b"ARKEIDX8";
 /// Items taken per chunk when querying.
 const CHUNK: usize = 16 * 1024;
@@ -759,7 +784,7 @@ pub struct BuildRules {
 }
 
 /// Path comparison key: lowercase, no trailing `\`.
-fn path_key(path: &Path) -> String {
+pub(crate) fn path_key(path: &Path) -> String {
     let mut s = path.to_string_lossy().to_lowercase();
     while s.len() > 3 && (s.ends_with('\\') || s.ends_with('/')) {
         s.pop();
@@ -796,15 +821,24 @@ impl BuildRules {
     /// Whether the path is inside an excluded folder (the folder itself doesn't count); decides
     /// whether watch or journal changes are recorded.
     pub fn is_inside_excluded(&self, path: &Path) -> bool {
-        !self.excluded.is_empty() && {
-            let key = path_key(path);
-            self.excluded.iter().any(|e| {
+        self.excluded_folder_of(path).is_some()
+    }
+
+    /// The excluded folder the path is inside ([`Self::is_inside_excluded`]).
+    pub fn excluded_folder_of(&self, path: &Path) -> Option<&Path> {
+        if self.excluded.is_empty() {
+            return None;
+        }
+        let key = path_key(path);
+        self.excluded
+            .iter()
+            .find(|e| {
                 let e = path_key(e);
                 key.len() > e.len()
                     && key.starts_with(&e)
                     && (e.ends_with('\\') || key.as_bytes()[e.len()] == b'\\')
             })
-        }
+            .map(PathBuf::as_path)
     }
 }
 
@@ -827,6 +861,13 @@ pub struct Index {
     mtimes: Column<u32>,
     /// The attributes the Attributes column shows, a bit each ([`attr_byte`]).
     attrs: Column<u8>,
+    /// Folders the rules skip (build folders, exclusions) whose contents a whole-volume listing
+    /// had, by id, ascending: a count of a drive takes their totals instead of walking them
+    /// ([`IndexedDirSize::skipped`]). Only from listings; a walk never goes into them.
+    skipped_ids: Column<u32>,
+    /// What each holds, [`SKIPPED_WORDS`] words per folder in the same order (space on disk for
+    /// [`SKIPPED_CLUSTER`]-byte clusters).
+    skipped: Column<u64>,
     names: Names,
     /// Where every [`NAME_CHUNK`]-th entry of `names` starts: a query's first pass splits the
     /// pool there ([`Index::match_names`]).
@@ -1409,6 +1450,8 @@ impl Index {
             + self.mtimes.heap_capacity() * 4
             + self.attrs.heap_capacity()
             + self.name_marks.heap_capacity() * 4
+            + self.skipped_ids.heap_capacity() * 4
+            + self.skipped.heap_capacity() * 8
     }
 
     fn name(&self, node: &Node) -> &str {
@@ -1815,6 +1858,8 @@ impl Index {
             big_sizes: Column::Owned(self.big_sizes.to_vec()),
             mtimes: Column::Owned(self.mtimes.to_vec()),
             attrs: Column::Owned(self.attrs.to_vec()),
+            skipped_ids: Column::Owned(self.skipped_ids.to_vec()),
+            skipped: Column::Owned(self.skipped.to_vec()),
             name_marks: Column::Owned(self.name_marks.to_vec()),
             name_count: self.name_count,
             names: Names::Owned(self.names.to_string()),
@@ -1949,11 +1994,15 @@ impl Index {
         self.mtimes.shrink_to_fit();
         self.attrs.shrink_to_fit();
         self.name_marks.shrink_to_fit();
+        self.skipped_ids.shrink_to_fit();
+        self.skipped.shrink_to_fit();
     }
 
     /// Adds one folder's contents. Subfolders go through `descend` (true means it will be entered).
     /// Returns each entry's id; ones not entered (files, links, skipped folders, failures) get
-    /// [`NO_PARENT`]. `parent_path` is only needed when there are excluded folders.
+    /// [`NO_PARENT`], except folders the rules skip that a walk would go into (build folders,
+    /// exclusions): their id with [`RULE_SKIPPED`]. `parent_path` is only needed when there are
+    /// excluded folders.
     fn add_entries(
         &mut self,
         parent: u32,
@@ -1998,7 +2047,11 @@ impl Index {
                     if entry.kind == EntryKind::Dir {
                         self.nodes.owned()[id as usize].add_flags(FLAG_PRUNED);
                     }
-                    NO_PARENT
+                    if build_dir && descends_into(entry) {
+                        id | RULE_SKIPPED
+                    } else {
+                        NO_PARENT
+                    }
                 }
                 None => NO_PARENT,
             };
@@ -2021,7 +2074,7 @@ impl Index {
     ) -> io::Result<usize> {
         let (nodes_before, names_before) = (self.nodes.len(), self.names.len());
         // Listing position -> index id (NO_PARENT for folders not entered and files: nothing below
-        // is added).
+        // is added; IN_SKIPPED + k inside the k-th skipped folder, which is counted instead).
         let mut ids: Vec<u32> = Vec::new();
         // Collect a folder's children (contiguous in the listing) before adding: build folder
         // detection needs siblings.
@@ -2036,17 +2089,31 @@ impl Index {
             };
             if parent == NO_PARENT {
                 ids.extend(std::iter::repeat_n(NO_PARENT, group.len()));
+            } else if parent >= IN_SKIPPED {
+                // Inside a folder the rules skip: only its totals, a few additions per item.
+                let k = (parent - IN_SKIPPED) as usize;
+                for item in &*group {
+                    let inside = if index.count_skipped(k, item) {
+                        parent
+                    } else {
+                        NO_PARENT
+                    };
+                    ids.push(inside);
+                }
             } else {
                 let entries: Vec<Entry> = group.iter().map(Listed::to_entry).collect();
                 // The parent path is only needed with exclusions (computed once per folder).
                 let parent_path = (!rules.excluded.is_empty()).then(|| index.path_of(parent));
-                ids.extend(index.add_entries(
-                    parent,
-                    parent_path.as_deref(),
-                    &entries,
-                    rules,
-                    |_, _| true,
-                ));
+                let added =
+                    index.add_entries(parent, parent_path.as_deref(), &entries, rules, |_, _| true);
+                for id in added {
+                    let id = if id != NO_PARENT && id & RULE_SKIPPED != 0 {
+                        index.start_skipped(id & !RULE_SKIPPED)
+                    } else {
+                        id
+                    };
+                    ids.push(id);
+                }
             }
             group.clear();
         };
@@ -2071,6 +2138,84 @@ impl Index {
         Ok(self.nodes.len() - nodes_before)
     }
 
+    /// Starts the totals of folder `id`, which the rules skip, while a listing is added, and
+    /// returns what the items inside it map to ([`IN_SKIPPED`]).
+    fn start_skipped(&mut self, id: u32) -> u32 {
+        let Some(k) = u32::try_from(self.skipped_ids.len())
+            .ok()
+            .filter(|&k| k < NO_PARENT - IN_SKIPPED)
+        else {
+            return NO_PARENT;
+        };
+        self.skipped_ids.push(id);
+        for _ in 0..SKIPPED_WORDS {
+            self.skipped.push(0);
+        }
+        IN_SKIPPED + k
+    }
+
+    /// Counts a listed item inside the `k`-th skipped folder ([`Self::start_skipped`]) as
+    /// [`crate::dirsize::usage`] counts what it walks: a link not at all, a folder in the
+    /// folders, a file in the bytes, space on disk (none for a cloud file not on this device),
+    /// files and its category. Returns whether the item is a folder whose contents follow in the
+    /// listing; one the listing doesn't go into makes the totals unknown, since a walk would
+    /// count what is in it.
+    fn count_skipped(&mut self, k: usize, item: &Listed) -> bool {
+        if item.link {
+            return false;
+        }
+        let Some(words) = self
+            .skipped
+            .owned()
+            .get_mut(k * SKIPPED_WORDS..(k + 1) * SKIPPED_WORDS)
+        else {
+            return false;
+        };
+        if item.attributes & ATTR_DIRECTORY != 0 {
+            let entered = listed_descends(item);
+            if !entered {
+                words[0] = SKIPPED_UNKNOWN;
+            }
+            if words[0] != SKIPPED_UNKNOWN {
+                words[3] += 1;
+            }
+            return entered;
+        }
+        if words[0] == SKIPPED_UNKNOWN {
+            return false;
+        }
+        let ext = item.name.rsplit_once('.').map_or_default(|(_, e)| e);
+        let mut buf = [0; crate::filetype::EXT_MAX];
+        let ext = crate::filetype::ext_lowercase(ext, &mut buf);
+        words[0] += item.size;
+        if item.attributes & ATTR_NOT_HERE == 0 {
+            words[1] += crate::dirsize::round_to_clusters(item.size, SKIPPED_CLUSTER);
+        }
+        words[2] += 1;
+        words[4 + crate::dirsize::Category::of_extension(ext).index()] += item.size;
+        false
+    }
+
+    /// The totals of skipped folder `id` (`skipped`), if the index has them.
+    fn skipped_usage(&self, id: u32) -> Option<crate::dirsize::Usage> {
+        let k = self.skipped_ids.binary_search(&id).ok()?;
+        let words = self
+            .skipped
+            .get(k * SKIPPED_WORDS..(k + 1) * SKIPPED_WORDS)?;
+        if words[0] == SKIPPED_UNKNOWN {
+            return None;
+        }
+        let mut usage = crate::dirsize::Usage {
+            bytes: words[0],
+            on_disk: words[1],
+            files: words[2],
+            folders: words[3],
+            ..crate::dirsize::Usage::default()
+        };
+        usage.categories.copy_from_slice(&words[4..]);
+        Some(usage)
+    }
+
     /// Removes everything added after node `nodes` (and shrinks the name pool back to `names`
     /// bytes).
     fn truncate(&mut self, nodes: usize, names: usize) {
@@ -2079,6 +2224,11 @@ impl Index {
         let keep = self.big_ids.partition_point(|&id| (id as usize) < nodes);
         self.big_ids.owned().truncate(keep);
         self.big_sizes.owned().truncate(keep);
+        let keep = self
+            .skipped_ids
+            .partition_point(|&id| (id as usize) < nodes);
+        self.skipped_ids.owned().truncate(keep);
+        self.skipped.owned().truncate(keep * SKIPPED_WORDS);
         self.mtimes.owned().truncate(nodes);
         self.attrs.owned().truncate(nodes);
         self.names.truncate(names);
@@ -2264,6 +2414,7 @@ impl Index {
     /// Sizes of the subfolders of `dir`, summed from the index with `overlay` applied (see the
     /// module docs). Folders inside that the index has no contents for come back in
     /// [`IndexedDirSize::unindexed`]: walk those and add them for the same total as a full walk.
+    /// The ones it counted from a listing come back in [`IndexedDirSize::skipped`] instead.
     /// `None` if the index doesn't have `dir`'s contents or `cancel` was set.
     ///
     /// Relies on parents being added before their children, which both build paths do.
@@ -2371,7 +2522,12 @@ impl Index {
                     child.usage.folders += u64::from(detail.is_some());
                 }
                 if flags & FLAG_PRUNED != 0 {
-                    child.unindexed.push(self.path_of(id));
+                    // Counted while building from a listing (a skipped build folder), or walked.
+                    let path = self.path_of(id);
+                    match self.skipped_usage(id) {
+                        Some(usage) => child.skipped.push((path, usage)),
+                        None => child.unindexed.push(path),
+                    }
                 } else {
                     slots[i - first] = slot;
                 }
@@ -2505,6 +2661,22 @@ impl Index {
             if let Some((r, c)) = here {
                 on_trie.insert(id, (r, c));
                 placed[r][c] = new;
+            }
+        }
+        // Skipped folders still there, and still folders, keep their totals (what changed inside
+        // them since is the index service's to follow).
+        for (k, &id) in self.skipped_ids.iter().enumerate() {
+            let new = new_id.get(id as usize).copied().unwrap_or(NO_PARENT);
+            let still = out.nodes.get(new as usize).is_some_and(|n| {
+                n.flags() & (FLAG_DIR | FLAG_PRUNED | FLAG_LINK) == FLAG_DIR | FLAG_PRUNED
+            });
+            if still
+                && let Some(words) = self.skipped.get(k * SKIPPED_WORDS..(k + 1) * SKIPPED_WORDS)
+            {
+                out.skipped_ids.push(new);
+                for &word in words {
+                    out.skipped.push(word);
+                }
             }
         }
         // Added paths not in the index yet, in trie order (a folder before its contents).
@@ -2929,11 +3101,13 @@ impl Index {
     // ───────────────────────── Persistence ─────────────────────────
 
     /// Writes to `w`. Format (little-endian): header (version, build time, roots, journal
-    /// positions, name pool length, item count, big size count, name count, name mark count),
-    /// then each column contiguous and 8-aligned: the name pool (each distinct name once, with its
-    /// char mask and length, see [`pool_entry`]), nodes (8 bytes, same as in-memory `Node`), sizes
-    /// (4 bytes), mtimes, the ids and 8-byte sizes of the items of 4 GiB - 1 and more, and the
-    /// name marks. That lets [`Index::open`] map the file without copying.
+    /// positions, name pool length, item count, big size count, name count, name mark count,
+    /// skipped folder count), then each column contiguous and 8-aligned: the name pool (each
+    /// distinct name once, with its char mask and length, see [`pool_entry`]), nodes (8 bytes,
+    /// same as in-memory `Node`), sizes (4 bytes), mtimes, the ids and 8-byte sizes of the items
+    /// of 4 GiB - 1 and more, the name marks, the attribute bytes, and the ids and totals of the
+    /// skipped folders ([`SKIPPED_WORDS`] 8-byte words each). That lets [`Index::open`] map the
+    /// file without copying.
     pub fn write_to(&self, w: &mut impl Write) -> io::Result<()> {
         let mut w = Counting { w, pos: 0 };
         w.put(MAGIC)?;
@@ -2969,6 +3143,7 @@ impl Index {
         w.put(&(self.big_ids.len() as u64).to_le_bytes())?;
         w.put(&(self.name_count as u64).to_le_bytes())?;
         w.put(&(self.name_marks.len() as u64).to_le_bytes())?;
+        w.put(&(self.skipped_ids.len() as u64).to_le_bytes())?;
         w.align()?;
         w.put(self.names.as_bytes())?;
         w.align()?;
@@ -3018,7 +3193,19 @@ impl Index {
         }
         flush(&mut buf, &mut w, true)?;
         w.align()?;
-        w.put(&self.attrs)
+        w.put(&self.attrs)?;
+        w.align()?;
+        for v in self.skipped_ids.iter() {
+            buf.extend_from_slice(&v.to_le_bytes());
+            flush(&mut buf, &mut w, false)?;
+        }
+        flush(&mut buf, &mut w, true)?;
+        w.align()?;
+        for v in self.skipped.iter() {
+            buf.extend_from_slice(&v.to_le_bytes());
+            flush(&mut buf, &mut w, false)?;
+        }
+        flush(&mut buf, &mut w, true)
     }
 
     /// Reads from `r` into memory (a copy; used by tests and when mapping fails).
@@ -3060,8 +3247,15 @@ impl Index {
         let name_marks: Vec<u32> = (0..layout.mark_count)
             .map(|k| le32(layout.name_marks + k * 4))
             .collect();
+        let skipped_ids: Vec<u32> = (0..layout.skipped_count)
+            .map(|k| le32(layout.skipped_ids + k * 4))
+            .collect();
+        let skipped: Vec<u64> = (0..layout.skipped_count * SKIPPED_WORDS)
+            .map(|k| le64(layout.skipped + k * 8))
+            .collect();
         validate(&nodes, names.as_bytes(), &name_marks, layout.name_count)?;
         validate_big(&big_ids, count)?;
+        validate_big(&skipped_ids, count)?;
         Ok(Self {
             roots: layout.roots,
             nodes: Column::Owned(nodes),
@@ -3070,6 +3264,8 @@ impl Index {
             big_sizes: Column::Owned(big_sizes),
             mtimes: Column::Owned(mtimes),
             attrs: Column::Owned(attrs),
+            skipped_ids: Column::Owned(skipped_ids),
+            skipped: Column::Owned(skipped),
             names: Names::Owned(names),
             name_marks: Column::Owned(name_marks),
             name_count: layout.name_count,
@@ -3146,10 +3342,21 @@ impl Index {
             offset: layout.name_marks,
             len: layout.mark_count,
         };
+        let skipped_ids: Column<u32> = Column::Mapped {
+            map: Arc::clone(&map),
+            offset: layout.skipped_ids,
+            len: layout.skipped_count,
+        };
+        let skipped: Column<u64> = Column::Mapped {
+            map: Arc::clone(&map),
+            offset: layout.skipped,
+            len: layout.skipped_count * SKIPPED_WORDS,
+        };
         // The pool's bytes: `names` can't be read as text before this checked them.
         let pool = &map[layout.names..layout.names + layout.names_len];
         validate(&nodes, pool, &name_marks, layout.name_count)?;
         validate_big(&big_ids, layout.count)?;
+        validate_big(&skipped_ids, layout.count)?;
         Ok(Self {
             roots: layout.roots,
             nodes,
@@ -3158,6 +3365,8 @@ impl Index {
             big_sizes,
             mtimes,
             attrs,
+            skipped_ids,
+            skipped,
             names,
             name_marks,
             name_count: layout.name_count,
@@ -3465,6 +3674,10 @@ struct Layout {
     big_sizes: usize,
     name_marks: usize,
     attrs: usize,
+    /// Skipped folders with totals (`Index::skipped_ids`).
+    skipped_count: usize,
+    skipped_ids: usize,
+    skipped: usize,
 }
 
 impl Layout {
@@ -3510,8 +3723,9 @@ impl Layout {
         let big_count = usize::try_from(u64_at(take(8)?)).map_err(|_too_big| bad_format())?;
         let name_count = usize::try_from(u64_at(take(8)?)).map_err(|_too_big| bad_format())?;
         let mark_count = usize::try_from(u64_at(take(8)?)).map_err(|_too_big| bad_format())?;
+        let skipped_count = usize::try_from(u64_at(take(8)?)).map_err(|_too_big| bad_format())?;
         let align = |pos: &mut usize| *pos = pos.div_ceil(8) * 8;
-        let mut sections = [0usize; 8];
+        let mut sections = [0usize; 10];
         let sizes_of = [
             Some(names_len),
             count.checked_mul(8),
@@ -3521,6 +3735,8 @@ impl Layout {
             big_count.checked_mul(8),
             mark_count.checked_mul(4),
             Some(count),
+            skipped_count.checked_mul(4),
+            skipped_count.checked_mul(SKIPPED_WORDS * 8),
         ];
         let mut cur = pos;
         for (slot, len) in sections.iter_mut().zip(sizes_of) {
@@ -3554,6 +3770,9 @@ impl Layout {
             big_sizes: sections[5],
             name_marks: sections[6],
             attrs: sections[7],
+            skipped_count,
+            skipped_ids: sections[8],
+            skipped: sections[9],
         })
     }
 }
@@ -4368,7 +4587,9 @@ impl Overlay {
                 out.len() - 1
             };
             let child = &mut out[slot];
-            if child.unindexed.iter().any(|u| path.starts_with(u)) {
+            if child.unindexed.iter().any(|u| path.starts_with(u))
+                || child.skipped.iter().any(|(u, _)| path.starts_with(u))
+            {
                 continue;
             }
             child.size.bytes += seen.size;
@@ -4526,6 +4747,11 @@ pub struct IndexedDirSize {
     pub usage: crate::dirsize::Usage,
     /// Folders below it whose contents aren't indexed; walk them and add.
     pub unindexed: Vec<PathBuf>,
+    /// Folders below it whose contents the index skips (build folders, exclusions) but counted
+    /// when it was built from a whole-volume listing, with what they held then (space on disk for
+    /// [`SKIPPED_CLUSTER`]-byte clusters). Not in `size` or `usage`: add them, or walk the ones
+    /// changed since ([`crate::index_service::IndexService::usage_below`] does).
+    pub skipped: Vec<(PathBuf, crate::dirsize::Usage)>,
 }
 
 /// Letter-case-insensitive name comparison (NTFS names are case-insensitive).
@@ -4734,6 +4960,17 @@ pub fn descends_into(entry: &Entry) -> bool {
         && !is_skipped_dir(&entry.sort_key)
         && !entry.is_cloud_placeholder()
         && (!entry.is_hidden() || !entry.is_system())
+}
+
+/// [`descends_into`] for a listed folder (the listing goes into the same ones), without making an
+/// [`Entry`] of it: an item inside a skipped folder is only counted.
+fn listed_descends(item: &Listed) -> bool {
+    let hidden_system = ATTR_HIDDEN | ATTR_SYSTEM;
+    !item.link
+        && item.attributes & ATTR_DIRECTORY != 0
+        && item.attributes & ATTR_NOT_HERE == 0
+        && item.attributes & hidden_system != hidden_system
+        && !is_skipped_dir(&item.name.to_ascii_lowercase())
 }
 
 /// Whether a watched path is recorded: inside the indexed roots and not in a skipped system
@@ -7481,6 +7718,210 @@ mod tests {
             .unwrap();
         assert_eq!(direct.files, 2, "top.txt once, plus the download");
         assert_eq!(direct.bytes, 2_050);
+    }
+
+    /// A tree with build folders (one inside another, one with a hidden system folder the
+    /// listing doesn't go into) and an excluded folder, for the totals of skipped folders.
+    fn skipped_tree() -> Arc<FakeFs> {
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            r"C:\w",
+            vec![dir("app"), dir("docs"), dir("vm"), sized("top.txt", 5)],
+        );
+        fs.insert_dir(
+            r"C:\w\app",
+            vec![
+                sized("Cargo.toml", 10),
+                dir("src"),
+                dir("target"),
+                dir("node_modules"),
+                Entry::new("sys", EntryKind::Dir, 0, None, 0x6),
+            ],
+        );
+        fs.insert_dir(r"C:\w\app\src", vec![sized("main.rs", 100)]);
+        fs.insert_dir(
+            r"C:\w\app\target",
+            vec![
+                sized("app.exe", 1000),
+                dir("debug"),
+                Entry::new("locked", EntryKind::Dir, 0, None, 0x6),
+            ],
+        );
+        fs.insert_dir(r"C:\w\app\target\debug", vec![sized("app.pdb", 4000)]);
+        fs.insert_dir(r"C:\w\app\target\locked", vec![sized("l.bin", 11)]);
+        fs.insert_dir(
+            r"C:\w\app\node_modules",
+            vec![sized("x.js", 3000), dir("lodash")],
+        );
+        fs.insert_dir(
+            r"C:\w\app\node_modules\lodash",
+            vec![sized("l.js", 20), dir("node_modules")],
+        );
+        fs.insert_dir(
+            r"C:\w\app\node_modules\lodash\node_modules",
+            vec![sized("n.js", 7)],
+        );
+        fs.insert_dir(r"C:\w\app\sys", vec![sized("s.bin", 7)]);
+        fs.insert_dir(r"C:\w\docs", vec![sized("a.pdf", 50)]);
+        fs.insert_dir(r"C:\w\vm", vec![sized("disk.vhdx", 5 << 32), dir("snap")]);
+        fs.insert_dir(r"C:\w\vm\snap", vec![sized("s.avhdx", 300)]);
+        fs
+    }
+
+    /// The index built from a listing of [`skipped_tree`], skipping build folders and `vm`.
+    fn listed_skipping(fs: &FakeFs) -> Index {
+        let journal = crate::journal::FakeJournal::new(1);
+        journal.set_listing_from(fs, r"C:\w");
+        let list = move |root: &Path, sink: ListSink| journal.list(root, sink);
+        Index::build_listed(
+            fs,
+            &[PathBuf::from(r"C:\w")],
+            2,
+            &AtomicBool::new(false),
+            &BuildProgress::default(),
+            &|| {},
+            &BuildRules {
+                skip_build_dirs: true,
+                excluded: vec![PathBuf::from(r"C:\w\vm")],
+                max_items: None,
+            },
+            &list,
+        )
+    }
+
+    /// A count from the index (what the walk counts of each child added: the folders it has no
+    /// contents for walked, its skipped folders' totals) and the folders walked.
+    fn counted(
+        index: &Index,
+        fs: &FakeFs,
+        overlay: &Overlay,
+    ) -> (crate::dirsize::Usage, Vec<String>) {
+        let cancel = AtomicBool::new(false);
+        let (mut total, children) = index
+            .usage_below(Path::new(r"C:\w"), overlay, SKIPPED_CLUSTER, &cancel)
+            .unwrap();
+        let mut walked = Vec::new();
+        for child in children {
+            total += child.usage;
+            for (_, usage) in &child.skipped {
+                total += *usage;
+            }
+            for path in &child.unindexed {
+                let space =
+                    crate::dirsize::usage(fs, path, SKIPPED_CLUSTER, &cancel, &mut |_| {}).unwrap();
+                total += space.usage;
+                walked.push(path.display().to_string());
+            }
+        }
+        walked.sort();
+        (total, walked)
+    }
+
+    /// A whole-volume listing has the contents of the folders the rules skip: the index counts
+    /// them while it's built (build folders, one inside another, an exclusion), so a count walks
+    /// only what the listing doesn't go into (a hidden system folder, and the build folder that
+    /// has one) and gets what walking everything gets. The totals survive saving, mapping and
+    /// folding changes in; an index built by walking has none.
+    #[test]
+    fn skipped_folders_are_counted_from_the_listing() {
+        let fs = skipped_tree();
+        let index = listed_skipping(&fs);
+        assert!(
+            !all_paths(&index).iter().any(|p| p.ends_with("x.js")),
+            "build folders' contents aren't indexed"
+        );
+        let cancel = AtomicBool::new(false);
+        let walk = |fs: &FakeFs| {
+            crate::dirsize::usage(
+                fs,
+                Path::new(r"C:\w"),
+                SKIPPED_CLUSTER,
+                &cancel,
+                &mut |_| {},
+            )
+            .unwrap()
+            .usage
+        };
+        let want_walked = [r"C:\w\app\sys", r"C:\w\app\target"];
+        let (total, walked) = counted(&index, &fs, &Overlay::default());
+        assert_eq!(total, walk(&fs), "totals, categories, on disk, folders");
+        assert_eq!(walked, want_walked);
+        let mut skipped: Vec<String> = index
+            .skipped_ids
+            .iter()
+            .filter(|&&id| index.skipped_usage(id).is_some())
+            .map(|&id| index.path_of(id).display().to_string())
+            .collect();
+        skipped.sort();
+        assert_eq!(skipped, [r"C:\w\app\node_modules", r"C:\w\vm"]);
+
+        // Saved, read back and mapped.
+        let dir = std::env::temp_dir().join(format!("arke-index-skipped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("index.bin");
+        let mut bytes = Vec::new();
+        index.write_to(&mut bytes).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let copied = Index::read_from(&mut bytes.as_slice()).unwrap();
+        let mapped = Index::open(&path).unwrap();
+        for again in [&copied, &mapped] {
+            assert_eq!(
+                counted(again, &fs, &Overlay::default()),
+                (total, want_walked.map(String::from).to_vec())
+            );
+        }
+        drop(mapped);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // A file added after the build, folded in: the totals stay with their folders.
+        fs.add_file(Path::new(r"C:\w\docs"), "new.pdf", 70);
+        let mut overlay = Overlay::default();
+        overlay.record(
+            PathBuf::from(r"C:\w\docs\new.pdf"),
+            Some(Seen {
+                is_dir: false,
+                hidden: false,
+                cloud: false,
+                attrs: 0,
+                size: 70,
+                modified: 0,
+            }),
+        );
+        let merged = index
+            .merged(&overlay, &BuildRules::default(), &cancel)
+            .unwrap()
+            .index;
+        let (total, walked) = counted(&merged, &fs, &Overlay::default());
+        assert_eq!(total, walk(&fs));
+        assert_eq!(walked, want_walked);
+
+        // Built by walking: nothing counted, the skipped folders are walked.
+        let walked_index = Index::build_listed(
+            fs.as_ref(),
+            &[PathBuf::from(r"C:\w")],
+            2,
+            &AtomicBool::new(false),
+            &BuildProgress::default(),
+            &|| {},
+            &BuildRules {
+                skip_build_dirs: true,
+                excluded: vec![PathBuf::from(r"C:\w\vm")],
+                max_items: None,
+            },
+            &|_, _| Err(io::ErrorKind::Unsupported.into()),
+        );
+        assert!(walked_index.skipped_ids.is_empty());
+        let (total, walked) = counted(&walked_index, &fs, &Overlay::default());
+        assert_eq!(total, walk(&fs));
+        assert_eq!(
+            walked,
+            [
+                r"C:\w\app\node_modules",
+                r"C:\w\app\sys",
+                r"C:\w\app\target",
+                r"C:\w\vm"
+            ]
+        );
     }
 
     #[test]
