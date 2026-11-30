@@ -1481,11 +1481,11 @@ fn select_items(cx: &mut App, services: &Services, folder: &Path, items: &[PathB
 /// Keep the taskbar jump list in sync with pinned and recent folders. One background thread handles
 /// only the latest request, so quick folder changes don't queue.
 fn follow_jump_list(store: &gpui::Entity<settings::SettingsStore>, cx: &mut App) {
+    type Lists = (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>);
     // The jump list lives in the user's profile; portable mode writes nothing there (#345).
     if paths::is_portable() {
         return;
     }
-    type Lists = (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>);
     let (tx, rx) = flume::unbounded::<Lists>();
     explorer::spawn_thread("jump-list", move || {
         while let Ok(mut lists) = rx.recv() {

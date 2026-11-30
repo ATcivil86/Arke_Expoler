@@ -3,6 +3,7 @@
 
 /// A key with its modifiers, in the spelling the app stores shortcuts in (`ctrl-alt-f`).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "one flag per modifier key")]
 pub struct Chord {
     /// Control is held.
     pub ctrl: bool,

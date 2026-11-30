@@ -248,12 +248,12 @@ mod tests {
     fn a_press_runs_the_handler(cx: &mut TestAppContext) {
         let (fake, pressed) = start(cx);
         set_key(Some("ctrl-alt-f"), cx);
-        let presses = fake
+        let sender = fake
             .presses
             .borrow()
             .clone()
             .expect("the key is registered");
-        presses.send(()).unwrap();
+        sender.send(()).unwrap();
         cx.run_until_parked();
         assert_eq!(pressed.get(), 1);
     }

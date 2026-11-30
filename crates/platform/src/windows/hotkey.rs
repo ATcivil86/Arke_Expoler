@@ -102,9 +102,8 @@ fn run(
 impl Drop for Registration {
     fn drop(&mut self) {
         // SAFETY: plain call; a thread that already ended just makes it fail.
-        if let Err(err) =
-            unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) }
-        {
+        let posted = unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        if let Err(err) = posted {
             // The thread stays until the process ends; the key stays registered with it.
             log::warn!("global hotkey: could not stop its thread: {err}");
             return;

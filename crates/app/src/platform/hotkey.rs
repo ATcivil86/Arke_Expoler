@@ -4,4 +4,4 @@
 pub(crate) use arke_platform::hotkey::{Chord, HotkeyError};
 
 #[cfg(windows)]
-pub(crate) use super::windows::hotkey::{Registration, register};
+pub(crate) use super::windows::hotkey::register;
