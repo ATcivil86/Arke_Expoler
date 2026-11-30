@@ -315,6 +315,83 @@ fn escape_stops_recording_and_changes_nothing(cx: &mut TestAppContext) {
     );
 }
 
+/// How many keys are bound to Go up (Backspace in the list is not one that can be changed).
+fn go_up_keys(cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| {
+        let map = cx.key_bindings();
+        map.borrow()
+            .bindings_for_action(&crate::explorer::GoUp)
+            .filter(|b| b.keystrokes()[0].unparse(gpui::OperatingSystem::Windows) != "backspace")
+            .count()
+    })
+}
+
+/// #604: Backspace while recording clears the command's key; Reset and Reset all bring it back.
+#[gpui::test]
+fn backspace_clears_a_key_and_reset_brings_it_back(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    open_shortcuts(&ws, cx, "up one");
+    click(cx, "shortcut-key-go_up");
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert_eq!(recording(&ws, cx), None);
+    assert_eq!(
+        shortcuts(cx),
+        Overrides::from([("go_up".to_owned(), Vec::new())])
+    );
+    assert_eq!(go_up_keys(cx), 0);
+
+    // The command shows no key ("Not set" in the row, nothing in the palette).
+    let shown = cx.update(|_, cx| {
+        let overrides = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .shortcuts
+            .clone();
+        crate::commands::shown_key(crate::commands::find("go_up").unwrap(), &overrides)
+    });
+    assert_eq!(shown, None);
+
+    // The old key no longer goes up.
+    cx.simulate_keystrokes("alt-up");
+    cx.run_until_parked();
+    assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a\sub"));
+
+    // Reset gives the default back.
+    click(cx, "shortcut-reset-go_up");
+    assert!(shortcuts(cx).is_empty());
+    assert_eq!(go_up_keys(cx), 1);
+
+    // Clear again, then Reset all.
+    click(cx, "shortcut-key-go_up");
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert_eq!(go_up_keys(cx), 0);
+    click(cx, "shortcuts-reset-all");
+    assert!(shortcuts(cx).is_empty());
+    assert_eq!(go_up_keys(cx), 1);
+}
+
+/// #604: only a lone Backspace clears; with a modifier it is an ordinary key to record or ignore.
+#[gpui::test]
+fn backspace_with_a_modifier_does_not_clear(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    open_shortcuts(&ws, cx, "up one");
+    click(cx, "shortcut-key-go_up");
+    // Shift+Backspace cannot be a shortcut, so it is ignored and recording goes on.
+    cx.simulate_keystrokes("shift-backspace");
+    assert_eq!(recording(&ws, cx), Some(("go_up", false)));
+    assert!(shortcuts(cx).is_empty());
+    // Ctrl+Backspace can be one: it records like any other key.
+    cx.simulate_keystrokes("ctrl-backspace");
+    cx.run_until_parked();
+    assert_eq!(recording(&ws, cx), None);
+    assert_eq!(
+        shortcuts(cx),
+        Overrides::from([("go_up".to_owned(), vec!["ctrl-backspace".to_owned()])])
+    );
+}
+
 #[gpui::test]
 fn a_key_another_command_has_can_be_swapped(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);

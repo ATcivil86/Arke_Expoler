@@ -1,5 +1,5 @@
 //! Settings > Keyboard shortcuts: every command with its keys. Click a key to record a new one,
-//! Esc cancels. A key another command has is shown with a choice to swap the two.
+//! Esc cancels, Backspace clears. A key another command has is shown with a choice to swap the two.
 //!
 //! Only changes are stored (`Settings::shortcuts`); `commands.rs` rebinds the keys when they
 //! change, so a new shortcut works at once.
@@ -78,7 +78,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A key pressed while recording: Esc gives up, a key that cannot be a shortcut is ignored,
+    /// A key pressed while recording: Esc gives up, Backspace clears, a key that cannot be a shortcut is ignored,
     /// one that is free is taken, one that another command has waits for a choice.
     fn shortcut_pressed(&mut self, key: &Keystroke, cx: &mut Context<Self>) {
         let Some(recording) = self
@@ -91,6 +91,15 @@ impl Workspace {
         };
         if key.key == "escape" && !key.modifiers.modified() {
             self.stop_recording(cx);
+            return;
+        }
+        // A lone Backspace takes the command's key away, like Windows' own hotkey boxes (#604).
+        if key.key == "backspace" && !key.modifiers.modified() {
+            let id = recording.id;
+            self.stop_recording(cx);
+            SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(|s| commands::clear(&mut s.shortcuts, id), cx);
+            });
             return;
         }
         if !commands::assignable(key) {
