@@ -190,6 +190,8 @@ fn name_conflicts_are_settled_before_running_as_administrator(cx: &mut TestAppCo
         dest: pf.clone(),
     };
     let ask = |cx: &mut VisualTestContext| {
+        // Earlier runs stay recorded; what counts is that this one adds none before the answer.
+        let before = elevated(&shell).len();
         view.update(cx, |v, cx| v.continue_elevated(op.clone(), cx));
         wait_until(cx, &view, "asks about the names", |v| {
             v.conflict_rows().is_some()
@@ -203,8 +205,9 @@ fn name_conflicts_are_settled_before_running_as_administrator(cx: &mut TestAppCo
             assert_eq!(title, t!("conflict.title"));
             assert_eq!(body, t!("conflict.one", name = "a.txt", dest = "pf"));
         });
-        assert!(
-            elevated(&shell).is_empty(),
+        assert_eq!(
+            elevated(&shell).len(),
+            before,
             "nothing runs before the answer"
         );
     };

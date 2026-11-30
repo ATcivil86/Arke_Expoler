@@ -222,12 +222,14 @@ mod recorder {
             };
             let source = item.and_then(item_path);
             let folder = folder.and_then(item_path);
+            // The engine passes null or an empty string when the item keeps its own name.
             let name = if name.is_null() {
                 None
             } else {
                 // SAFETY: the engine passes a NUL-terminated string that lives for this call.
                 unsafe { name.to_string() }.ok()
-            };
+            }
+            .filter(|n| !n.is_empty());
             if guard.inside_made(source.as_deref(), folder.as_deref(), name.as_deref()) {
                 return Ok(());
             }

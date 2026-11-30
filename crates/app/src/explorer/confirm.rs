@@ -447,7 +447,13 @@ impl Explorer {
                             .ui_font()
                             .text_size(theme::fs_14())
                             .text_color(theme::text())
-                            .on_click(|_, _, cx| cx.stop_propagation())
+                            // A click inside isn't one outside. A keyboard click (Space released
+                            // on the focused dialog) is left to `confirm_key_up`.
+                            .on_click(|event, _, cx| {
+                                if !event.is_keyboard() {
+                                    cx.stop_propagation();
+                                }
+                            })
                             .child(
                                 div()
                                     .text_size(theme::fs_15())

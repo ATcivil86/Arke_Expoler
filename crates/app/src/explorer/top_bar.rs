@@ -554,18 +554,25 @@ impl Explorer {
         summary: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        el.on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                // A press in the box already being typed in only moves the caret; the click
-                // must not select everything over it.
+        // Whether the box was being typed in is read before the press reaches the text box,
+        // which takes the focus on it.
+        el.capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, window, cx| {
+            if e.button == MouseButton::Left {
                 let typing = this
                     .filter_input
                     .read(cx)
                     .focus_handle(cx)
                     .is_focused(window);
-                this.top_row.search_focused_on_press = collapsed || summary || typing;
                 this.top_row.search_press = (!typing).then_some(e.position);
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                // A press in the box already being typed in only moves the caret; the click
+                // must not select everything over it.
+                let typing = this.top_row.search_press.is_none();
+                this.top_row.search_focused_on_press = collapsed || summary || typing;
                 if collapsed {
                     this.focus_filter_input(window, cx);
                 } else if summary {
@@ -624,6 +631,9 @@ impl Explorer {
         }
         self.top_row.search_press = None;
         self.top_row.search_focused_on_press = true;
+        // The text box took the focus on the press; a drag isn't a click into it, so the
+        // keyboard goes back to the list it was on.
+        window.focus(&self.list_focus, cx);
         window.start_window_move();
     }
 
