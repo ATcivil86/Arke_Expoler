@@ -2109,6 +2109,14 @@ impl Explorer {
                 crate::op_center::OpCenter::set_elevate(cx, job, elevate.clone(), &needed);
             }
         }
+        if let Some(list) = crate::shell::failure_list(error) {
+            if let Some(job) = job {
+                crate::op_center::OpCenter::set_failures(cx, job, list.clone());
+            }
+            self.error_failures = Some((text.clone(), list));
+        } else {
+            self.error_failures = None;
+        }
         self.error = Some(text);
         self.error_action = match elevate {
             Some(op) => Some(super::ErrorAction::Elevate(Box::new(op))),
