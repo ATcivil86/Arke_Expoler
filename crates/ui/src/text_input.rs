@@ -319,6 +319,11 @@ impl TextInput {
             .map_or(self.content.len(), |(at, _)| at)
     }
 
+    /// The selected byte range (empty: the caret).
+    pub fn selection(&self) -> Range<usize> {
+        self.selected_range.clone()
+    }
+
     /// The text, including an uncommitted IME composition (see [`Self::committed_text`]).
     pub fn text(&self) -> &str {
         &self.content
@@ -1460,11 +1465,6 @@ impl TextInput {
     /// How many steps Undo can take back.
     pub const fn undo_steps(&self) -> usize {
         self.undo.len()
-    }
-
-    /// The selected byte range (empty: the caret).
-    pub fn selection(&self) -> Range<usize> {
-        self.selected_range.clone()
     }
 
     /// Window position of the left edge of the character at byte `offset`, as drawn last, in the
