@@ -1,6 +1,7 @@
 //! The title row and the pane rows: the search box sits centered in the window's title row and
 //! searches the active pane (each pane keeps its own query); every pane's first row holds Up, its
-//! path bar, its filter chip, the item count or selection actions, and the view buttons.
+//! path bar, its filter chip, the folder's or the selection's buttons, and the view buttons. The
+//! item count and the selection's summary are in the status chip (`tests/status_chip.rs`).
 
 use std::sync::Arc;
 
@@ -68,19 +69,17 @@ fn go(cx: &mut VisualTestContext, view: &Entity<Explorer>, path: &str) {
 /// What the pane row draws besides the path, by debug selector, and the path bar's width: at a
 /// given width the same in every folder (#528).
 fn row_drawn(cx: &mut VisualTestContext) -> (Vec<&'static str>, Pixels) {
-    const PIECES: [&str; 12] = [
+    const PIECES: [&str; 10] = [
         "sel-open",
         "sel-rename",
         "sel-cut",
         "sel-copy",
         "sel-delete",
         "sel-more",
-        "sel-count",
         "sort-options",
         "view-switcher",
         "view-options",
         "row-more",
-        "pane-info",
     ];
     let drawn = PIECES
         .into_iter()
@@ -398,15 +397,17 @@ fn a_narrow_window_keeps_everything_in_reach(cx: &mut TestAppContext) {
     assert!(bounds(cx, "path-bar").size.width >= px(150.));
 }
 
-/// With items selected the pane row shows their actions; the path bar keeps its room.
+/// With items selected the pane row shows their actions; the path bar keeps its room. The item
+/// count isn't in the row but in the status chip under it (#528).
 #[gpui::test]
 fn the_selection_actions_share_the_pane_row(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1600.);
+    let chip = bounds(cx, "status-chip");
     assert!(
-        cx.debug_bounds("pane-info").is_some(),
-        "the item count shows"
+        chip.top() >= bounds(cx, "pane-row").bottom(),
+        "the item count is under the row: {chip:?}"
     );
-    // Narrow enough for the item count to go (#474), and the selection to give way.
+    // Narrow enough for the selection to give way.
     cx.simulate_resize(size(px(1000.), px(650.)));
     settle(cx);
     cx.simulate_keystrokes("ctrl-a");
@@ -428,8 +429,7 @@ fn path_keep() -> Pixels {
 
 /// #388: the selection's buttons fold into "⋯" before they squeeze the path bar, at whatever
 /// width: with any of them in the row the path bar keeps [`path_keep`] and the current folder,
-/// and the full fold leaves the path bar as wide as with nothing selected, give or take the
-/// "● 3 ⋯".
+/// and the full fold leaves the path bar as wide as with nothing selected, give or take the "⋯".
 #[gpui::test]
 fn the_selection_never_squeezes_the_path_bar(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_deep(cx, 1600.);
@@ -494,7 +494,7 @@ fn select(cx: &mut VisualTestContext, view: &Entity<Explorer>, all: bool) {
     settle(cx);
 }
 
-/// Every button in "⋯": only "● 3 ⋯" is drawn (Delete is the last to go).
+/// Every button in "⋯": only "⋯" is drawn (Delete is the last to go).
 fn folded(cx: &mut VisualTestContext) -> bool {
     cx.debug_bounds("sel-more").is_some() && cx.debug_bounds("sel-delete").is_none()
 }
@@ -523,10 +523,10 @@ const ONE_ITEM_BUTTONS: [&str; 5] = [
 
 /// #388, #474, #528: with one item selected (one more button, Rename) and the preview pane open,
 /// the row gives way in steps as the window narrows: the view switcher, then Sort into "⋯", then
-/// the summary shortens to "● 1" and the buttons move into "⋯" one at a time (the least used
-/// first, Delete last). The width decides, not the folder: a five-level folder and a shallow one
-/// with the same files draw the same row at every width, the path bar keeping its share while
-/// any button is drawn and the deep path collapsing levels inside it.
+/// the buttons move into "⋯" one at a time (the least used first, Delete last). The width
+/// decides, not the folder: a five-level folder and a shallow one with the same files draw the
+/// same row at every width, the path bar keeping its share while any button is drawn and the deep
+/// path collapsing levels inside it.
 #[gpui::test]
 fn the_buttons_fold_by_the_width_alone(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_pair(cx, 2200.);
@@ -535,7 +535,7 @@ fn the_buttons_fold_by_the_width_alone(cx: &mut TestAppContext) {
             .update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));
     });
     let levels = arke_core::path::breadcrumbs(std::path::Path::new(ISSUE)).len();
-    // Everything drawn; some buttons in "⋯"; only "● 1 ⋯".
+    // Everything drawn; some buttons in "⋯"; only "⋯".
     let mut seen = [false; 3];
     let mut collapsed = false;
     // Steps smaller than the room any stage spans.
@@ -550,14 +550,13 @@ fn the_buttons_fold_by_the_width_alone(cx: &mut TestAppContext) {
         let deep = row_drawn(cx);
         let drawn = ONE_ITEM_BUTTONS.map(|id| cx.debug_bounds(id).is_some());
         let more = cx.debug_bounds("sel-more").is_some();
-        let pill = cx.debug_bounds("sel-count").is_some();
         let sort = cx.debug_bounds("sort-options").is_some();
         let switcher = cx.debug_bounds("view-switcher").is_some();
         let shown = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window).len());
         let share = view.update(cx, |v, _| v.path_bar_share_for_test());
         let row = view.update(cx, |v, _| v.row_debug_for_test());
         let at = format!(
-            "{width} px: {drawn:?}, ⋯ {more}, pill {pill}, sort {sort}, switcher {switcher}, \
+            "{width} px: {drawn:?}, ⋯ {more}, sort {sort}, switcher {switcher}, \
              {shown} of {levels}, share {share:?}; {row}"
         );
         assert_eq!(deep.0, shallow.0, "the same row in either folder: {at}");
@@ -579,12 +578,8 @@ fn the_buttons_fold_by_the_width_alone(cx: &mut TestAppContext) {
             "⋯ holds what isn't drawn: {at}"
         );
         assert!(
-            !pill || !sort,
-            "the view tools go before the summary shortens: {at}"
-        );
-        assert!(
-            !drawn.contains(&false) || pill,
-            "the summary shortens before any button goes: {at}"
+            !drawn.contains(&false) || !sort,
+            "the view tools go before any button: {at}"
         );
         if drawn.contains(&true) {
             assert!(
@@ -593,7 +588,7 @@ fn the_buttons_fold_by_the_width_alone(cx: &mut TestAppContext) {
             );
         }
         collapsed |= shown < levels;
-        if !more && !pill {
+        if !more {
             seen[0] = true;
         } else if drawn.contains(&false) && drawn[4] {
             seen[1] = true;
@@ -847,8 +842,8 @@ fn the_folded_toggles_take_access_keys(cx: &mut TestAppContext) {
     assert!(right.update(cx, |v, _| v.pane.comparing), "comparing");
 }
 
-/// #474: in a split tab, the right pane folds Sort, then its item count, then synchronized
-/// browsing and compare into "⋯". The menu shows them checked while on, and they toggle as the
+/// #474: in a split tab, the right pane folds Sort, then synchronized browsing and compare into
+/// "⋯". The menu shows them checked while on, and they toggle as the
 /// buttons do.
 #[gpui::test]
 fn the_dual_pane_toggles_fold_into_the_menu(cx: &mut TestAppContext) {
@@ -942,14 +937,13 @@ fn resize_like_the_platform(cx: &mut VisualTestContext, width: f32) {
     }
 }
 
-/// What the pane row drew last: which of one item's buttons, "⋯", the pill, and whether the
-/// path bar collapsed levels into "…".
-fn row_state(cx: &mut VisualTestContext) -> ([bool; 5], bool, bool, bool) {
+/// What the pane row drew last: which of one item's buttons, "⋯", and whether the path bar
+/// collapsed levels into "…".
+fn row_state(cx: &mut VisualTestContext) -> ([bool; 5], bool, bool) {
     let drawn = ONE_ITEM_BUTTONS.map(|id| cx.debug_bounds(id).is_some());
     let more = cx.debug_bounds("sel-more").is_some();
-    let pill = cx.debug_bounds("sel-count").is_some();
     let elided = cx.debug_bounds("crumb-more").is_some();
-    (drawn, more, pill, elided)
+    (drawn, more, elided)
 }
 
 /// #528: as the window narrows step by step, each step's row is laid out for its own width at
@@ -1034,7 +1028,8 @@ fn the_folded_selection_opens_from_the_keyboard(cx: &mut TestAppContext) {
 }
 
 /// A split pane in a small window has no room for any of the selection's buttons: they all fold
-/// into "● 3" and "⋯", which opens the selection's menu. A wide pane keeps the buttons.
+/// into "⋯", which opens the selection's menu, and the status chip still says how many are
+/// selected. A wide pane keeps the buttons.
 #[gpui::test]
 fn a_narrow_pane_folds_the_selection_actions_into_a_menu(cx: &mut TestAppContext) {
     // Wide enough for the deep path to show every level with the buttons and the view tools
@@ -1060,11 +1055,20 @@ fn a_narrow_pane_folds_the_selection_actions_into_a_menu(cx: &mut TestAppContext
     );
     assert!(folded(cx), "folded");
     let actions = bounds(cx, "selection-actions");
-    assert!(
-        actions.size.width < px(100.),
-        "only the count and ⋯: {actions:?}"
-    );
-    assert!(bounds(cx, "sel-count").size.width > px(0.));
+    assert!(actions.size.width < px(100.), "only ⋯: {actions:?}");
+    for view in [&left, &right] {
+        let (count, text) = view.update(cx, |v, cx| {
+            (v.selection.len(), v.status_chip_text_for_test(cx))
+        });
+        if count > 0 {
+            let selected =
+                t!("sel.count", count = arke_core::format::format_count(count)).into_owned();
+            assert!(
+                text.as_deref().is_some_and(|t| t.contains(&selected)),
+                "the chip says {selected:?}: {text:?}"
+            );
+        }
+    }
     // Both panes may hold a selection: whichever "⋯" is pressed opens its own pane's menu.
     let menus = |cx: &mut VisualTestContext| {
         [&left, &right]

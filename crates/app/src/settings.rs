@@ -688,6 +688,9 @@ pub(crate) struct Settings {
     pub(crate) point_to_select: bool,
     /// Selection checkboxes to the left of items.
     pub(crate) show_checkboxes: bool,
+    /// The item count and the selection's summary in a small label at the list's bottom-left
+    /// corner (#528). On by default; files from before it load with it on.
+    pub(crate) status_chip: bool,
     /// Group rows in details view by the sort column.
     pub(crate) group_rows: bool,
     /// Details view: folders get an expand arrow and list their contents indented below them.
@@ -911,6 +914,7 @@ impl Default for Settings {
             whats_new_seen: None,
             open_with_extra: Vec::new(),
             show_checkboxes: false,
+            status_chip: true,
             group_rows: false,
             details_tree: false,
             autostart: false,
@@ -2331,6 +2335,21 @@ mod tests {
         assert_eq!(back.insecure_http, s.insecure_http);
         s.set_insecure_http("http://u@nas", false);
         assert_eq!(s.insecure_http, ["http://u@other"]);
+    }
+
+    /// #528: the status chip is on by default, also in a settings file from before it, and
+    /// turned off it stays off.
+    #[test]
+    fn the_status_chip_is_on_unless_turned_off() {
+        assert!(Settings::default().status_chip);
+        let old: Settings = serde_json::from_str(r#"{"show_checkboxes": true}"#).unwrap();
+        assert!(old.status_chip && old.show_checkboxes);
+        let off = Settings {
+            status_chip: false,
+            ..Settings::default()
+        };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!back.status_chip);
     }
 
     #[test]

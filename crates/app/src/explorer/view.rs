@@ -9,7 +9,6 @@
 
 use rust_i18n::t;
 use std::cell::Cell;
-use std::fmt::Write as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -29,14 +28,14 @@ use gpui::{
     WindowControlArea, anchored, deferred, div, img, prelude::*, px, svg, uniform_list,
 };
 
-use super::fold::{self, Info, RowLayout, RowParts, SelectionLayout, SelectionParts, Summary};
+use super::fold::{self, Info, RowLayout, RowParts, SelectionLayout, SelectionParts};
 use super::layout;
 use super::ops::DeletePermanently;
 use super::toolbar::ToolbarStop as _;
 use super::{
-    CopyFiles, CutFiles, DeleteFiles, ErrorAction, Escape, Explorer, ExplorerEvent, FocusOtherPane,
-    GoBack, GoForward, GoUp, NewFolder, OpenSelected, PasteFiles, RenameFile, ViewColumns,
-    ViewDetails, ViewMode,
+    CopyFiles, CutFiles, DeleteFiles, ErrorAction, Explorer, ExplorerEvent, FocusOtherPane, GoBack,
+    GoForward, GoUp, NewFolder, OpenSelected, PasteFiles, RenameFile, ViewColumns, ViewDetails,
+    ViewMode,
 };
 use super::{DragPreview, DraggedFiles, drop_external_into, drop_into};
 use crate::a11y::A11yExt as _;
@@ -235,14 +234,11 @@ impl Explorer {
         self.pane.split || self.measured.bar_width < compact_bar()
     }
 
-    /// With nothing selected, the pane row's end before the view buttons: the folder's item count
-    /// (or the search's), then paste and new folder. It gives way to the path bar: the count is
-    /// left out (`count` false) when the row is short of room (#474); it only tells, so it goes
-    /// nowhere else.
+    /// With nothing selected, the pane row's end before the view buttons: paste and new folder.
+    /// The folder's item count is in the status chip at the list's corner (#528).
     pub(super) fn render_folder_actions(
         &self,
         compact: bool,
-        count: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         div()
@@ -255,17 +251,6 @@ impl Explorer {
             .overflow_hidden()
             .items_center()
             .gap(theme::s_4())
-            .when(count, |d| {
-                d.child(
-                    div()
-                        .debug_selector(|| "pane-info".to_owned())
-                        .min_w_0()
-                        .truncate()
-                        .text_size(theme::fs_12())
-                        .text_color(theme::text_subtle())
-                        .child(self.info_parts(cx).join(" · ")),
-                )
-            })
             .child(self.render_folder_buttons(compact, cx))
             .into_any_element()
     }
@@ -402,47 +387,26 @@ impl Explorer {
         }
     }
 
-    /// The selection's summary with the total size, and without it.
-    fn selection_summaries(&self) -> (String, String) {
-        let count = self.selection.len();
-        // Split view shows only the count, leaving room for "Copy to/Move to <destination>".
-        let short = if self.pane.split {
-            t!("sel.count_short", count = format_count(count)).into_owned()
-        } else {
-            t!("sel.count", count = format_count(count)).into_owned()
-        };
-        let full = match self.selected_size().filter(|_| !self.pane.split) {
-            Some(size) => format!("{short} · {}", format_size(size)),
-            None => short.clone(),
-        };
-        (full, short)
-    }
-
-    /// The selection in the pane row, drawn as `layout` says (see [`Self::row_layout`]).
+    /// The selection's buttons in the pane row, drawn as `layout` says (see [`Self::row_layout`]).
+    /// How many are selected and their size are in the status chip at the list's corner (#528).
     pub(super) fn render_selection_actions(
         &self,
         layout: SelectionLayout,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let count = self.selection.len();
-        let (full, short) = self.selection_summaries();
         // Split view with both sides on different folders: Copy to/Move to take the room of the
         // regular buttons. Same folder: they'd copy items onto themselves, so they're left out and
         // the regular buttons come back.
         let order = hide_order(self.peer_target().is_some(), count);
         if layout.folded() {
-            return self.render_folded_selection(count, cx);
+            return self.render_folded_selection(cx);
         }
         let shows = |act: Act| {
             order
                 .iter()
                 .position(|a| *a == act)
                 .is_some_and(|ix| layout.shows(ix))
-        };
-        let summary = match layout.summary {
-            Summary::Pill => self.count_pill(count).into_any_element(),
-            Summary::Full => summary_label(full).into_any_element(),
-            Summary::Count => summary_label(short).into_any_element(),
         };
         let peer_actions = self.render_peer_actions(
             layout.labels,
@@ -459,17 +423,10 @@ impl Explorer {
             .items_center()
             .gap(theme::s_4())
             .overflow_hidden()
-            .child(summary)
-            .child(vertical_divider())
             .children(peer_actions);
         Self::add_selection_buttons(row, shows, cx)
             // The buttons that didn't fit, in the selection's menu.
             .when(layout.more(), |d| d.child(more_button("sel-more", cx)))
-            .child(div().flex_1())
-            .child(clear_selection_button(
-                true,
-                cx.listener(|this, _: &ClickEvent, w, cx| this.escape(&Escape, w, cx)),
-            ))
             .into_any_element()
     }
 
@@ -542,31 +499,14 @@ impl Explorer {
     }
 
     /// The widths the selection's layouts are made of (see [`fold`]), from the tokens they are
-    /// drawn with: the summary (`full` with the size, `short` without), the buttons in `order`
-    /// and, in split view (`peer`), what Copy to/Move to's labels add.
+    /// drawn with: the buttons in `order` and, in split view (`peer`), what Copy to/Move to's
+    /// labels add.
     fn selection_parts(
         &self,
-        full: &str,
-        short: &str,
-        count: usize,
         order: &[Act],
         peer: Option<&Path>,
         window: &Window,
     ) -> SelectionParts {
-        // Laid out rounded up to whole pixels, as every text is.
-        let text = |s: &str| {
-            super::top_bar::text_width(s, theme::fs_14(), theme::FW_STRONG, window).ceil()
-        };
-        // Dot, gap, text and the margin after it.
-        let summary = |s: &str| theme::s_6() + theme::s_8() + text(s) + theme::s_4();
-        let full_w = summary(full);
-        let short_w = if short == full {
-            full_w
-        } else {
-            summary(short)
-        };
-        // The pill: padding, the dot, the gap and the count.
-        let pill = theme::s_6() * 2. + theme::s_6() + theme::s_6() + text(&format_count(count));
         let divider = px(1.) + theme::s_4() * 2.;
         let icon_button = theme::s_6() * 2. + theme::icon();
         // Outlined: a 1 px border on each side.
@@ -606,42 +546,30 @@ impl Explorer {
                 .fold(px(0.), |sum, w| sum + w)
             });
         SelectionParts {
-            full: f32::from(full_w),
-            count: f32::from(short_w),
-            pill: f32::from(pill),
             buttons,
             labels: f32::from(labels),
             more: f32::from(theme::h_ctl_sm()),
-            clear: f32::from(theme::s_8() * 2. + theme::icon_sm()),
-            divider: f32::from(divider),
             gap: f32::from(theme::s_4()),
-            tight_gap: f32::from(theme::s_2()),
         }
     }
 
     /// How the pane row fits next to the path bar's share of it (#388, #474, #528): the view
     /// switcher gives way to the view options button, Sort moves into "⋯", the selection's
-    /// summary shortens and its buttons move into "⋯" one at a time (see [`fold`]). The share
-    /// comes from the pane's width alone ([`Self::path_bar_share`]), so the folder shown, deep or
-    /// not, changes nothing here; the path bar collapses levels in whatever box it gets. The room
-    /// is what the path bar, the row's info (item count or selection) and the view tools that
-    /// fold took on the last frame: their sum doesn't change with what they show, so the choice
-    /// settles at once. With nothing selected the info stays as wide as it was drawn. Before the
-    /// row was laid out, the pane's width decides between everything and everything folded.
-    pub(super) fn row_layout(&self, selecting: bool, window: &Window, cx: &App) -> RowLayout {
+    /// buttons move into "⋯" one at a time (see [`fold`]). The share comes from the pane's width
+    /// alone ([`Self::path_bar_share`]), so the folder shown, deep or not, changes nothing here;
+    /// the path bar collapses levels in whatever box it gets. The room is what the path bar, the
+    /// row's info (the folder's buttons or the selection's) and the view tools that fold took on
+    /// the last frame: their sum doesn't change with what they show, so the choice settles at
+    /// once. With nothing selected the info stays as wide as it was drawn. Before the row was
+    /// laid out, the pane's width decides between everything and everything folded.
+    pub(super) fn row_layout(&self, selecting: bool, window: &Window) -> RowLayout {
         let info = if selecting {
             let count = self.selection.len();
-            let (full, short) = self.selection_summaries();
             let peer = self.peer_target();
             let order = hide_order(peer.is_some(), count);
-            Info::Selection(self.selection_parts(&full, &short, count, order, peer, window))
+            Info::Selection(self.selection_parts(order, peer, window))
         } else {
-            let text = self.info_parts(cx).join(" · ");
-            let text =
-                super::top_bar::text_width(&text, theme::fs_12(), gpui::FontWeight::NORMAL, window);
             Info::Folder {
-                // Laid out rounded up to whole pixels, and the gap after it.
-                count: f32::from(text.ceil() + theme::s_4()),
                 rest: f32::from(self.row_slots.rest.get()),
             }
         };
@@ -738,7 +666,7 @@ impl Explorer {
         )
     }
 
-    /// Records the width of the pane row's info (the item count or the selection's actions) for
+    /// Records the width of the pane row's info (the folder's or the selection's buttons) for
     /// [`Self::row_layout`], drawing once more when it changed, as the path bar's slot does
     /// (they change together, so this adds no frame of its own).
     fn info_probe(&self) -> impl IntoElement + use<> {
@@ -766,10 +694,9 @@ impl Explorer {
         self.row_fold.menu_from_more = false;
     }
 
-    /// The selection in a narrow pane: "● 3" (the tooltip has the whole summary) and "⋯", which
-    /// opens the selection's context menu under it: open, cut, copy, rename, delete, copy or
-    /// move to the other side are all there.
-    fn render_folded_selection(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// The selection in a narrow pane: "⋯" alone, which opens the selection's context menu under
+    /// it: open, cut, copy, rename, delete, copy or move to the other side are all there.
+    fn render_folded_selection(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .debug_selector(|| "selection-actions".to_owned())
             .relative()
@@ -777,40 +704,8 @@ impl Explorer {
             .flex()
             .flex_none()
             .items_center()
-            .gap(theme::s_2())
-            .child(self.count_pill(count))
             .child(more_button("sel-more", cx))
             .into_any_element()
-    }
-
-    /// "● 3", the selection's summary when the pane row is short of room: its tooltip has the
-    /// whole summary.
-    fn count_pill(&self, count: usize) -> impl IntoElement + use<> {
-        let mut summary = t!("sel.count", count = format_count(count)).into_owned();
-        if let Some(size) = self.selected_size() {
-            let _ = write!(summary, " · {}", format_size(size));
-        }
-        div()
-            .id("sel-count")
-            .debug_selector(|| "sel-count".to_owned())
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(theme::s_6())
-            .h(theme::h_ctl_sm())
-            .px(theme::s_6())
-            // The size the window's text has anyway, which `selection_parts` measures the count
-            // at.
-            .text_size(theme::fs_14())
-            .font_weight(theme::FW_STRONG)
-            .child(
-                div()
-                    .size(theme::s_6())
-                    .rounded(theme::R_FULL)
-                    .bg(theme::signal()),
-            )
-            .child(format_count(count))
-            .tooltip_below(summary)
     }
 
     /// The other pane's folder, when copying or moving there makes sense: split view with the other
@@ -887,7 +782,8 @@ impl Explorer {
         self.selection_totals()?.size
     }
 
-    /// Info on the left of the context bar (replaces the old status bar).
+    /// What the status chip at the list's corner says about the folder or the search: the item
+    /// count and the like (`explorer/status_chip.rs`).
     pub(crate) fn info_parts(&self, cx: &App) -> Vec<String> {
         let mut parts: Vec<String> = Vec::new();
         if self.search.global {
@@ -1615,10 +1511,19 @@ impl Explorer {
             .min_h_0()
             .min_w_0()
             .child(self.with_scrollbar(list, handle))
-            .child(crate::scrollbar::hscrollbar(
-                base,
-                Rc::clone(&self.hscrollbar_drag),
-            ))
+            // Starting after the status chip, which sits over the list's bottom-left corner.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(self.status_chip_inset())
+                    .right_0()
+                    .child(crate::scrollbar::hscrollbar(
+                        base,
+                        Rc::clone(&self.hscrollbar_drag),
+                    )),
+            )
             .into_any_element()
     }
 
@@ -1992,9 +1897,10 @@ impl Explorer {
                     self.no_match_state(t!("list.no_match").into_owned(), None, cx)
                 }
                 Some(_) => {
+                    let tail = self.status_chip_tail(self.row_height());
                     let list = uniform_list(
                         "search-results",
-                        self.search_row_count(),
+                        self.search_row_count() + tail,
                         cx.processor(move |this, range: Range<usize>, _window, cx| {
                             this.render_search_rows(range, focused, cx)
                         }),
@@ -2084,6 +1990,13 @@ impl Explorer {
     fn render_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.list_focus.is_focused(window);
         self.measured.ui_scale = window.scale_factor();
+        // The status chip at the list's bottom-left corner: in the column view the current
+        // folder's column's, after the parent column. Made before the list, which leaves room for
+        // it.
+        let column_list = self.columns_active()
+            && !self.show_loading
+            && self.view().is_some_and(|entries| !entries.is_empty());
+        let chip = self.render_status_chip(column_list.then(|| self.parent_column_drawn()), cx);
         let body = self.list_body(focused, cx);
         let count = if self.search.mode {
             self.search.results.as_ref().map_or(0, |r| r.hits.len())
@@ -2158,6 +2071,7 @@ impl Explorer {
                 this.look_zoom_key(None, window, cx);
             }))
             .child(body)
+            .children(chip)
             .children(self.render_marquee(cx))
             .child(Self::render_zoom_capture(cx))
     }
@@ -2751,17 +2665,6 @@ pub(crate) fn tooltip(
     move |_, cx| cx.new(|_| crate::workspace::Tooltip(text.clone())).into()
 }
 
-fn kbd(text: &'static str) -> impl IntoElement {
-    div()
-        .px(theme::s_4())
-        .rounded(theme::r_4())
-        .border_1()
-        .border_color(theme::line_strong())
-        .text_size(theme::fs_11())
-        .text_color(theme::text_subtle())
-        .child(text)
-}
-
 /// Outlines the pane the search box is searching, while it's typed in. Drawn over the paper; it
 /// takes no clicks.
 /// Split view: the active pane's thin accent edge, drawn over the paper's border (a shadow would
@@ -2801,27 +2704,6 @@ fn peer_name(peer: &Path) -> String {
         || peer.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     )
-}
-
-/// The selection's summary in the pane row: the dot and `text` ("3 selected · 1.2 MB").
-fn summary_label(text: String) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(theme::s_8())
-        .mr(theme::s_4())
-        // The size the window's text has anyway, set here because `selection_parts` measures
-        // the summary at it.
-        .text_size(theme::fs_14())
-        .font_weight(theme::FW_STRONG)
-        .child(
-            div()
-                .size(theme::s_6())
-                .rounded(theme::R_FULL)
-                .bg(theme::signal()),
-        )
-        .child(text)
 }
 
 /// The selection's buttons, as [`hide_order`] lists them.
@@ -3000,14 +2882,14 @@ type FoldLogged = (f32, f32, f32, f32, RowLayout);
 /// widths of its info, of its view tools and of what never folds, and the layout last logged.
 /// Only this module reads or changes it.
 pub(super) struct RowSlots {
-    /// Width of the item count or selection actions. With the path bar's slot it is the room the
-    /// path bar and the selection share (#388).
+    /// Width of the folder's or the selection's buttons. With the path bar's slot it is the room
+    /// the path bar and the selection share (#388).
     info: super::path_bar::SlotWidth,
     /// Width of the view tools that fold ("⋯", Sort, the view switcher or button): part of the
     /// room the row shares out (#474).
     tools: super::path_bar::SlotWidth,
-    /// Width of what of the folder's info never folds (paste, new folder, the comparison's
-    /// chip): the item count beside it hides when the row is short (#474).
+    /// Width of the folder's buttons, which never fold (paste, new folder, the comparison's
+    /// chip, #474).
     rest: super::path_bar::SlotWidth,
     /// What the row's layout was last logged with (`arke::fold` at debug level, #528).
     logged: Cell<Option<FoldLogged>>,
@@ -3026,7 +2908,7 @@ impl RowSlots {
 
 /// Records the width of the element it's drawn in into `slot`, drawing once more on the next
 /// frame when it changed: a refresh while drawing is dropped (#528).
-fn slot_probe(slot: &super::path_bar::SlotWidth) -> impl IntoElement + use<> {
+pub(super) fn slot_probe(slot: &super::path_bar::SlotWidth) -> impl IntoElement + use<> {
     let slot = Rc::clone(slot);
     gpui::canvas(
         move |b, window, _| {
@@ -3148,38 +3030,6 @@ fn action_button(
         .when(compact, |d| d.px(theme::s_6()).tooltip_below(label.clone()))
         .when(!compact, |d| d.child(label.clone()))
         .toolbar_button(id, on_click)
-}
-
-/// "Clear selection Esc"; just × when narrow.
-fn clear_selection_button(
-    compact: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id("sel-clear")
-        .a11y_button(t!("sel.clear"))
-        .h(theme::h_ctl_sm())
-        .px(theme::s_8())
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(theme::s_6())
-        .rounded(theme::r_8())
-        .cursor_pointer()
-        .text_size(theme::fs_12())
-        .text_color(theme::text_muted())
-        .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-        .child(
-            svg()
-                .path(Icon::Close.path())
-                .size(theme::icon_sm())
-                .text_color(theme::text_subtle()),
-        )
-        .when(!compact, |d| {
-            d.child(t!("sel.clear").to_string()).child(kbd("Esc"))
-        })
-        .tooltip_below(t!("sel.clear").to_string() + " (Esc)")
-        .toolbar_button("sel-clear", on_click)
 }
 
 /// Outlined button ("Retry", "Up" on the error screen).
