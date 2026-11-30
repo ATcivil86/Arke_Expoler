@@ -9,7 +9,9 @@
 //! - **Storage**: each node holds its parent with the flags in its top bits and a name offset in
 //!   a string pool (8 bytes); size and mtime live in separate columns (8 bytes; the few sizes
 //!   of 4 GiB and more in a small table of their own). The pool is one big string holding each
-//!   distinct name once, with its char mask and length.
+//!   distinct name once, with its char mask and length, and for a name with Han characters its
+//!   pinyin spellings (#217, `crate::pinyin`), so `bg` finds 报告.docx without spelling names
+//!   on every keystroke.
 //! - **Query** (syntax in [`crate::index_query`]): a first pass goes over the distinct names
 //!   (a name shared by many items is matched once), rejecting impossible ones with the char
 //!   mask (a single AND) and handing the rest to nucleo. Then threads take small chunks of
@@ -299,7 +301,8 @@ fn name_hash(name: &str) -> u64 {
 /// length, 4-byte sizes with the few of 4 GiB - 1 and more in a table of their own (see
 /// [`Index::write_to`]).
 /// 8 (0.11): the pruned bit on a file marks a cloud placeholder ([`FLAG_CLOUD`]); an index of 7
-/// doesn't know them, so it is rebuilt.
+/// doesn't know them, so it is rebuilt. Names with Han characters carry their pinyin spellings
+/// in the pool (#217, [`SPELLED`]).
 const MAGIC: &[u8; 8] = b"ARKEIDX8";
 /// Items taken per chunk when querying.
 const CHUNK: usize = 16 * 1024;
@@ -392,45 +395,145 @@ struct PoolEntry<'a> {
     /// Char mask of the name ([`char_mask`]).
     mask: u32,
     name: &'a str,
+    /// The name's pinyin spellings (#217), none for most names.
+    spelled: Spelled<'a>,
     /// Where the next entry starts.
     next: usize,
 }
 
-/// The pool entry starting at byte `at`, a multiple of 4: the name's char mask (all 32 bits) in
-/// [`MASK_BYTES`] bytes of 7 bits, its length prefix (see [`LONG_NAME`]), the name, then zeros to the next multiple of 4.
-/// Every byte but the name's is ASCII, so the pool stays valid UTF-8. `None` when the entry isn't
-/// well formed (only in a corrupt file, which [`validate`] rejects). Mask, prefix and name sit
-/// together, so this reads no other memory than the name itself.
-fn pool_entry(pool: &str, at: usize) -> Option<PoolEntry<'_>> {
-    let (name, next) = entry_name(pool, at)?;
-    let mask = pool
-        .as_bytes()
-        .get(at..at + MASK_BYTES)?
-        .iter()
-        .rev()
-        .fold(0u32, |mask, &b| (mask << 7) | u32::from(b));
-    Some(PoolEntry { mask, name, next })
+/// A name's pinyin spellings as its pool entry keeps them ([`push_entry`]): full pinyin and
+/// initials of each way of reading its Han characters ([`crate::pinyin`]).
+#[derive(Clone, Copy, Default)]
+struct Spelled<'a> {
+    /// Char mask of all the spellings together, so a query whose letters they don't have skips
+    /// them with one AND, as names are skipped.
+    mask: u32,
+    count: u8,
+    /// The spellings, each after a length prefix like a name's.
+    texts: &'a str,
 }
 
-/// The name of the pool entry at `at` and where the next entry starts, without reading the
-/// mask ([`pool_entry`]).
-fn entry_name(pool: &str, at: usize) -> Option<(&str, usize)> {
-    let bytes = pool.as_bytes();
-    let at = at + MASK_BYTES;
-    let (len, skip) = match *bytes.get(at)? {
-        n if n < LONG_NAME => (usize::from(n), 1),
+impl<'a> Spelled<'a> {
+    fn texts(self) -> impl Iterator<Item = &'a str> {
+        let mut at = 0;
+        (0..self.count).map_while(move |_| {
+            let (len, skip) = len_prefix(self.texts.as_bytes(), at)?;
+            let text = self.texts.get(at + skip..at + skip + len)?;
+            at += skip + len;
+            Some(text)
+        })
+    }
+
+    /// Whether a query needing `needle`'s letters may match a spelling (none: never).
+    fn may_match(self, needle: Option<Needle>) -> bool {
+        self.count > 0 && needle.is_none_or(|n| n.may_match(self.mask))
+    }
+}
+
+/// Set in the last byte of a pool entry's char mask (above its 32 bits) when the name's pinyin
+/// spellings follow it ([`push_entry`]).
+const SPELLED: u8 = 0x10;
+
+/// A char mask stored in [`MASK_BYTES`] bytes of 7 bits from `at` (bits above 32 dropped).
+fn mask_at(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(
+        bytes
+            .get(at..at + MASK_BYTES)?
+            .iter()
+            .rev()
+            .fold(0u32, |mask, &b| (mask << 7) | u32::from(b)),
+    )
+}
+
+/// `mask` in [`MASK_BYTES`] bytes of 7 bits each (all ASCII).
+fn put_mask(out: &mut [u8], mask: u32) {
+    for (k, b) in out.iter_mut().take(MASK_BYTES).enumerate() {
+        *b = ((mask >> (7 * k)) & 0x7F) as u8;
+    }
+}
+
+/// The length prefix at `at` ([`LONG_NAME`]): the length, and the prefix's bytes.
+fn len_prefix(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+    match *bytes.get(at)? {
+        n if n < LONG_NAME => Some((usize::from(n), 1)),
         LONG_NAME => {
             let (low, high) = (*bytes.get(at + 1)?, *bytes.get(at + 2)?);
             if low >= 0x80 || high >= 0x80 {
                 return None;
             }
-            (usize::from(low) | (usize::from(high) << 7), 3)
+            Some((usize::from(low) | (usize::from(high) << 7), 3))
         }
-        _ => return None,
-    };
+        _ => None,
+    }
+}
+
+/// Writes the length prefix of `len` bytes ([`LONG_NAME`]) to `out` (3 bytes of room) and
+/// returns its bytes.
+fn put_len(out: &mut [u8; 3], len: usize) -> usize {
+    if len < usize::from(LONG_NAME) {
+        out[0] = len as u8;
+        1
+    } else {
+        *out = [LONG_NAME, (len & 0x7F) as u8, ((len >> 7) & 0x7F) as u8];
+        3
+    }
+}
+
+/// The pool entry starting at byte `at`, a multiple of 4: the name's char mask (all 32 bits) in
+/// [`MASK_BYTES`] bytes of 7 bits, its length prefix (see [`LONG_NAME`]), the name, its pinyin
+/// spellings when the mask says so ([`SPELLED`]: their count, their char mask, then each after a
+/// length prefix), then zeros to the next multiple of 4. Every byte but the names' is ASCII, so
+/// the pool stays valid UTF-8. `None` when the entry isn't well formed (only in a corrupt file,
+/// which [`validate`] rejects). Mask, prefix and name sit together, so this reads no other
+/// memory than the name itself (and its spellings, which only names with Han characters have).
+fn pool_entry(pool: &str, at: usize) -> Option<PoolEntry<'_>> {
+    let (name, spelled, next) = entry_parts(pool, at)?;
+    let mask = mask_at(pool.as_bytes(), at)?;
+    Some(PoolEntry {
+        mask,
+        name,
+        spelled,
+        next,
+    })
+}
+
+/// The name of the pool entry at `at` and where the next entry starts, without reading the
+/// mask ([`pool_entry`]).
+fn entry_name(pool: &str, at: usize) -> Option<(&str, usize)> {
+    entry_parts(pool, at).map(|(name, _, next)| (name, next))
+}
+
+/// The name of the pool entry at `at`, its spellings and where the next entry starts.
+fn entry_parts(pool: &str, at: usize) -> Option<(&str, Spelled<'_>, usize)> {
+    let bytes = pool.as_bytes();
+    let has_spellings = *bytes.get(at + MASK_BYTES - 1)? & SPELLED != 0;
+    let at = at + MASK_BYTES;
+    let (len, skip) = len_prefix(bytes, at)?;
     let start = at + skip;
     let name = pool.get(start..start + len)?;
-    Some((name, (start + len).div_ceil(4) * 4))
+    let mut end = start + len;
+    let mut spelled = Spelled::default();
+    if has_spellings {
+        let count = *bytes.get(end)?;
+        if count >= 0x80 {
+            return None;
+        }
+        let mask = mask_at(bytes, end + 1)?;
+        let first = end + 1 + MASK_BYTES;
+        let mut at = first;
+        for _ in 0..count {
+            let (len, skip) = len_prefix(bytes, at)?;
+            pool.get(at + skip..at + skip + len)?;
+            at += skip + len;
+        }
+        spelled = Spelled {
+            mask,
+            count,
+            texts: pool.get(first..at)?,
+        };
+        end = at;
+    }
+    Some((name, spelled, end.div_ceil(4) * 4))
 }
 
 /// The pool entry a node points to (`at`, a multiple of 4; [`pool_entry`]).
@@ -449,35 +552,54 @@ fn name_entry(pool: &str, at: u32) -> Option<&str> {
     entry_name(pool, at as usize).map(|(name, _)| name)
 }
 
-/// Appends `name`'s pool entry ([`pool_entry`]). The caller checked it is at most [`NAME_MAX`]
-/// bytes; the pool's length is a multiple of 4 before and after.
+/// Appends `name`'s pool entry ([`pool_entry`]), with its pinyin spellings when it has Han
+/// characters (only names whose mask has non-ASCII are looked at). The caller checked it is at
+/// most [`NAME_MAX`] bytes; the pool's length is a multiple of 4 before and after.
 fn push_entry(names: &mut Names, name: &str) {
     let mask = char_mask(name);
-    let len = name.len();
-    let mut head = [0u8; MASK_BYTES + 3];
-    for (k, b) in head[..MASK_BYTES].iter_mut().enumerate() {
-        *b = ((mask >> (7 * k)) & 0x7F) as u8;
-    }
-    let used = if len < usize::from(LONG_NAME) {
-        head[MASK_BYTES] = len as u8;
-        MASK_BYTES + 1
+    let spellings: Vec<String> = if mask & MASK_NON_ASCII == 0 {
+        Vec::new()
     } else {
-        head[MASK_BYTES..].copy_from_slice(&[
-            LONG_NAME,
-            (len & 0x7F) as u8,
-            ((len >> 7) & 0x7F) as u8,
-        ]);
-        MASK_BYTES + 3
+        let mut all = crate::pinyin::spellings(name);
+        all.retain(|s| s.len() <= NAME_MAX);
+        all
     };
-    // All below 0x80 (ASCII), so these never fail.
-    if let Ok(head) = std::str::from_utf8(&head[..used]) {
-        names.push_str(head);
+    // All below 0x80 (ASCII), so this never fails.
+    let push_ascii = |names: &mut Names, bytes: &[u8]| {
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            names.push_str(text);
+        }
+    };
+    let mut head = [0u8; MASK_BYTES];
+    put_mask(&mut head, mask);
+    if !spellings.is_empty() {
+        head[MASK_BYTES - 1] |= SPELLED;
     }
+    let mut prefix = [0u8; 3];
+    let used = put_len(&mut prefix, name.len());
+    push_ascii(names, &head);
+    push_ascii(names, &prefix[..used]);
     names.push_str(name);
-    let pad = (4 - (used + len) % 4) % 4;
-    if let Ok(pad) = std::str::from_utf8(&[0u8; 3][..pad]) {
-        names.push_str(pad);
+    let mut written = MASK_BYTES + used + name.len();
+    if !spellings.is_empty() {
+        let mut section = [0u8; 1 + MASK_BYTES];
+        // At most `pinyin::MAX_SPELLINGS`, far below 0x80.
+        section[0] = spellings.len().min(0x7F) as u8;
+        put_mask(
+            &mut section[1..],
+            spellings.iter().fold(0, |m, s| m | char_mask(s)),
+        );
+        push_ascii(names, &section);
+        written += section.len();
+        for text in spellings.iter().take(0x7F) {
+            let used = put_len(&mut prefix, text.len());
+            push_ascii(names, &prefix[..used]);
+            names.push_str(text);
+            written += used + text.len();
+        }
     }
+    let pad = (4 - written % 4) % 4;
+    push_ascii(names, &[0u8; 3][..pad]);
 }
 
 /// Appends `name`'s entry to an index's pool, marking every [`NAME_CHUNK`]-th one in `marks`
@@ -593,9 +715,11 @@ impl PathMatcher {
     pub(crate) fn matches(&mut self, path: &Path) -> Option<(u32, Vec<std::ops::Range<usize>>)> {
         let name = path.file_name()?.to_string_lossy();
         self.indices.clear();
-        let score = self.name.indices(
-            Utf32Str::new(&name, &mut self.buf),
+        let score = crate::pinyin::name_indices(
+            &self.name,
+            &name,
             &mut self.matcher,
+            &mut self.buf,
             &mut self.indices,
         )?;
         if let Some(dir) = &self.dir {
@@ -2629,17 +2753,17 @@ impl Index {
                 let Some(entry) = node_entry(names, node.name) else {
                     continue;
                 };
-                // Char mask: a name missing a letter the query needs can't match.
-                if m.needle.is_some_and(|needle| !needle.may_match(entry.mask))
-                    || !accepts(entry.name)
+                // Char mask: a name (and its spellings) missing a letter the query needs can't
+                // match.
+                if m.needle.is_some_and(|needle| {
+                    !needle.may_match(entry.mask) && !entry.spelled.may_match(Some(needle))
+                }) || !accepts(entry.name)
                 {
                     continue;
                 }
                 let score = match m.pattern {
                     Some(pattern) => {
-                        let Some(score) = pattern
-                            .score(Utf32Str::new(entry.name, &mut work.buf), &mut work.matcher)
-                        else {
+                        let Some(score) = entry_score(m.needle, pattern, &entry, work) else {
                             continue;
                         };
                         score
@@ -2647,11 +2771,9 @@ impl Index {
                     // Filters only: newest first.
                     None => mtime,
                 };
-                let excluded = m.exclude.is_some_and(|exact| {
-                    exact
-                        .score(Utf32Str::new(entry.name, &mut work.buf), &mut work.matcher)
-                        .is_some()
-                });
+                let excluded = m
+                    .exclude
+                    .is_some_and(|exact| entry_score(m.needle, exact, &entry, work).is_some());
                 // Names are at most NAME_MAX bytes, so this fits.
                 (score, entry.name.len() as u16, excluded)
             };
@@ -2787,7 +2909,8 @@ impl Index {
             let name = self.name(node);
             indices.clear();
             if let Some(pattern) = pattern {
-                pattern.indices(Utf32Str::new(name, &mut buf), &mut matcher, &mut indices);
+                // A name that matched by its pinyin highlights the characters spelled.
+                crate::pinyin::name_indices(pattern, name, &mut matcher, &mut buf, &mut indices);
             }
             hits.push(IndexHit {
                 highlights: crate::filter::char_ranges_to_bytes(name, &mut indices),
@@ -3617,6 +3740,32 @@ struct NameHit {
     excluded: bool,
 }
 
+/// `pattern`'s score on a pooled name or, when the name doesn't match, on its pinyin spellings
+/// (lower, [`crate::pinyin::spelled_score`]). The char masks skip what can't match first: a
+/// name without Han characters costs what it did before.
+fn entry_score(
+    needle: Option<Needle>,
+    pattern: &Pattern,
+    entry: &PoolEntry,
+    work: &mut Work,
+) -> Option<u32> {
+    if needle.is_none_or(|n| n.may_match(entry.mask))
+        && let Some(score) =
+            pattern.score(Utf32Str::new(entry.name, &mut work.buf), &mut work.matcher)
+    {
+        return Some(score);
+    }
+    if !entry.spelled.may_match(needle) {
+        return None;
+    }
+    crate::pinyin::best_spelled(
+        pattern,
+        entry.spelled.texts(),
+        &mut work.matcher,
+        &mut work.buf,
+    )
+}
+
 /// One piece of the name pool for a query's first pass: entries from `from` up to `end`.
 struct Piece<'a> {
     pool: &'a str,
@@ -3649,15 +3798,10 @@ impl Piece<'_> {
             let Some(entry) = pool_entry(self.pool, at) else {
                 break;
             };
-            if m.needle.is_none_or(|needle| needle.may_match(entry.mask))
-                && let Some(score) =
-                    pattern.score(Utf32Str::new(entry.name, &mut work.buf), &mut work.matcher)
-            {
-                let excluded = m.exclude.is_some_and(|exact| {
-                    exact
-                        .score(Utf32Str::new(entry.name, &mut work.buf), &mut work.matcher)
-                        .is_some()
-                });
+            if let Some(score) = entry_score(m.needle, pattern, &entry, work) {
+                let excluded = m
+                    .exclude
+                    .is_some_and(|exact| entry_score(m.needle, exact, &entry, work).is_some());
                 let slot = at / 4;
                 if slot / 64 != pending.0 {
                     flush(pending);
@@ -3866,9 +4010,9 @@ impl ExactMatch {
         })
     }
 
-    /// Whether the name has every term as typed.
+    /// Whether the name has every term as typed, itself or in its pinyin.
     fn name_matches(&self, name: &str, matcher: &mut Matcher, buf: &mut Vec<char>) -> bool {
-        self.name.score(Utf32Str::new(name, buf), matcher).is_some()
+        crate::pinyin::name_score(&self.name, name, matcher, buf).is_some()
     }
 
     /// Whether the containing folder's path has the folder part as typed (always, without one).
@@ -4289,7 +4433,7 @@ impl Overlay {
             // `score` gives the same score as `indices`; the positions are only needed for the
             // names that pass every check below.
             let score = match &pattern {
-                Some(p) => match p.score(Utf32Str::new(&name, &mut buf), &mut matcher) {
+                Some(p) => match crate::pinyin::name_score(p, &name, &mut matcher, &mut buf) {
                     Some(score) => score,
                     None => continue,
                 },
@@ -4326,7 +4470,7 @@ impl Overlay {
             }
             indices.clear();
             if let Some(p) = &pattern {
-                p.indices(Utf32Str::new(&name, &mut buf), &mut matcher, &mut indices);
+                crate::pinyin::name_indices(p, &name, &mut matcher, &mut buf, &mut indices);
             }
             fresh.push((
                 name.len(),
@@ -4613,10 +4757,17 @@ mod tests {
         Query::parse(text, Clock::default())
     }
 
-    /// Bytes `name` takes in the pool: char mask, length prefix, name, padding to 4.
+    /// Bytes `name` takes in the pool: char mask, length prefix, name, its pinyin spellings (count,
+    /// char mask, each with a length prefix) when it has Han characters, padding to 4.
     fn entry_bytes(name: &str) -> usize {
-        let prefix = if name.len() < 127 { 1 } else { 3 };
-        (MASK_BYTES + prefix + name.len()).div_ceil(4) * 4
+        let prefixed = |s: &str| (if s.len() < 127 { 1 } else { 3 }) + s.len();
+        let spellings = crate::pinyin::spellings(name);
+        let spelled = if spellings.is_empty() {
+            0
+        } else {
+            1 + MASK_BYTES + spellings.iter().map(|s| prefixed(s)).sum::<usize>()
+        };
+        (MASK_BYTES + prefixed(name) + spelled).div_ceil(4) * 4
     }
 
     /// Test helper: parse the query, then search.
@@ -5879,6 +6030,106 @@ mod tests {
         assert_eq!(hits, [r"C:\a\index.js", r"C:\b\index.js"]);
     }
 
+    /// #217: "This PC" finds Chinese names by full pinyin and by initials, Simplified and
+    /// Traditional, a character read two ways either way; names that match as typed come first,
+    /// the characters spelled are highlighted, and exact and similar searches split the matches
+    /// as they split names. The same from the saved file, item by item, and for changes since.
+    #[test]
+    fn chinese_names_are_found_by_pinyin() {
+        let fs = FakeFs::new();
+        fs.insert_dir(r"C:\", vec![dir("docs")]);
+        fs.insert_dir(
+            r"C:\docs",
+            vec![
+                file("报告.docx"),
+                file("2026季度報告.xlsx"),
+                file("bg.png"),
+                file("银行流水.pdf"),
+                file("report.txt"),
+            ],
+        );
+        let index = Index::build(
+            fs.as_ref(),
+            &[PathBuf::from(r"C:\")],
+            2,
+            &AtomicBool::new(false),
+            &BuildProgress::default(),
+            &|| {},
+            false,
+        );
+        let mut bytes = Vec::new();
+        index.write_to(&mut bytes).unwrap();
+        let copied = Index::read_from(&mut bytes.as_slice()).unwrap();
+        let sorted = |hits: &[IndexHit]| {
+            let mut found = paths(hits);
+            found.sort();
+            found
+        };
+        for ix in [&index, &copied] {
+            let hits = find(ix, "bg", 10, false);
+            assert_eq!(
+                sorted(&hits),
+                [
+                    r"C:\docs\2026季度報告.xlsx",
+                    r"C:\docs\bg.png",
+                    r"C:\docs\报告.docx"
+                ]
+            );
+            assert_eq!(
+                paths(&hits)[0],
+                r"C:\docs\bg.png",
+                "the name as typed first"
+            );
+            let report = hits.iter().find(|h| h.path.ends_with("报告.docx")).unwrap();
+            assert_eq!(report.highlights, [0..6], "报告 highlighted");
+            assert_eq!(
+                sorted(&find(ix, "baogao", 10, false)),
+                [r"C:\docs\2026季度報告.xlsx", r"C:\docs\报告.docx"]
+            );
+            assert_eq!(
+                paths(&find(ix, "yhls", 10, false)),
+                [r"C:\docs\银行流水.pdf"],
+                "行 read hang"
+            );
+            assert!(find(ix, "xyz", 10, false).is_empty());
+            for text in ["bg", "baogao", "bgao", "yinhang"] {
+                for names in [NameMatch::Any, NameMatch::Exact, NameMatch::Similar] {
+                    let mut query = q(text);
+                    query.names = names;
+                    same_both_ways(ix, &query, false);
+                }
+            }
+            let with = |text: &str, names: NameMatch| {
+                let mut query = q(text);
+                query.names = names;
+                sorted(&ix.find(&query, 10, false, 2))
+            };
+            // `bgao` isn't in a spelling as typed, but its letters are in order.
+            assert!(with("bgao", NameMatch::Exact).is_empty());
+            assert_eq!(
+                with("bgao", NameMatch::Similar),
+                [r"C:\docs\2026季度報告.xlsx", r"C:\docs\报告.docx"]
+            );
+            assert_eq!(with("bg", NameMatch::Exact).len(), 3);
+            assert!(with("bg", NameMatch::Similar).is_empty());
+        }
+        // Added since the build.
+        let mut overlay = Overlay::default();
+        let seen = Seen {
+            is_dir: false,
+            hidden: false,
+            cloud: false,
+            attrs: 0,
+            size: 1,
+            modified: 0,
+        };
+        overlay.record(PathBuf::from(r"C:\docs\新建报告.txt"), Some(seen));
+        let query = q("xjbg");
+        let hits = overlay.apply(index.find(&query, 10, false, 2), &query, 10, false);
+        assert_eq!(paths(&hits), [r"C:\docs\新建报告.txt"]);
+        assert_eq!(hits[0].highlights, [0..12]);
+    }
+
     /// Records folded into the index are dropped with the room they took.
     #[test]
     fn a_pruned_overlay_gives_its_room_back() {
@@ -6108,8 +6359,7 @@ mod tests {
             .iter()
             .filter(|t| show_hidden || !t.2)
             .filter_map(|(path, name, _, _, size)| {
-                pattern
-                    .score(Utf32Str::new(name, &mut buf), &mut matcher)
+                crate::pinyin::name_score(&pattern, name, &mut matcher, &mut buf)
                     .map(|score| (score, path.clone(), *size))
             })
             .collect();
@@ -6151,6 +6401,8 @@ mod tests {
             "vhdx",
             "pkg",
             "zzzz",
+            "jbg",
+            "jibaogao",
         ];
         for text in queries {
             for show_hidden in [false, true] {
@@ -6393,6 +6645,10 @@ mod tests {
             "report size:>1010",
             "rep !docx",
             "zzzz",
+            // Pinyin (#217): initials, full, and with a filter.
+            "jbg",
+            "jibaogao",
+            "bg ext:pdf",
         ];
         let check = |index: &Index| {
             for text in queries {

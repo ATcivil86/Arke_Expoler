@@ -1,7 +1,8 @@
 //! Live filter for the current folder: nucleo fuzzy match on names, keeping the sort order.
 //!
 //! Same syntax as fzf / Helix: space-separated terms (all must match), `'exact`, `^prefix`,
-//! `suffix$`, `!exclude`. Smart case: a term with uppercase is case-sensitive.
+//! `suffix$`, `!exclude`. Smart case: a term with uppercase is case-sensitive. Chinese names
+//! also match by their pinyin, full or initials (`bg` finds 报告.docx, see `crate::pinyin`).
 //!
 //! 100k entries take ~10-20ms, so callers should run it in the background.
 
@@ -23,14 +24,16 @@ pub fn filter_entries(entries: &[Entry], query: &str) -> Option<Vec<Entry>> {
     Some(
         entries
             .iter()
-            .filter(|e| {
-                pattern
-                    .score(Utf32Str::new(e.shown_name(), &mut buf), &mut matcher)
-                    .is_some()
-            })
+            .filter(|e| name_matches(&pattern, e.shown_name(), &mut matcher, &mut buf))
             .cloned()
             .collect(),
     )
+}
+
+/// Whether `pattern` matches a listed name, as typed or by its pinyin (#217; only names with Han
+/// characters that don't match as typed are spelled).
+fn name_matches(pattern: &Pattern, name: &str, matcher: &mut Matcher, buf: &mut Vec<char>) -> bool {
+    crate::pinyin::name_score(pattern, name, matcher, buf).is_some()
 }
 
 /// Like [`filter_entries`], but with the search box syntax ([`Query`]): filters (`ext:`, `size:`,
@@ -50,10 +53,9 @@ pub fn filter_by_query(entries: &[Entry], query: &Query) -> Option<Vec<Entry>> {
             .iter()
             .filter(|e| entry_accepted(query, e))
             .filter(|e| {
-                pattern.as_ref().is_none_or(|p| {
-                    p.score(Utf32Str::new(e.shown_name(), &mut buf), &mut matcher)
-                        .is_some()
-                })
+                pattern
+                    .as_ref()
+                    .is_none_or(|p| name_matches(p, e.shown_name(), &mut matcher, &mut buf))
             })
             .cloned()
             .collect(),
@@ -240,6 +242,53 @@ mod tests {
             ["Cargo.toml"]
         );
     }
+    /// #217: Chinese names match by full pinyin and by initials, Simplified and Traditional, with
+    /// the search box syntax too; other names are left as they were.
+    #[test]
+    fn chinese_names_match_by_pinyin() {
+        use crate::index_query::Clock;
+        let list: Vec<Entry> = [
+            "报告.docx",
+            "報告 2026.pdf",
+            "银行流水.xlsx",
+            "bg.png",
+            "report.txt",
+            "照片",
+        ]
+        .iter()
+        .map(|n| Entry::new(*n, EntryKind::File, 0, None, 0))
+        .collect();
+        assert_eq!(
+            names(&filter_entries(&list, "bg").unwrap()),
+            ["报告.docx", "報告 2026.pdf", "bg.png"]
+        );
+        assert_eq!(
+            names(&filter_entries(&list, "baogao").unwrap()),
+            ["报告.docx", "報告 2026.pdf"]
+        );
+        assert_eq!(
+            names(&filter_entries(&list, "yinhang").unwrap()),
+            ["银行流水.xlsx"],
+            "the other reading of 行"
+        );
+        assert_eq!(
+            names(&filter_entries(&list, "bg 2026").unwrap()),
+            ["報告 2026.pdf"],
+            "mixed with Latin"
+        );
+        assert_eq!(
+            names(&filter_entries(&list, "报告").unwrap()),
+            ["报告.docx"]
+        );
+        assert_eq!(names(&filter_entries(&list, "zp").unwrap()), ["照片"]);
+        let q = |s: &str| Query::parse(s, Clock::default());
+        assert_eq!(
+            names(&filter_by_query(&list, &q("bg ext:pdf")).unwrap()),
+            ["報告 2026.pdf"]
+        );
+        assert!(filter_entries(&list, "xyz").unwrap().is_empty());
+    }
+
     #[test]
     fn query_filters_then_matches_names() {
         use crate::index_query::Clock;
