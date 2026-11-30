@@ -1013,14 +1013,6 @@ struct SideScroll {
     content: Option<Pixels>,
 }
 
-impl IntoElement for SideScroll {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl gpui::Element for SideScroll {
     type RequestLayoutState = ();
     type PrepaintState = ();

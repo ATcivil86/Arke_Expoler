@@ -554,14 +554,6 @@ struct FlipRow<K> {
     child: AnyElement,
 }
 
-impl<K: Eq + std::hash::Hash + Clone + 'static> IntoElement for FlipRow<K> {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl<K: Eq + std::hash::Hash + Clone + 'static> gpui::Element for FlipRow<K> {
     type RequestLayoutState = ();
     type PrepaintState = ();
