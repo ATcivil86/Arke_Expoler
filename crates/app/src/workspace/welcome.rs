@@ -606,7 +606,7 @@ fn picks<T: Copy + 'static>(options: &[T], pick: impl Fn(T, &mut App) + 'static)
 const SOURCE_TILE: (f32, f32) = (200., 76.);
 /// Theme tiles in the guide (four across).
 const THEME_TILE: (f32, f32) = (96., 60.);
-/// Material and density tiles (three across).
+/// Material (four across) and density (three across) tiles.
 const SMALL_TILE: (f32, f32) = (130., 44.);
 
 fn source_step(window: &Window, cx: &App) -> AnyElement {
@@ -714,10 +714,16 @@ fn look_step(window: &Window, cx: &App) -> AnyElement {
         panel::theme_tiles(s, &theme_focus, theme_held, THEME_TILE),
     ));
     if theme::mica_available() {
-        let options = [Material::Mica, Material::MicaAlt, Material::Solid];
+        let options = [
+            Material::Mica,
+            Material::MicaAlt,
+            Material::Acrylic,
+            Material::Solid,
+        ];
         let labels = [
             t!("material.mica"),
             t!("material.mica_alt"),
+            t!("material.acrylic"),
             t!("material.solid"),
         ];
         body = body.child(section(
@@ -1419,7 +1425,7 @@ fn material_preview(material: Material, (width, height): (f32, f32)) -> gpui::Di
     let frame_alpha = match material {
         Material::Mica => 0.72,
         Material::MicaAlt => 0.84,
-        // Not one of the guide's tiles; the window shows more of the desktop than with Mica.
+        // The window shows more of what is behind it than with Mica.
         Material::Acrylic => 0.6,
         Material::Solid => 1.,
     };

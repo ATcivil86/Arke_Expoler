@@ -1398,8 +1398,8 @@ material.mica_alt:
   ja: Mica Alt
 material.acrylic:
   en: Acrylic
-  zh-TW: 壓克力
-  zh-CN: 亚克力
+  zh-TW: 壓克力（半透明）
+  zh-CN: 亚克力（半透明）
   de: Acryl
   es: Acrílico
   pt-BR: Acrílico
