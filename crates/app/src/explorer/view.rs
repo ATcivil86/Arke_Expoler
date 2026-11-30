@@ -3540,11 +3540,13 @@ pub(crate) fn listed_visual(
 /// The play mark on a video's frame in the icons view (#481): a small round badge in the
 /// picture's bottom-right corner, on the overlay surface like the app's other badges. `frame` is
 /// drawn contained in a `side` square, so the mark sits on the picture, not on the space beside
-/// it. `None` for an image drawn as an icon (see `plain_visual`).
+/// it. `None` for an image drawn as an icon (see `plain_visual`), and on tiles smaller than
+/// large icons.
 fn video_badge(frame: &RenderImage, side: Pixels) -> Option<AnyElement> {
     let size = frame.size(0);
     let (w, h) = (size.width.0 as f32, size.height.0 as f32);
-    if size.width.0 <= 64 || h <= 0. {
+    // Small and medium icons have no room for it beside the picture's own content.
+    if size.width.0 <= 64 || h <= 0. || side < theme::scaled_px(72.) {
         return None;
     }
     let side_px = f32::from(side);
