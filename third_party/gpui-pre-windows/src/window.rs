@@ -1367,7 +1367,19 @@ unsafe fn listed_paths(idata_obj: &IDataObject) -> Option<SmallVec<[PathBuf; 2]>
         if idata_obj.QueryGetData(&config as _) != S_OK {
             return None;
         }
-        let mut idata = idata_obj.GetData(&config as _).log_err()?;
+        // Arke: some sources (WeChat) say they have CF_HDROP while the drag passes over but only
+        // hand it over on the drop (#482); that refusal isn't an error.
+        let mut idata = match idata_obj.GetData(&config as _) {
+            Ok(idata) => idata,
+            Err(err) if err.code() == windows::Win32::Foundation::DV_E_FORMATETC => {
+                log::debug!("drop source holds CF_HDROP back until the drop: {err}");
+                return None;
+            }
+            Err(err) => {
+                log::error!("reading the dropped files: {err}");
+                return None;
+            }
+        };
         if idata.u.hGlobal.is_invalid() {
             return None;
         }
