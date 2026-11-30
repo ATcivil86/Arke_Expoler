@@ -267,6 +267,10 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   one already reported that ends meanwhile is reported as cancelled before the next touch event,
   since the recognizer follows one touch at a time and would ignore the others while it waits.
   Touching an anchored popup doesn't activate it (`WM_POINTERACTIVATE`, as `WM_MOUSEACTIVATE`).
+- `src/window.rs` `set_background_appearance`: `WindowBackgroundAppearance::AcrylicBackdrop` (see
+  gpui-pre below) sets `DWMWA_SYSTEMBACKDROP_TYPE` to `DWMSBT_TRANSIENTWINDOW` (3), through the
+  same `dwm_set_window_composition_attribute` as Mica and Mica Alt, so it needs the same Windows 11
+  build (22621) and does nothing before it. Arke's "Acrylic" background material.
 
 ## gpui-pre 0.3.14
 
@@ -321,6 +325,10 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   line wrappers' char width caches are emptied (the pool's entries stay, since handles out of it
   put their cache back under the same key). Arke calls it with `win::text_locale` when the UI
   language is applied (`crates/app/src/lib.rs` `apply_language`).
+- `src/platform.rs` `WindowBackgroundAppearance::AcrylicBackdrop`: a third Windows 11 backdrop
+  beside `MicaBackdrop` and `MicaAltBackdrop`, applied by gpui-pre-windows (see there). Other
+  platforms compare against `Blurred` only, so they treat it like any other non-blurred
+  appearance.
 
 The test platform, which only builds with the `test-support` feature:
 

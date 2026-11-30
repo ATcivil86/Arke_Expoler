@@ -1419,6 +1419,8 @@ fn material_preview(material: Material, (width, height): (f32, f32)) -> gpui::Di
     let frame_alpha = match material {
         Material::Mica => 0.72,
         Material::MicaAlt => 0.84,
+        // Not one of the guide's tiles; the window shows more of the desktop than with Mica.
+        Material::Acrylic => 0.6,
         Material::Solid => 1.,
     };
     let frame = match material {

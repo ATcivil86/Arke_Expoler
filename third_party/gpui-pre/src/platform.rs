@@ -3021,6 +3021,9 @@ pub enum WindowBackgroundAppearance {
     MicaBackdrop,
     /// The Mica Alt backdrop material, supported on Windows 11.
     MicaAltBackdrop,
+    /// Arke: the Acrylic backdrop material (`DWMSBT_TRANSIENTWINDOW`), supported on Windows 11.
+    /// It blurs whatever is behind the window, not only the wallpaper.
+    AcrylicBackdrop,
 }
 
 /// The text rendering mode to use for drawing glyphs.

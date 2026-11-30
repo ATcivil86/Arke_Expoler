@@ -590,6 +590,8 @@ static IS_DARK: AtomicBool = AtomicBool::new(false);
 /// The dark theme uses the gray shade ([`GRAY`]) instead of the near-black one ([`DARK`]).
 static DARK_GRAY: AtomicBool = AtomicBool::new(false);
 static MICA: AtomicBool = AtomicBool::new(false);
+/// The backdrop is Acrylic rather than Mica (only counts while [`MICA`] is on).
+static ACRYLIC: AtomicBool = AtomicBool::new(false);
 /// Bumped on every mode or accent change. Each window remembers the version it drew and repaints fully on mismatch.
 static LOOK: AtomicU32 = AtomicU32::new(0);
 
@@ -791,7 +793,8 @@ pub fn mica_available() -> bool {
 }
 
 /// Mica window background (Windows 11): the frame becomes translucent and shows the material.
-/// Off when the user picks Solid; cannot turn on where unavailable.
+/// Off when the user picks Solid; cannot turn on where unavailable. Mica Alt and Acrylic count as
+/// Mica here: the same surfaces show them.
 pub fn set_mica(on: bool) {
     let on = on && mica_available();
     if MICA.swap(on, Ordering::Relaxed) != on {
@@ -799,9 +802,37 @@ pub fn set_mica(on: bool) {
     }
 }
 
-/// Whether the Mica background is on.
+/// Whether a translucent background (Mica, Mica Alt or Acrylic) is on.
 pub fn mica() -> bool {
     MICA.load(Ordering::Relaxed)
+}
+
+/// The material behind the translucent surfaces is Acrylic, which shows the windows behind and
+/// not only the wallpaper, so those surfaces get a heavier layer ([`ACRYLIC_COVER`]).
+pub fn set_acrylic(on: bool) {
+    if ACRYLIC.swap(on, Ordering::Relaxed) != on {
+        LOOK.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Whether the translucent background is Acrylic.
+pub fn acrylic() -> bool {
+    mica() && ACRYLIC.load(Ordering::Relaxed)
+}
+
+/// How much of what Mica's layers leave showing Acrylic's layers cover too. Acrylic is lighter
+/// and busier than Mica (other windows' text and edges show through, blurred), so the frame and
+/// the paper need more of their own color for text to stay legible over it.
+const ACRYLIC_COVER: f32 = 0.5;
+
+/// The opacity of a layer over Acrylic, for one whose opacity over Mica is `mica`.
+const fn acrylic_alpha(mica: f32) -> f32 {
+    mica + (1. - mica) * ACRYLIC_COVER
+}
+
+/// The opacity of a translucent layer over the current material, given its opacity over Mica.
+fn over_material(mica: f32) -> f32 {
+    if acrylic() { acrylic_alpha(mica) } else { mica }
 }
 
 // --- Background tint ---
@@ -822,6 +853,13 @@ const TINT_CHROMA: f32 = 0.035;
 const PAPER_TINT_CHROMA: f32 = 0.016;
 /// Base color of the translucent paper under Mica in the light theme (dark: [`DarkShade`]).
 const MICA_PAPER_LIGHT: u32 = 0x00ff_ffff;
+/// Opacity of the paper over Mica: light, dark.
+const PAPER_OVER_MICA: [f32; 2] = [0.7, 0.45];
+/// Opacity of the frame over Mica in the light theme (dark: [`DarkShade`]).
+const FRAME_OVER_MICA_LIGHT: f32 = 0.35;
+/// Opacity of a tinted frame over Mica, in either theme: lighter, the material washes out the
+/// color.
+const TINTED_FRAME_OVER_MICA: f32 = 0.78;
 
 /// Tints the frame with the hue of `color` (`None` is neutral gray). Returns whether it changed.
 pub fn set_tint(color: Option<u32>) -> bool {
@@ -1024,13 +1062,13 @@ pub fn frame() -> Rgba {
     // Use a heavier layer when tinted, otherwise the material washes out the color.
     alpha(
         base,
-        if tinted() {
-            0.78
+        over_material(if tinted() {
+            TINTED_FRAME_OVER_MICA
         } else if is_dark() {
             dark_shade().frame_over_mica
         } else {
-            0.35
-        },
+            FRAME_OVER_MICA_LIGHT
+        }),
     )
 }
 
@@ -1052,7 +1090,7 @@ pub fn paper() -> Rgba {
             MICA_PAPER_LIGHT
         })
     });
-    alpha(base, if is_dark() { 0.45 } else { 0.7 })
+    alpha(base, over_material(PAPER_OVER_MICA[usize::from(is_dark())]))
 }
 
 /// Selected items in navigation-style lists (sidebar, recycle bin rows, settings pages): a
@@ -1800,6 +1838,53 @@ mod tests {
                         contrast(signal, bg)
                     );
                 }
+            }
+        }
+    }
+
+    /// Acrylic's frame and paper are heavier than Mica's, and muted text on them keeps 4.5:1
+    /// over a busy backdrop: mid gray, what light and dark windows behind average to once
+    /// blurred, before the system's own tint (which only helps).
+    #[test]
+    fn acrylic_layers_keep_text_legible() {
+        let backdrop = hex(0x0080_8080);
+        let [paper_light, paper_dark] = PAPER_OVER_MICA;
+        let themes = [
+            (
+                &LIGHT,
+                FRAME_OVER_MICA_LIGHT,
+                hex(MICA_PAPER_LIGHT),
+                paper_light,
+            ),
+            (
+                &DARK,
+                BLACK_SHADE.frame_over_mica,
+                hex(BLACK_SHADE.mica_paper),
+                paper_dark,
+            ),
+            (
+                &GRAY,
+                GRAY_SHADE.frame_over_mica,
+                hex(GRAY_SHADE.mica_paper),
+                paper_dark,
+            ),
+        ];
+        for (palette, frame_over, paper, paper_over) in themes {
+            let layers = [
+                ("frame", palette.ground, frame_over),
+                ("tinted frame", palette.ground, TINTED_FRAME_OVER_MICA),
+                ("paper", paper, paper_over),
+            ];
+            for (name, base, over) in layers {
+                let heavier = acrylic_alpha(over);
+                assert!(heavier > over && heavier < 1., "{name}: {heavier}");
+                let under = mix(backdrop, base, heavier);
+                let muted = contrast(alpha(palette.ink, palette.a_muted), under);
+                assert!(
+                    muted >= 4.5,
+                    "{name} over Acrylic, ink {:06x}: {muted:.2}",
+                    pack(palette.ink)
+                );
             }
         }
     }

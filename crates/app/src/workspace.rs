@@ -581,14 +581,19 @@ pub(crate) fn apply_theme(window: &mut Window, cx: &mut App) {
             f32::from(look.background_opacity.clamp(5, 100)) / 100.,
         )
     }));
-    // Material follows the setting; machines without Mica always get solid.
+    // Material follows the setting; machines without Mica always get solid (Acrylic included).
     theme::set_mica(look.material != crate::settings::Material::Solid);
-    window.set_background_appearance(if !theme::mica() {
-        gpui::WindowBackgroundAppearance::Opaque
-    } else if look.material == crate::settings::Material::MicaAlt {
-        gpui::WindowBackgroundAppearance::MicaAltBackdrop
+    theme::set_acrylic(look.material == crate::settings::Material::Acrylic);
+    window.set_background_appearance(if theme::mica() {
+        match look.material {
+            crate::settings::Material::MicaAlt => gpui::WindowBackgroundAppearance::MicaAltBackdrop,
+            crate::settings::Material::Acrylic => gpui::WindowBackgroundAppearance::AcrylicBackdrop,
+            crate::settings::Material::Mica | crate::settings::Material::Solid => {
+                gpui::WindowBackgroundAppearance::MicaBackdrop
+            }
+        }
     } else {
-        gpui::WindowBackgroundAppearance::MicaBackdrop
+        gpui::WindowBackgroundAppearance::Opaque
     });
     let chosen = match SettingsStore::global(cx).read(cx).settings.theme {
         crate::settings::ThemeMode::Light => Some(false),
