@@ -632,10 +632,7 @@ impl Workspace {
         .drag_over::<DraggedFiles>(|s, _, _, _| s.bg(theme::signal_wash()))
         .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(theme::signal_wash()))
         .on_drop(cx.listener(|this, dragged: &DraggedFiles, _, cx| {
-            let items = dragged
-                .source
-                .upgrade()
-                .map_or_default(|e| e.read(cx).drag_items(dragged.ix));
+            let items = dragged.items(cx);
             this.add_to_shelf_from_drop(items, cx);
         }))
         .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {

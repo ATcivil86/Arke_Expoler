@@ -71,13 +71,13 @@ pub(crate) use sizes::FolderSize;
 mod view;
 mod viewopts;
 
-#[cfg(test)]
-pub(crate) use dnd::drop_hover_for_test;
 pub(crate) use dnd::{
     DragPreview, DraggedFiles, DraggingOutside, PendingDragOut, RightDrag, ShelfDrag, accepts_drop,
-    clear_drop_hover, drop_external_into, drop_into, hold_temp_drop, new_drop_folder,
-    report_drop_target, stop_drag,
+    clear_drop_hover, drop_external_into, drop_into, end_list_drag, hold_temp_drop,
+    list_drag_ended, new_drop_folder, report_drop_target, stop_drag,
 };
+#[cfg(test)]
+pub(crate) use dnd::{ListDragStart, drop_hover_for_test};
 pub(crate) use icons::IconSize;
 pub(crate) use layout::{SharedPreview, shared_preview};
 pub(crate) use menu::{app_name, open_with_list, pin_is_submenu};

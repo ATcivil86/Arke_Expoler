@@ -687,3 +687,128 @@ fn a_no_op_drop_leaves_no_drag_card_behind(cx: &mut TestAppContext) {
         assert!(shell.ops().is_empty(), "{what}: nothing moved");
     }
 }
+
+/// The folder tree of #596: a file three levels down, with one folder per level.
+fn nested_folders() -> Arc<FakeFs> {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\r", vec![dir("1")]);
+    fs.insert_dir(r"C:\r\1", vec![dir("2")]);
+    fs.insert_dir(r"C:\r\1\2", vec![dir("3")]);
+    fs.insert_dir(r"C:\r\1\2\3", vec![file("file", 1)]);
+    fs
+}
+
+/// Picks up the list's first row (the drag starts once the pointer has moved a little).
+fn pick_up_first_row(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let start = point(bounds.left() + px(60.), bounds.top() + row * 0.5);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        start + point(px(30.), px(4.)),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(cx.has_active_drag()));
+}
+
+/// Drops the drag on the blank area of `view`'s list, below its rows.
+fn drop_on_blank_area(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let blank = point(bounds.left() + px(60.), bounds.top() + row * 4.5);
+    assert!(bounds.contains(&blank), "the list has room below its rows");
+    cx.simulate_mouse_move(blank, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(blank, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// #596: a file dragged up to a folder that the path bar opened on the way (the spring-loaded
+/// folder opens in the very list the drag started in) and dropped on the blank area moves there,
+/// as it does into a folder whose tab the drag switched to. The list now shows another folder, so
+/// what the drag carries can't be read from it at the drop.
+#[gpui::test]
+fn a_drop_into_a_folder_the_path_bar_opened_takes_the_dragged_file(cx: &mut TestAppContext) {
+    use gpui::{point, px};
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, nested_folders(), Arc::clone(&shell), r"C:\r\1\2\3");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\r\1\2\3"));
+    cx.run_until_parked();
+    pick_up_first_row(&view, cx);
+
+    // Held on the path bar's "2": the list opens C:\r\1\2.
+    cx.update(|window, cx| {
+        crate::spring::hover_at(
+            "crumb-2".into(),
+            crate::spring::Action::Open(PathBuf::from(r"C:\r\1\2")),
+            crate::spring::Target::Explorer(view.downgrade()),
+            true,
+            point(px(10.), px(10.)),
+            window,
+            cx,
+        );
+    });
+    cx.executor().advance_clock(crate::spring::DELAY);
+    cx.run_until_parked();
+    wait_until(cx, &view, "the spring-loaded folder", loaded(r"C:\r\1\2"));
+    cx.run_until_parked();
+
+    drop_on_blank_area(&view, cx);
+    wait_shell("move", || !shell.ops().is_empty());
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Move {
+            sources: vec![PathBuf::from(r"C:\r\1\2\3\file")],
+            dest: PathBuf::from(r"C:\r\1\2"),
+        }],
+        "the file picked up moves, not the folder now at its place in the list"
+    );
+    cx.update(|_, cx| {
+        assert!(
+            !cx.has_global::<crate::explorer::ListDragStart>(),
+            "the drag is over: what it carried is forgotten"
+        );
+    });
+}
+
+/// #596, the way that worked: the drag switches to a tab showing the folder, and the drop on its
+/// blank area moves the file there.
+#[gpui::test]
+fn a_drop_into_a_folder_a_tab_shows_takes_the_dragged_file(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, nested_folders(), Arc::clone(&shell), r"C:\r\1\2\3");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\r\1\2\3"));
+    first.update(cx, |_, cx| {
+        cx.emit(ExplorerEvent::OpenInNewTab {
+            path: PathBuf::from(r"C:\r\1\2"),
+            activate: false,
+        });
+    });
+    cx.run_until_parked();
+    pick_up_first_row(&first, cx);
+
+    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.spring_hover_for_test(1, true, window, cx)));
+    cx.executor().advance_clock(crate::spring::DELAY);
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active),
+        1,
+        "the drag switched tabs"
+    );
+    let second = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &second, "the second tab", loaded(r"C:\r\1\2"));
+    cx.run_until_parked();
+
+    drop_on_blank_area(&second, cx);
+    wait_shell("move", || !shell.ops().is_empty());
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Move {
+            sources: vec![PathBuf::from(r"C:\r\1\2\3\file")],
+            dest: PathBuf::from(r"C:\r\1\2"),
+        }]
+    );
+}

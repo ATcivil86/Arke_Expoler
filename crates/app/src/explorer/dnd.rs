@@ -44,8 +44,9 @@ pub(crate) use hold::{hold_temp_drop, new_drop_folder};
 /// Longest edge when decoding the drag image ourselves.
 const DRAG_THUMBNAIL: u32 = 96;
 
-/// Files being dragged. Paths are resolved from the source on drop; the selection can't change
-/// mid-drag.
+/// Files being dragged. What a list drag carries is read from its list when the drag starts
+/// ([`ListDragStart`]): a spring-loaded folder can open another folder in that same list on the
+/// way (#596).
 #[derive(Clone)]
 pub(crate) struct DraggedFiles {
     pub(crate) source: WeakEntity<Explorer>,
@@ -78,6 +79,9 @@ impl DraggedFiles {
         if let Some(shelf) = &self.shelf {
             return shelf.paths.as_ref().clone();
         }
+        if let Some(start) = self.start(cx) {
+            return start.paths.clone();
+        }
         self.source
             .upgrade()
             .map_or_default(|e| e.read(cx).drag_paths(self.ix))
@@ -88,7 +92,29 @@ impl DraggedFiles {
         if self.shelf.is_some() {
             return None;
         }
+        if let Some(start) = self.start(cx) {
+            return start.folders.clone();
+        }
         self.source.upgrade()?.read(cx).drag_folders(self.ix)
+    }
+
+    /// The dragged paths, each with whether it is a folder (for the shelf).
+    pub(crate) fn items(&self, cx: &App) -> Vec<(PathBuf, bool)> {
+        if let Some(start) = self.start(cx) {
+            return start.items.clone();
+        }
+        self.source
+            .upgrade()
+            .map_or_default(|e| e.read(cx).drag_items(self.ix))
+    }
+
+    /// What this list drag carried when it started, if it is the drag in progress.
+    fn start<'a>(&self, cx: &'a App) -> Option<&'a ListDragStart> {
+        if self.shelf.is_some() {
+            return None;
+        }
+        cx.try_global::<ListDragStart>()
+            .filter(|start| start.source == self.source.entity_id() && start.ix == self.ix)
     }
 
     /// Whether a drop moves: shelf items copy unless Shift is held; list items follow
@@ -114,6 +140,54 @@ pub(crate) struct PendingDragOut {
 }
 
 impl gpui::Global for PendingDragOut {}
+
+/// What the list drag in progress carries, read from the list as it started (#596). Hovering the
+/// path bar, Back or a sidebar folder opens another folder in that same list on the way, so
+/// reading it again at the drop would take whatever is at the item's place in the new folder.
+/// Ends with the drag ([`end_list_drag`]).
+pub(crate) struct ListDragStart {
+    /// The list the drag started in.
+    source: gpui::EntityId,
+    /// The item it started on.
+    ix: usize,
+    paths: Vec<PathBuf>,
+    /// The paths if they are all folders.
+    folders: Option<Vec<PathBuf>>,
+    /// The paths with whether each is a folder.
+    items: Vec<(PathBuf, bool)>,
+}
+
+impl gpui::Global for ListDragStart {}
+
+impl ListDragStart {
+    /// Reads what a drag from `dragged`'s list carries, as it starts.
+    fn record(dragged: &DraggedFiles, cx: &mut App) {
+        let Some(list) = dragged.source.upgrade() else {
+            return;
+        };
+        let list = list.read(cx);
+        let start = Self {
+            source: dragged.source.entity_id(),
+            ix: dragged.ix,
+            paths: list.drag_paths(dragged.ix),
+            folders: list.drag_folders(dragged.ix),
+            items: list.drag_items(dragged.ix),
+        };
+        cx.set_global(start);
+    }
+}
+
+/// The drag is over (dropped or not): what it carried is forgotten.
+pub(crate) fn end_list_drag(cx: &mut App) {
+    if cx.has_global::<ListDragStart>() {
+        cx.remove_global::<ListDragStart>();
+    }
+}
+
+/// Whether a list drag that is over still has what it carried recorded.
+pub(crate) fn list_drag_ended(cx: &App) -> bool {
+    !cx.has_active_drag() && cx.has_global::<ListDragStart>()
+}
 
 /// The drag has left the window and Windows OLE drag is running, so the in-app drag card is hidden.
 pub(crate) struct DraggingOutside;
@@ -179,6 +253,11 @@ impl DragPreview {
         grab: gpui::Point<gpui::Pixels>,
         cx: &mut App,
     ) -> Self {
+        if dragged.shelf.is_none() {
+            ListDragStart::record(dragged, cx);
+        } else {
+            end_list_drag(cx);
+        }
         let preview = Self {
             grab,
             ..Self::new(dragged, cx)

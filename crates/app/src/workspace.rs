@@ -2931,6 +2931,9 @@ impl Workspace {
         if crate::spring::needs_settle(cx) {
             cx.defer(crate::spring::settle);
         }
+        if crate::explorer::list_drag_ended(cx) {
+            cx.defer(crate::explorer::end_list_drag);
+        }
         if !cx.has_active_drag() {
             // A favorite drag that ended with no drop (Esc, or the window losing the mouse): the
             // favorites go back the way they were.
