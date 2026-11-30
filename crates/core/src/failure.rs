@@ -42,6 +42,10 @@ pub enum FailReason {
     /// Something with the item's name appeared where it was going after Arke checked the names
     /// there, so it was left alone rather than replaced.
     NameTaken,
+    /// The destination can't keep some of the item's properties (alternate data streams, extended
+    /// attributes), as on a FAT or exFAT drive, so the copy engine left it out. File Explorer asks
+    /// whether to go on without them; Arke keeps the item back and asks too.
+    PropertiesLost,
     /// Anything else; the system message explains it.
     Other,
 }
@@ -116,6 +120,8 @@ pub const fn from_hresult(hr: i32) -> FailReason {
         0x8027_0025 | 0x8027_0026 => FailReason::Offline,
         // COPYENGINE_E_PATH_NOT_FOUND_SRC
         0x8027_0023 => FailReason::Gone,
+        // COPYENGINE_E_STREAM_LOSS, _EA_LOSS, _PROPERTY_LOSS
+        0x8027_002D | 0x8027_002E | 0x8027_002F => FailReason::PropertiesLost,
         _ => FailReason::Other,
     }
 }
@@ -193,6 +199,11 @@ mod tests {
         assert_eq!(hr(0x8027_0036), FailReason::NoRecycleBin);
         assert_eq!(hr(0x8027_0037), FailReason::NoRecycleBin);
         assert_eq!(hr(0x8027_0023), FailReason::Gone);
+        // What the destination can't keep (an exFAT drive): streams, extended attributes,
+        // properties.
+        assert_eq!(hr(0x8027_002D), FailReason::PropertiesLost);
+        assert_eq!(hr(0x8027_002E), FailReason::PropertiesLost);
+        assert_eq!(hr(0x8027_002F), FailReason::PropertiesLost);
         // E_FAIL and unknown copy engine codes.
         assert_eq!(hr(0x8000_4005), FailReason::Other);
         assert_eq!(hr(0x8027_0099), FailReason::Other);

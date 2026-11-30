@@ -1849,10 +1849,15 @@ fn run(
 /// ([`engine_settled`]) and are written over without asking (`FOF_NOCONFIRMATION`). Everything
 /// else gets a new name should its name be taken after all, in the moment between the sink's look
 /// and the write (`FOF_RENAMEONCOLLISION`), which is also how the engine names a copy beside
-/// itself, as File Explorer does ("a - Copy.txt"); other confirmations (properties that can't be
-/// copied, say) stay as Windows asks them.
+/// itself, as File Explorer does ("a - Copy.txt"). Other confirmations stay as Windows asks them;
+/// with Arke's progress there is no window to ask in (`FOF_NOERRORUI`), so an item whose
+/// properties the destination can't keep fails ([`FailReason::PropertiesLost`]) and Arke asks.
+/// Run again once the user agrees ([`SettledOp::drop_properties`]), it goes without them
+/// (`FOF_NOCONFIRMATION`).
+///
+/// [`FailReason::PropertiesLost`]: arke_core::failure::FailReason::PropertiesLost
 fn settled_flags(settled: &SettledOp) -> FILEOPERATION_FLAGS {
-    if settled.renames_on_collision() {
+    let flags = if settled.renames_on_collision() {
         FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR
     } else {
         debug_assert!(
@@ -1863,6 +1868,11 @@ fn settled_flags(settled: &SettledOp) -> FILEOPERATION_FLAGS {
             "only files to replace run without a question"
         );
         FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR
+    };
+    if settled.drop_properties {
+        flags | FOF_NOCONFIRMATION
+    } else {
+        flags
     }
 }
 
@@ -3243,7 +3253,7 @@ mod tests {
             assert!(has(flags, FOF_NOCONFIRMMKDIR), "{op:?}");
             assert!(!has(flags, FOF_NOCONFIRMATION), "{op:?}");
         }
-        let mut replacing = SettledOp::unchecked(copy);
+        let mut replacing = SettledOp::unchecked(copy.clone());
         replacing.items[0].landing = Landing::Replaces;
         let flags = settled_flags(&replacing);
         assert!(has(flags, FOF_NOCONFIRMATION));
@@ -3251,6 +3261,16 @@ mod tests {
             !has(flags, FOF_RENAMEONCOLLISION),
             "it would skip the replace"
         );
+        // Items run again without the properties the destination can't keep (#613): the engine
+        // goes on without them instead of failing, and still renames rather than replaces.
+        let dropping = SettledOp {
+            drop_properties: true,
+            ..SettledOp::unchecked(copy)
+        };
+        let flags = settled_flags(&dropping);
+        assert!(has(flags, FOF_NOCONFIRMATION));
+        assert!(has(flags, FOF_RENAMEONCOLLISION));
+        assert!(has(flags, FOF_NOCONFIRMMKDIR));
     }
 
     /// Runs a settled operation the way the app does, failing the test instead of hanging if

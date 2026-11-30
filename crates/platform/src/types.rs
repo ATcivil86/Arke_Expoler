@@ -520,6 +520,11 @@ pub struct SettledOp {
     /// Each is removed afterwards if nothing is left in it (an item skipped stays, and so does
     /// its folder), deepest first.
     pub emptied: Vec<PathBuf>,
+    /// Copy or move the items without the properties the destination can't keep (alternate data
+    /// streams, extended attributes), as File Explorer does once the user agrees. Set only to run
+    /// again the items that failed for that reason ([`FailReason::PropertiesLost`]), after the
+    /// user said so.
+    pub drop_properties: bool,
 }
 
 impl SettledOp {
@@ -530,6 +535,7 @@ impl SettledOp {
             items: Vec::new(),
             replaced: Vec::new(),
             emptied: Vec::new(),
+            drop_properties: false,
         }
     }
 
@@ -575,6 +581,7 @@ impl SettledOp {
             items,
             replaced: self.replaced.clone(),
             emptied: self.emptied.clone(),
+            drop_properties: self.drop_properties,
         }
     }
 

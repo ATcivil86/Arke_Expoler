@@ -64,6 +64,7 @@ mod preview_resave;
 mod preview_shelf;
 mod preview_text;
 mod properties_card;
+mod properties_lost;
 mod properties_window;
 mod quick_look;
 mod quiet_toasts;
@@ -291,6 +292,10 @@ struct FakeShell {
     elevated: Mutex<Vec<crate::shell::SettledOp>>,
     /// Copies and moves run as settled with the user (`Shell::file_op_settled`).
     settled: Mutex<Vec<crate::shell::SettledOp>>,
+    /// Items a copy or move leaves out because the destination can't keep some of their
+    /// properties (an exFAT drive, #613), unless it runs without them
+    /// (`SettledOp::drop_properties`).
+    lose_properties: Mutex<Vec<PathBuf>>,
     /// Copies and moves that reached `file_op_tracked` without being settled first: those are
     /// what Windows could have asked about. Arke itself never sends one.
     unsettled: Mutex<Vec<FileOp>>,
@@ -391,7 +396,43 @@ impl Shell for FakeShell {
             "file_op_settled called on the UI thread"
         );
         self.settled.lock().push(op.clone());
-        self.tracked(&op.op, owner, progress)
+        let losing = self.lose_properties.lock().clone();
+        let (lost, kept): (Vec<_>, Vec<_>) = op
+            .items
+            .iter()
+            .partition(|item| !op.drop_properties && losing.contains(&item.source));
+        if lost.is_empty() {
+            return self.tracked(&op.op, owner, progress);
+        }
+        // As the copy engine does: the rest goes, and those items are not made at all.
+        let (result, undo) = match &op.op {
+            FileOp::Copy { dest, .. } | FileOp::Move { dest, .. } if !kept.is_empty() => {
+                let sources = kept.iter().map(|item| item.source.clone()).collect();
+                let dest = dest.clone();
+                let rest = if op.is_move() {
+                    FileOp::Move { sources, dest }
+                } else {
+                    FileOp::Copy { sources, dest }
+                };
+                self.tracked(&rest, owner, progress)
+            }
+            _ => (Ok(OpOutcome::Done), None),
+        };
+        let failed = lost
+            .into_iter()
+            .map(|item| {
+                crate::shell::ItemFailure::new(
+                    item.source.clone(),
+                    FailReason::PropertiesLost,
+                    String::new(),
+                )
+            })
+            .collect();
+        let result = match result {
+            Ok(OpOutcome::Done) => Err(ShellError::Items { failed }),
+            other => other,
+        };
+        (result, undo)
     }
 
     fn can_elevate(&self, _: &[PathBuf]) -> bool {
