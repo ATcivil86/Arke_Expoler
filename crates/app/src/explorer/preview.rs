@@ -732,6 +732,7 @@ fn media_details_of(
 }
 
 /// Read and decode on a background thread.
+#[expect(clippy::too_many_lines, reason = "each kind of preview, in order")]
 fn load(
     fs: &dyn Fs,
     shell: &dyn Shell,
@@ -1067,6 +1068,7 @@ impl Explorer {
 
     /// Shows `entry` as loading and reads it in the background. A result of an earlier read (an
     /// older generation) is dropped when it arrives.
+    #[expect(clippy::too_many_lines, reason = "each kind of preview, in order")]
     fn start_preview(
         &mut self,
         path: PathBuf,

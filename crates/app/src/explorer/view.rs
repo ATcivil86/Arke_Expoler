@@ -3612,10 +3612,10 @@ pub(crate) fn listed_visual(
 /// it. `None` for an image drawn as an icon (see `plain_visual`), and on tiles smaller than
 /// large icons.
 fn video_badge(frame: &RenderImage, side: Pixels) -> Option<AnyElement> {
-    let size = frame.size(0);
-    let (w, h) = (size.width.0 as f32, size.height.0 as f32);
+    let frame_size = frame.size(0);
+    let (w, h) = (frame_size.width.0 as f32, frame_size.height.0 as f32);
     // Small and medium icons have no room for it beside the picture's own content.
-    if size.width.0 <= 64 || h <= 0. || side < theme::scaled_px(72.) {
+    if frame_size.width.0 <= 64 || h <= 0. || side < theme::scaled_px(72.) {
         return None;
     }
     let side_px = f32::from(side);

@@ -101,6 +101,7 @@ pub fn resource_icon(path: &Path, index: i32, px: u32) -> Option<Thumbnail> {
             side,
         )
     }
+    .ok()
     .ok()?;
     if large.is_invalid() {
         return None;

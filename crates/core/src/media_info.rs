@@ -25,7 +25,7 @@ impl MediaDetails {
         Self {
             width: known(width).filter(|_| height > 0),
             height: known(height).filter(|_| width > 0),
-            duration_ms: (duration_100ns > 0).then(|| duration_100ns / 10_000),
+            duration_ms: (duration_100ns > 0).then_some(duration_100ns / 10_000),
             bitrate: known(bitrate),
         }
     }

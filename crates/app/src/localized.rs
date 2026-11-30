@@ -305,6 +305,10 @@ mod tests {
         );
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "compared with what parsing returns"
+    )]
     fn spec(file: &str, index: i32) -> Option<IconSpec> {
         Some(IconSpec {
             file: file.to_owned(),
