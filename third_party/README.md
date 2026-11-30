@@ -346,5 +346,9 @@ The test platform, which only builds with the `test-support` feature:
 With them, tests read what a screen reader is given through `Window::debug_a11y_tree_json`
 (`crates/app/src/tests/a11y_tree.rs`, #322).
 
+- `src/gestures.rs` `advance_gesture_clock` (test support only) and `now`: the touch recognizer
+  reads its own clock, which a test can hold still and move by hand, so a flick's release velocity
+  and glide don't depend on how busy the machine is. Without a test moving it, it is the real time.
+
 The `examples`, `tests` and `benches` folders and their
 `Cargo.toml` entries are left out. Offered upstream; drop this copy once a gpui-pre has it.

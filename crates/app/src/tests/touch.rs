@@ -278,15 +278,19 @@ fn the_mouse_still_draws_a_marquee(cx: &mut TestAppContext) {
 }
 
 /// A flick glides on after the finger lifts, slowing down, until another touch stops it. GPUI's
-/// recognizer runs the glide on frames (`Window::on_next_frame`), by the clock.
+/// recognizer runs the glide on frames (`Window::on_next_frame`), by its own clock, which the
+/// test moves by hand: how fast the finger moved and how long each frame took don't depend on
+/// the machine.
 #[gpui::test]
 fn a_flick_glides_on_slowing_down_until_a_touch_stops_it(cx: &mut TestAppContext) {
     let (view, cx) = many_files(cx, 2000);
     let bounds = view.update(cx, |v, _| v.list_bounds_for_test());
     let start = point(bounds.left() + px(60.), bounds.bottom() - px(40.));
+    // From here on the recognizer's clock only moves when the test moves it.
+    gpui::advance_gesture_clock(Duration::ZERO);
     touch(cx, 1, TouchPhase::Started, start);
     for step in 1..=8 {
-        std::thread::sleep(Duration::from_millis(4));
+        gpui::advance_gesture_clock(Duration::from_millis(4));
         touch(
             cx,
             1,
@@ -299,17 +303,16 @@ fn a_flick_glides_on_slowing_down_until_a_touch_stops_it(cx: &mut TestAppContext
     assert!((last + 200.).abs() < 1., "while the finger is down: {last}");
 
     // Each frame glides by the time since the last; the speed drops from frame to frame.
-    let mut at = Instant::now();
+    const FRAME: Duration = Duration::from_millis(60);
     let mut speeds = Vec::new();
     for _ in 0..3 {
-        std::thread::sleep(Duration::from_millis(60));
-        let now = Instant::now();
+        gpui::advance_gesture_clock(FRAME);
         let callbacks = cx.update(gpui::Window::simulate_next_frame);
         cx.run_until_parked();
         assert!(callbacks > 0, "the glide asks for the next frame");
         let y = scroll_y(&view, cx);
-        speeds.push((last - y) / now.duration_since(at).as_secs_f32());
-        (last, at) = (y, now);
+        speeds.push((last - y) / FRAME.as_secs_f32());
+        last = y;
     }
     assert!(speeds[0] > 50., "it glides on: {speeds:?}");
     assert!(speeds[1] > 0., "{speeds:?}");
@@ -320,10 +323,10 @@ fn a_flick_glides_on_slowing_down_until_a_touch_stops_it(cx: &mut TestAppContext
     touch(cx, 2, TouchPhase::Started, catch);
     touch(cx, 2, TouchPhase::Ended, catch);
     let stopped = scroll_y(&view, cx);
-    std::thread::sleep(Duration::from_millis(30));
+    gpui::advance_gesture_clock(Duration::from_millis(30));
     cx.update(gpui::Window::simulate_next_frame);
     cx.run_until_parked();
-    std::thread::sleep(Duration::from_millis(30));
+    gpui::advance_gesture_clock(Duration::from_millis(30));
     cx.update(gpui::Window::simulate_next_frame);
     cx.run_until_parked();
     let y = scroll_y(&view, cx);
