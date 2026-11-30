@@ -67,7 +67,7 @@ Changing files:
 | Keys | Action |
 | --- | --- |
 | F2 | Rename (with several items selected, rename them all; Tab and Shift+Tab move between names) |
-| Delete | Move to the Recycle Bin |
+| Delete, Ctrl+D | Move to the Recycle Bin |
 | Shift+Delete | Delete permanently |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
 | Ctrl+Shift+C | Copy the path |
