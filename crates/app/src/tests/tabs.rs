@@ -495,6 +495,7 @@ fn the_workspace_name_comes_back_with_the_session(cx: &mut TestAppContext) {
         pinned: false,
         synced: false,
         home: false,
+        page: None,
     };
     cx.update(|cx| {
         WorkspaceStore::global(cx).update(cx, |s, cx| {
@@ -3296,6 +3297,7 @@ fn saved_workspaces_match_pinned_tabs_in_any_spelling(cx: &mut TestAppContext) {
         pinned,
         synced: false,
         home: false,
+        page: None,
     };
     let tabs = vec![tab(r"c:\work\", true), tab(r"C:\x", false)];
     cx.update(|_, cx| {
@@ -3415,6 +3417,7 @@ fn restored_pinned_tabs_are_locked(cx: &mut TestAppContext) {
         pinned,
         synced: false,
         home: false,
+        page: None,
     };
     let session = Session {
         workspace: None,
@@ -3698,6 +3701,7 @@ fn session_restore_brings_back_several_home_tabs(cx: &mut TestAppContext) {
         pinned: false,
         synced: false,
         home,
+        page: None,
     };
     let session = Session {
         workspace: None,
@@ -3735,5 +3739,80 @@ fn session_restore_brings_back_several_home_tabs(cx: &mut TestAppContext) {
             .map(|t| t.home)
             .collect();
         assert_eq!(saved, [true, true, false]);
+    });
+}
+
+/// #598: Settings and the Recycle Bin were tabs of their own: a restored session brings them back
+/// as page tabs in their place, and saves them again.
+#[gpui::test]
+fn session_restore_brings_back_settings_and_recycle_bin_tabs(cx: &mut TestAppContext) {
+    use crate::settings::{Session, SessionPage, SessionTab};
+    let fs = folders(&[r"C:\p", r"C:\q", r"C:\r"]);
+    arke_core::fs::mark_ui_thread();
+    rust_i18n::set_locale("en");
+    cx.executor().allow_parking();
+    let tab = |path: &str, page: Option<SessionPage>| SessionTab {
+        panes: vec![p(path)],
+        active_pane: 0,
+        ratio: 0.5,
+        pinned: false,
+        synced: false,
+        home: false,
+        page,
+    };
+    let session = Session {
+        workspace: None,
+        tabs: vec![
+            tab(r"C:\p", None),
+            tab(r"C:\p", Some(SessionPage::Settings)),
+            tab(r"C:\q", Some(SessionPage::Recycle)),
+            tab(r"C:\r", None),
+        ],
+        active: 1,
+    };
+    let services = Services {
+        fs,
+        shell: Arc::new(FakeShell::default()),
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let restore = session.clone();
+    let (ws, cx) = cx.add_window_view(move |window, cx| {
+        Workspace::new(
+            services,
+            p(r"C:\p"),
+            false,
+            Some(restore),
+            None,
+            Instant::now(),
+            window,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            ws.tab_titles_for_test(cx),
+            [
+                "p".to_owned(),
+                t!("settings.title").into_owned(),
+                t!("recycle.title").into_owned(),
+                "r".to_owned()
+            ]
+        );
+        let saved: Vec<Option<SessionPage>> = ws
+            .session_snapshot(cx)
+            .tabs
+            .iter()
+            .map(|t| t.page)
+            .collect();
+        assert_eq!(
+            saved,
+            [
+                None,
+                Some(SessionPage::Settings),
+                Some(SessionPage::Recycle),
+                None
+            ]
+        );
     });
 }

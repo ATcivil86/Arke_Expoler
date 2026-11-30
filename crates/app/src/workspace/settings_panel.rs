@@ -324,10 +324,6 @@ pub(super) fn set(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 }
 
 impl Workspace {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the page's whole state is made here, field by field"
-    )]
     pub(super) fn open_settings(
         &mut self,
         _: &OpenSettings,
@@ -341,6 +337,16 @@ impl Workspace {
         }
         // Open in a new tab as Files does, keeping the folder tab.
         self.open_page_tab(window, cx);
+        self.show_settings(window, cx);
+    }
+
+    /// Draws the Settings page over the active tab, which was opened for it (a new tab, or one the
+    /// last session had it in).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the page's whole state is made here, field by field"
+    )]
+    pub(super) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         LAST_TOGGLE.set(None);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);

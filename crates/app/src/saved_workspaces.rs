@@ -349,6 +349,7 @@ mod tests {
             pinned: false,
             synced: false,
             home: false,
+            page: None,
         }
     }
 

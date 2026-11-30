@@ -257,6 +257,17 @@ pub(crate) struct SessionTab {
     /// Home was shown over this tab's folder, so it comes back on Home (#98).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) home: bool,
+    /// Settings or the Recycle Bin was this tab's page, so the tab comes back as that page (#598).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) page: Option<SessionPage>,
+}
+
+/// A page other than Home that a saved tab was showing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SessionPage {
+    Settings,
+    Recycle,
 }
 
 const fn half() -> f32 {
@@ -1588,6 +1599,7 @@ impl Settings {
             if !tabs.iter().any(|t| t.panes == tab.panes) {
                 tabs.push(SessionTab {
                     home: false,
+                    page: None,
                     ..tab.clone()
                 });
             }
@@ -1867,6 +1879,7 @@ mod tests {
             pinned: false,
             synced: false,
             home: false,
+            page: None,
         };
         let window = |path: &str| SessionWindow {
             session: Session {
@@ -2064,6 +2077,7 @@ mod tests {
             pinned: false,
             synced: false,
             home: false,
+            page: None,
         });
         mine.session_windows.push(SessionWindow {
             session: mine.session.clone(),

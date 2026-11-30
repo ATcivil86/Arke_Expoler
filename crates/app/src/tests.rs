@@ -1924,6 +1924,7 @@ fn saved_tab(path: &str, home: bool) -> crate::settings::SessionTab {
         pinned: false,
         synced: false,
         home,
+        page: None,
     }
 }
 

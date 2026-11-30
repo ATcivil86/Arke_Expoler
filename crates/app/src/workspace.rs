@@ -915,6 +915,25 @@ impl Workspace {
                 self.active = tab_ix;
                 self.open_home_fresh(false, false, window, cx);
             }
+            // Settings and the Recycle Bin were tabs of their own: they come back as such, in
+            // their place (#598).
+            match saved.page {
+                Some(crate::settings::SessionPage::Settings) => {
+                    self.active = tab_ix;
+                    self.show_settings(window, cx);
+                }
+                Some(crate::settings::SessionPage::Recycle) => {
+                    self.active = tab_ix;
+                    self.show_recycle(true, window, cx);
+                    let view = self.active_view().clone();
+                    if view.update(cx, |e, _| {
+                        e.enter_page(arke_core::NavPage::RecycleBin, true)
+                    }) {
+                        self.note_navigation(view.entity_id(), cx);
+                    }
+                }
+                None => {}
+            }
         }
         ids
     }
