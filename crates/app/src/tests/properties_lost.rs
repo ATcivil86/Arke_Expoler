@@ -133,10 +133,11 @@ fn skipping_leaves_the_item_out_and_reports_it(cx: &mut TestAppContext) {
     view.update(cx, |v, _| {
         assert_eq!(v.confirm_title(), None);
         assert!(v.properties_ask.is_empty(), "not asked again");
-        let error = v.error.clone().expect("the skipped item's report");
-        assert!(
-            error.contains(&*t!("fail.properties_lost", name = "tagged.txt")),
-            "{error}"
+        // Skipped as asked: said by a notice, not reported as a failure.
+        assert_eq!(v.error, None);
+        assert_eq!(
+            v.notice.text.as_deref(),
+            Some(&*t!("ops.lossy_skipped_one", name = "tagged.txt"))
         );
     });
 }

@@ -6052,6 +6052,22 @@ confirm.no_bin_others_other:
   es: Los otros %{count} elementos van a la Papelera de reciclaje.
   pt-BR: Os outros %{count} itens vão para a Lixeira.
   ja: ほかの %{count} 個の項目はごみ箱に移動します。
+ops.lossy_skipped_one:
+  en: "Skipped “%{name}”: the destination can't keep its properties"
+  zh-TW: "已略過「%{name}」：目的地無法保留它的屬性"
+  zh-CN: "已跳过“%{name}”：目标位置无法保留它的属性"
+  de: "„%{name}“ übersprungen: Das Ziel kann seine Eigenschaften nicht behalten"
+  es: "Se omitió «%{name}»: el destino no puede conservar sus propiedades"
+  pt-BR: "“%{name}” ignorado: o destino não consegue manter as propriedades dele"
+  ja: "「%{name}」をスキップしました: 宛先ではプロパティを保持できません"
+ops.lossy_skipped_many:
+  en: "Skipped %{count} items: the destination can't keep their properties (%{names})"
+  zh-TW: "已略過 %{count} 個項目：目的地無法保留它們的屬性（%{names}）"
+  zh-CN: "已跳过 %{count} 个项目：目标位置无法保留它们的属性（%{names}）"
+  de: "%{count} Elemente übersprungen: Das Ziel kann ihre Eigenschaften nicht behalten (%{names})"
+  es: "Se omitieron %{count} elementos: el destino no puede conservar sus propiedades (%{names})"
+  pt-BR: "%{count} itens ignorados: o destino não consegue manter as propriedades deles (%{names})"
+  ja: "%{count} 個の項目をスキップしました: 宛先ではプロパティを保持できません（%{names}）"
 ops.virtual_none:
   en: "The program the files came from didn't hand them over"
   zh-TW: "拖曳來源的程式沒有交出檔案"

@@ -958,10 +958,8 @@ pub(crate) fn lossy_rerun(
 pub(crate) struct PropertiesAsk {
     /// What runs again without those properties if the user agrees ([`lossy_rerun`]).
     pub(crate) rerun: SettledOp,
-    /// Their failures, reported if the user skips them.
+    /// Their failures, named by a notice if the user skips them.
     pub(crate) failed: Vec<crate::shell::ItemFailure>,
-    /// The operation's verb (`op.*`), for that report.
-    pub(crate) verb: &'static str,
     /// The folder the operation's follow-up applies to.
     dest: Option<PathBuf>,
 }
@@ -2418,16 +2416,27 @@ impl Explorer {
 
     /// "Skip": the items kept back for properties the destination can't keep stay out, reported
     /// like any other item the operation couldn't do.
+    /// Skip: the items kept back are left out, as the user chose. Said by a notice, not reported as
+    /// a failure (the operation's other failures were reported when it finished).
     pub(super) fn skip_without_properties(
         &mut self,
-        verb: &'static str,
-        failed: Vec<crate::shell::ItemFailure>,
+        failed: &[crate::shell::ItemFailure],
         cx: &mut Context<Self>,
     ) {
-        if failed.is_empty() {
-            return;
-        }
-        self.show_op_failure(verb, &ShellError::Items { failed }, None, None, cx);
+        let names: Vec<String> = failed
+            .iter()
+            .map(|f| super::confirm::item_name(&f.path))
+            .collect();
+        let text = match names.as_slice() {
+            [] => return,
+            [one] => t!("ops.lossy_skipped_one", name = one.as_str()),
+            many => t!(
+                "ops.lossy_skipped_many",
+                count = arke_core::format::format_count(many.len()),
+                names = super::confirm::some_names(many)
+            ),
+        };
+        self.notice.text = Some(text.into_owned());
         cx.notify();
     }
 
@@ -2589,7 +2598,6 @@ impl Explorer {
                     self.properties_ask.push(PropertiesAsk {
                         rerun: *rerun,
                         failed: lost,
-                        verb,
                         dest: follow.dest.clone(),
                     });
                 }

@@ -254,36 +254,19 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        const NAMES: usize = 3;
         let names: Vec<String> = ask
             .rerun
             .items
             .iter()
-            .map(|item| {
-                item.source.file_name().map_or_else(
-                    || item.source.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                )
-            })
+            .map(|item| item_name(&item.source))
             .collect();
         let body = match names.as_slice() {
             [one] => t!("confirm.lossy_one", name = one.as_str()),
-            many => {
-                let mut shown = many
-                    .iter()
-                    .take(NAMES)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(&t!("ops.list_separator"));
-                if many.len() > NAMES {
-                    shown.push_str(&t!("fail.more_items", count = many.len() - NAMES));
-                }
-                t!(
-                    "confirm.lossy_many",
-                    count = arke_core::format::format_count(many.len()),
-                    names = shown
-                )
-            }
+            many => t!(
+                "confirm.lossy_many",
+                count = arke_core::format::format_count(many.len()),
+                names = some_names(many)
+            ),
         }
         .into_owned();
         let ok = if ask.rerun.is_move() {
@@ -450,9 +433,7 @@ impl Explorer {
     fn confirm_cancel(&mut self, _: &ConfirmCancel, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(mut confirm) = self.confirm_dialog.open.take() {
             let skipped = match &mut confirm.action {
-                ConfirmAction::DropProperties(ask) => {
-                    Some((ask.verb, std::mem::take(&mut ask.failed)))
-                }
+                ConfirmAction::DropProperties(ask) => Some(std::mem::take(&mut ask.failed)),
                 ConfirmAction::Op(..) | ConfirmAction::NoBin { .. } => None,
             };
             crate::motion::Leaving::start(
@@ -462,8 +443,8 @@ impl Explorer {
                 cx,
             );
             window.focus(&self.list_focus, cx);
-            if let Some((verb, failed)) = skipped {
-                self.skip_without_properties(verb, failed, cx);
+            if let Some(failed) = skipped {
+                self.skip_without_properties(&failed, cx);
             }
             cx.notify();
         }
@@ -681,6 +662,29 @@ pub(crate) fn extension_changed(old: &str, new: &str) -> bool {
             .map(|dot| name[dot + 1..].to_lowercase())
     };
     ext(old) != ext(new)
+}
+
+/// An item's name for a message: its file name, else the whole path.
+pub(super) fn item_name(path: &std::path::Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// The first few of `names` for a message, then "and N more".
+pub(super) fn some_names(names: &[String]) -> String {
+    const NAMES: usize = 3;
+    let mut shown = names
+        .iter()
+        .take(NAMES)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(&t!("ops.list_separator"));
+    if names.len() > NAMES {
+        shown.push_str(&t!("fail.more_items", count = names.len() - NAMES));
+    }
+    shown
 }
 
 #[cfg(test)]
