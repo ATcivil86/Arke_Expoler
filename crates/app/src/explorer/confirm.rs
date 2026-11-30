@@ -2,7 +2,8 @@
 //! extension changes. The name conflict dialog of copies and moves (`conflict_dialog.rs`) keeps
 //! its state here too, so either one open owns the keyboard.
 //!
-//! Covers the whole window like Quick Look. Enter confirms on the press and Space on the release
+//! Covers the whole window like Quick Look. Enter and Y confirm on the press, N cancels (the
+//! access keys of Explorer's dialogs) and Space confirms on the release
 //! (like a button in Windows), Esc or clicking outside cancels. The dialog owns the keyboard while
 //! it is open: nothing reaches the list behind it.
 //! Permanent delete always asks here, so the Windows copy engine never shows its own prompt.
@@ -29,6 +30,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", ConfirmOk, Some(CONTEXT)),
         KeyBinding::new("escape", ConfirmCancel, Some(CONTEXT)),
+        // The access keys of Explorer's Yes / No dialogs.
+        KeyBinding::new("y", ConfirmOk, Some(CONTEXT)),
+        KeyBinding::new("n", ConfirmCancel, Some(CONTEXT)),
     ]);
 }
 
