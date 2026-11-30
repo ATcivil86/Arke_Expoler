@@ -1040,6 +1040,12 @@ impl Explorer {
                         super::report_drop_target(&dir, e, cx);
                     }
                 })
+                .on_drag_move({
+                    let dir = dir.clone();
+                    move |e: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
+                        super::report_external_target(&dir, e, window, cx);
+                    }
+                })
                 .on_drop(move |dragged: &DraggedFiles, window, cx| {
                     drop_into(dragged, dir.clone(), window, cx);
                 })
@@ -3111,8 +3117,12 @@ fn accept_drops_into(
     let target = cx.entity();
     let external = here.clone();
     let hovered = here.clone();
+    let hovered_external = here.clone();
     d.on_drag_move(move |e: &gpui::DragMoveEvent<DraggedFiles>, _, cx| {
         super::report_drop_target(&hovered, e, cx);
+    })
+    .on_drag_move(move |e: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
+        super::report_external_target(&hovered_external, e, window, cx);
     })
     .on_drop(move |dragged: &DraggedFiles, window, cx| {
         drop_into(dragged, here.clone(), window, cx);

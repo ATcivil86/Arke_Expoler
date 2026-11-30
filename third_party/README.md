@@ -98,6 +98,18 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   is dispatched the app takes the data object with `take_dropped_data_object` to read the files
   (Arke's `platform/windows/virtual_drop.rs`). `CF_HDROP` still wins when a source offers both. A drag offering
   neither logs its formats, so a report says what the source offered.
+- `src/drop_effect.rs` (new) and `src/window.rs` `WindowsDragDropHandler` (`report_keys`,
+  `DragEnter`, `DragOver`, `DragLeave`, `Drop`): drags from other programs follow the keys held
+  and say what a drop would do. Upstream ignored the key state OLE passes and always answered
+  copy; the window's modifiers stayed as they were before the drag, since the source has the
+  keyboard while it drags, so Shift held while dragging from the desktop still copied (#609).
+  When the drag's keys change, a `ModifiersChanged` event goes to GPUI before the
+  `FileDropEvent`, so `Window::modifiers` is right while the drag and the drop are handled. The
+  app answers what the drop would do with `set_drop_effect` while it handles the drag move, and
+  that effect, if the source allows it (else the first it allows of copy, move and link), goes
+  back to OLE and the cursor; nothing said is a copy, as before. `drop_allows` tells the app what
+  the source allows while its drag is dispatched. The drop itself still reports a copy to the
+  source, since Arke moves the files itself and a source told "moved" may delete them.
 - `src/window.rs` `listed_paths`: a source that answers `QueryGetData` for `CF_HDROP` but refuses
   `GetData` with `DV_E_FORMATETC` while the drag passes over (WeChat hands it over only on the drop)
   is logged at debug level, not as an error (#482).

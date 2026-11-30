@@ -5,8 +5,11 @@
 //! Drop targets are folders, the other pane's list, breadcrumb segments, and sidebar entries.
 //! Files dragged in from Explorer or the desktop arrive as `ExternalPaths`.
 //!
-//! Same rules as Explorer: same volume moves, different volume copies; Ctrl forces copy and
-//! Shift forces move. The transfer itself runs through IFileOperation on a background thread.
+//! Same rules as Explorer: same volume moves, different volume copies; Ctrl forces copy, Shift
+//! forces move, and Ctrl+Shift makes shortcuts. The transfer itself runs through IFileOperation
+//! on a background thread. For files dragged in from another program, the keys come from the
+//! drag (that program has the keyboard meanwhile), the cursor shows what a drop would do
+//! ([`report_external_target`]), and what the program allows is kept to (#609).
 //!
 //! Dragging with the right button works like Explorer's: the drop asks whether to move, copy or
 //! create shortcuts. GPUI only starts drags for the left button, so once the right button has moved
@@ -435,6 +438,9 @@ impl DragPreview {
             Some(_) if modifiers.alt || cx.has_global::<RightDrag>() => {
                 (Icon::Menu, t!("dnd.will_ask").into_owned(), true)
             }
+            Some(_) if drop_links(modifiers) => {
+                (Icon::External, t!("dnd.menu_shortcut").into_owned(), true)
+            }
             Some(dest) => {
                 let name = dest.file_name().map_or_else(
                     || dest.display().to_string(),
@@ -506,8 +512,13 @@ pub(crate) fn drop_hover_for_test(cx: &App) -> bool {
     cx.has_global::<DropHover>()
 }
 
-/// Called by every visible drop target on each mouse move during a drag.
-pub(crate) fn report_drop_target(dest: &Path, e: &gpui::DragMoveEvent<DraggedFiles>, cx: &mut App) {
+/// Called by every visible drop target on each mouse move during a drag (from Arke, or from
+/// another program through [`report_external_target`]).
+pub(crate) fn report_drop_target<T: 'static>(
+    dest: &Path,
+    e: &gpui::DragMoveEvent<T>,
+    cx: &mut App,
+) {
     let pos = e.event.position;
     let hover = cx.default_global::<DropHover>();
     if hover.at != pos {
@@ -587,6 +598,73 @@ fn volume(path: &Path) -> Option<String> {
     }
 }
 
+/// Ctrl+Shift: the drop makes shortcuts to the files, as in File Explorer.
+pub(crate) const fn drop_links(modifiers: Modifiers) -> bool {
+    modifiers.control && modifiers.shift && !modifiers.alt
+}
+
+/// What a drop of files from another program does, by File Explorer's rules
+/// ([`drop_is_move`], [`drop_links`]), within what the program allows (a browser lets its files
+/// be copied only). `None` with Alt held: the drop asks.
+fn external_effect(
+    modifiers: Modifiers,
+    sources: &[PathBuf],
+    dest: &Path,
+) -> Option<crate::platform::DropEffect> {
+    use crate::platform::DropEffect;
+    if modifiers.alt {
+        return None;
+    }
+    let wanted = if drop_links(modifiers) {
+        DropEffect::Link
+    } else if drop_is_move(modifiers, sources, dest) {
+        DropEffect::Move
+    } else {
+        DropEffect::Copy
+    };
+    Some(if crate::platform::sys::drop_allows(wanted) {
+        wanted
+    } else {
+        DropEffect::Copy
+    })
+}
+
+/// Called by drop targets on each move of a drag from another program: names the target, as
+/// [`report_drop_target`] does, and shows on the cursor what a drop on the target under it would
+/// do (#609). The keys come from the drag itself; Windows reports them to the window before the
+/// move.
+pub(crate) fn report_external_target(
+    dest: &Path,
+    e: &gpui::DragMoveEvent<ExternalPaths>,
+    window: &Window,
+    cx: &mut App,
+) {
+    report_drop_target(dest, e, cx);
+    let Some(target) = cx
+        .try_global::<DropHover>()
+        .and_then(|h| h.dest.as_ref())
+        .map(|(p, _)| p.clone())
+    else {
+        return;
+    };
+    let paths = e.drag(cx).paths();
+    let effect = if crate::platform::sys::is_virtual_drop(paths) {
+        // Read from the source and written here: always a copy.
+        Some(crate::platform::DropEffect::Copy)
+    } else if !useful_drop(paths, &target) {
+        None
+    } else {
+        let modifiers = window.modifiers();
+        // With Alt the drop asks; the cursor shows what it offers first.
+        let shown = Modifiers {
+            alt: false,
+            ..modifiers
+        };
+        external_effect(shown, paths, &target)
+    };
+    crate::platform::sys::show_drop_effect(effect);
+}
+
 /// Whether a drop moves or copies, following Explorer's rules.
 pub(crate) fn drop_is_move(modifiers: Modifiers, sources: &[PathBuf], dest: &Path) -> bool {
     if modifiers.control {
@@ -648,6 +726,12 @@ pub(crate) fn drop_into(dragged: &DraggedFiles, dest: PathBuf, window: &mut Wind
     if window.modifiers().alt || right {
         let at = window.mouse_position();
         source.update(cx, |e, cx| e.open_drop_menu(paths, dest, at, window, cx));
+        return;
+    }
+    if drop_links(window.modifiers()) {
+        if useful_drop(&paths, &dest) {
+            source.update(cx, |e, cx| e.create_shortcuts(paths, dest, cx));
+        }
         return;
     }
     let is_move = dragged.moves(window.modifiers(), &paths, &dest);
@@ -832,15 +916,32 @@ pub(crate) fn drop_external_into(
         drop_virtual_into(dest, target, cx);
         return;
     }
+    // The keys held as the button was released; Windows reports them to the window before the
+    // drop, since the program the files come from has the keyboard while they are dragged (#609).
+    let modifiers = window.modifiers();
+    log::info!(
+        "drop {} items from another program into {} (Alt {}, Ctrl {}, Shift {})",
+        paths.paths().len(),
+        dest.display(),
+        modifiers.alt,
+        modifiers.control,
+        modifiers.shift,
+    );
     // Files a source extracted to the temp folder for this drop are gone once it returns.
     let (paths, held) = hold_temp_drop(paths.paths().to_vec());
-    if window.modifiers().alt {
+    let Some(effect) = external_effect(modifiers, &paths, &dest) else {
         let at = window.mouse_position();
         target.update(cx, |e, cx| e.open_drop_menu(paths, dest, at, window, cx));
         return;
+    };
+    if effect == crate::platform::DropEffect::Link && !held {
+        if useful_drop(&paths, &dest) {
+            target.update(cx, |e, cx| e.create_shortcuts(paths, dest, cx));
+        }
+        return;
     }
     // Held files are Arke's own copies: moved from where they are held.
-    let is_move = held || drop_is_move(window.modifiers(), &paths, &dest);
+    let is_move = held || effect == crate::platform::DropEffect::Move;
     target.update(cx, |e, cx| e.transfer_paths(paths, dest, is_move, cx));
 }
 
@@ -1032,5 +1133,18 @@ mod tests {
         // Ctrl always copies, Shift always moves.
         assert!(!drop_is_move(mods(true, false), &src, Path::new(r"C:\b")));
         assert!(drop_is_move(mods(false, true), &src, Path::new(r"D:\b")));
+    }
+
+    #[test]
+    fn ctrl_shift_makes_shortcuts() {
+        assert!(drop_links(mods(true, true)));
+        assert!(!drop_links(mods(true, false)));
+        assert!(!drop_links(mods(false, true)));
+        // Alt asks instead.
+        let alt = Modifiers {
+            alt: true,
+            ..mods(true, true)
+        };
+        assert!(!drop_links(alt));
     }
 }
