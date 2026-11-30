@@ -235,6 +235,7 @@ fn each_pane_keeps_its_own_filter(cx: &mut TestAppContext) {
     );
     let tag = bounds(cx, "path-filter-tag").center();
     press(cx, tag);
+    settle(cx);
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0);
     assert!(searching(cx, &left));
     assert!(

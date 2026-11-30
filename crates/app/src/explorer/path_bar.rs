@@ -1497,10 +1497,13 @@ fn path_tag_element(label: String, filter: bool, cx: &mut Context<Explorer>) -> 
     }
     tag.cursor_pointer()
         .a11y_button(t!("filter.chip_tip"))
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+        // The press is the tag's: the bar around it would start editing the path.
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
             cx.stop_propagation();
             cx.emit(ExplorerEvent::Activated);
-            this.focus_filter_input(window, cx);
+            // After the workspace has handled the activation, which focuses the pane's list.
+            cx.defer_in(window, |this, window, cx| this.focus_filter_input(window, cx));
         }))
         .child(
             div()
