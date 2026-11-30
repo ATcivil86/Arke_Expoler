@@ -617,7 +617,24 @@ impl WindowsWindow {
                 rect.right - rect.left,
                 rect.bottom - rect.top,
             ),
-            None => (CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT),
+            // A window is made on the monitor it is meant for, so it starts with that monitor's
+            // DPI. Made at `CW_USEDEFAULT` it would start on the primary monitor and, moved by
+            // `SetWindowPlacement` to one with another scale, take `WM_DPICHANGED`'s suggested
+            // rectangle on top of the size already converted for that monitor: scaled twice.
+            None => {
+                let bounds = if display.check_given_bounds(params.bounds) {
+                    params.bounds
+                } else {
+                    display.default_bounds()
+                };
+                let bounds = bounds.to_device_pixels(display.scale_factor());
+                (
+                    bounds.origin.x.0,
+                    bounds.origin.y.0,
+                    bounds.size.width.0,
+                    bounds.size.height.0,
+                )
+            }
         };
         let owner = popup.map(|(owner, _)| owner).or(parent_hwnd);
         let class_name = window_class_for(&params.kind);
