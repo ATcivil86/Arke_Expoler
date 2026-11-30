@@ -2,7 +2,7 @@
 //! The page itself is in `home.rs`; this handles open/close, the top bar, and yielding on navigation.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, svg,
+    AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
 use std::sync::Arc;
@@ -430,6 +430,17 @@ impl Workspace {
         Some(self.home_here()?.view.read(cx).favorites_for_test())
     }
 
+    /// Home's favorite card `path` during a drag: whether it is the one lifted, and where it
+    /// slides in from (`None` while closed).
+    #[cfg(test)]
+    pub(crate) fn home_card_drag_for_test(
+        &self,
+        path: &std::path::Path,
+        cx: &App,
+    ) -> Option<(bool, Option<(f32, f32)>)> {
+        Some(self.home_here()?.view.read(cx).card_drag_for_test(path))
+    }
+
     /// The card under Home's keyboard cursor (`None` while closed or with no ring and nothing
     /// picked).
     #[cfg(test)]
@@ -454,6 +465,15 @@ impl Workspace {
             return None;
         }
         let open = self.home_open();
+        // Lined up with the first row beside it, under the title row both share (#574): the tab
+        // strip with tabs on top, the pane's row of buttons with tabs in the sidebar. Centered
+        // on that row, so its text sits on the same line as the tabs' or the path bar's.
+        let beside = if Self::horizontal_tabs(cx) {
+            theme::h_bar()
+        } else {
+            theme::h_ctx()
+        };
+        let lead = ((beside - theme::h_row_side()) / 2.).max(px(0.));
         let row = div()
             .id("open-home")
             .debug_selector(|| "open-home".to_owned())
@@ -461,6 +481,7 @@ impl Workspace {
             .relative()
             .flex_none()
             .h(theme::h_row_side())
+            .mt(lead)
             .mx(theme::s_8())
             .mb(theme::s_4())
             .pl(theme::s_8())

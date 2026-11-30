@@ -592,6 +592,8 @@ static DARK_GRAY: AtomicBool = AtomicBool::new(false);
 static MICA: AtomicBool = AtomicBool::new(false);
 /// The backdrop is Acrylic rather than Mica (only counts while [`MICA`] is on).
 static ACRYLIC: AtomicBool = AtomicBool::new(false);
+/// The frame (sidebar, top bar) takes the paper's color, as the file list (#576).
+static FRAME_PAPER: AtomicBool = AtomicBool::new(false);
 /// Bumped on every mode or accent change. Each window remembers the version it drew and repaints fully on mismatch.
 static LOOK: AtomicU32 = AtomicU32::new(0);
 
@@ -944,7 +946,11 @@ pub fn mode_preview(dark: bool, gray: bool) -> ModePreview {
     let stored = |value: u32| (value != NO_ACCENT).then(|| hex(value));
     let tinted = |value: u32| stored(value).filter(|_| in_use);
     ModePreview {
-        frame: tinted(TINT[slot].load(Ordering::Relaxed)).unwrap_or(palette.ground),
+        frame: if frame_is_paper() {
+            palette.surface
+        } else {
+            tinted(TINT[slot].load(Ordering::Relaxed)).unwrap_or(palette.ground)
+        },
         paper: tinted(PAPER_TINT[slot].load(Ordering::Relaxed)).unwrap_or(palette.surface),
         ink: alpha(palette.ink, palette.a_muted),
         ink_faint: alpha(palette.ink, palette.a_disabled),
@@ -968,6 +974,23 @@ fn tint_like(color: Rgba, base: Rgba, max_chroma: f32) -> Rgba {
 fn paper_tint(which: usize) -> Option<Rgba> {
     let value = PAPER_TINT[which + usize::from(is_dark())].load(Ordering::Relaxed);
     (value != NO_ACCENT).then(|| hex(value))
+}
+
+/// Draws the frame (sidebar, top bar) in the paper's color, like the file list: its white in
+/// the light theme, its dark in the dark one, instead of a frame of its own (#576). Under a
+/// translucent material it is the paper's layer, so the material shows through as much as it
+/// does under the list. Returns whether it changed.
+pub fn set_frame_paper(on: bool) -> bool {
+    let changed = FRAME_PAPER.swap(on, Ordering::Relaxed) != on;
+    if changed {
+        LOOK.fetch_add(1, Ordering::Relaxed);
+    }
+    changed
+}
+
+/// Whether the frame is drawn in the paper's color ([`set_frame_paper`]).
+pub fn frame_is_paper() -> bool {
+    FRAME_PAPER.load(Ordering::Relaxed)
 }
 
 /// Window ground, tinted when a background tint is set.
@@ -1055,6 +1078,9 @@ fn mix(base: Rgba, other: Rgba, t: f32) -> Rgba {
 /// Frame the sidebar and top bar are drawn on. Nearly transparent under Mica, with a slight scrim
 /// so text stays readable on bright wallpapers.
 pub fn frame() -> Rgba {
+    if frame_is_paper() {
+        return paper();
+    }
     let base = mix(ground(), signal(), p().frame_tint);
     if !mica() {
         return base;
@@ -1075,7 +1101,21 @@ pub fn frame() -> Rgba {
 /// The frame's color without Mica's transparency, for what is drawn over the content (the
 /// collapsed sidebar opened on hover), which must hide what is under it.
 pub fn frame_solid() -> Rgba {
+    if frame_is_paper() {
+        return surface();
+    }
     mix(ground(), signal(), p().frame_tint)
+}
+
+/// The highlight of the current place in the sidebar (a favorite tile, the active tab): the
+/// paper, as if the list showed through, or the neutral selection when the frame is the paper
+/// already and the paper wouldn't show on it.
+pub fn here_fill() -> Rgba {
+    if frame_is_paper() {
+        selection()
+    } else {
+        paper()
+    }
 }
 
 /// Paper (list, preview): a translucent layer over the material under Mica (like WinUI's Layer), solid surface otherwise.

@@ -1446,7 +1446,7 @@ impl Workspace {
                 Icon::Theme,
                 t!("settings.tint"),
                 t!("settings.tint_desc"),
-                look_summary(theme::tint_preview(tint_color(s)), tint_label(s.tint)),
+                look_summary(tint_swatch(s), tint_label(s.tint)),
                 page.expanded.contains("tint"),
                 tint_body(s, &page.radios[2], keys(&page.radios[2])),
                 cx,
@@ -3490,6 +3490,7 @@ fn tint_label(tint: Tint) -> String {
     match tint {
         Tint::None => t!("tint.none").into_owned(),
         Tint::Accent => t!("tint.accent").into_owned(),
+        Tint::Paper => t!("tint.paper").into_owned(),
         Tint::Color(color) => color_label(color),
     }
 }
@@ -3497,9 +3498,18 @@ fn tint_label(tint: Tint) -> String {
 /// Configured background tint color (`None` is neutral gray).
 fn tint_color(s: &Settings) -> Option<u32> {
     match s.tint {
-        Tint::None => None,
+        Tint::None | Tint::Paper => None,
         Tint::Accent => Some(accent_color(s.accent)),
         Tint::Color(color) => Some(color),
+    }
+}
+
+/// The frame's color the background tint gives, for its summary.
+fn tint_swatch(s: &Settings) -> gpui::Rgba {
+    if s.tint == Tint::Paper {
+        theme::paper_preview(None)
+    } else {
+        theme::tint_preview(tint_color(s))
     }
 }
 
@@ -3620,6 +3630,12 @@ fn tint_body(s: &Settings, focus: &FocusHandle, held: Held) -> AnyElement {
             t!("tint.accent").into_owned(),
             Tint::Accent,
             surfaces(Some(accent_color(s.accent))),
+        ),
+        // The sidebar and top bar as the file list, for whoever reads best on it (#576).
+        (
+            t!("tint.paper").into_owned(),
+            Tint::Paper,
+            (theme::paper_preview(None), theme::paper_preview(None)),
         ),
     ];
     options.extend(theme::ACCENT_PRESETS.iter().map(|&(name, color)| {

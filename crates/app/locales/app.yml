@@ -1356,6 +1356,14 @@ tint.accent:
   es: Igual que el énfasis
   pt-BR: Combinar com o destaque
   ja: アクセントに合わせる
+tint.paper:
+  en: Like the file list
+  zh-TW: 與檔案清單相同
+  zh-CN: 与文件列表相同
+  de: Wie die Dateiliste
+  es: Igual que la lista de archivos
+  pt-BR: Igual à lista de arquivos
+  ja: ファイル一覧と同じ
 settings.theme_gray:
   en: Dark gray
   zh-TW: 深灰
