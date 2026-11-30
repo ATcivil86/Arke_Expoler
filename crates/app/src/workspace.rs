@@ -1097,7 +1097,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Pane {
         let services = self.services.clone();
-        let view = cx.new(|cx| Explorer::new(services, path, bench, started_at, window, cx));
+        // The sidebar and Home draw the active tab's places: a new tab starts with the ones
+        // already known, not an empty list that shows for the frames until its own load ends
+        // (#588).
+        let known = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.panes.get(tab.active_pane))
+            .map(|pane| Arc::clone(&pane.view.read(cx).places));
+        let view = cx.new(|cx| {
+            let mut explorer = Explorer::new(services, path, bench, started_at, window, cx);
+            if let Some(known) = known {
+                explorer.places = known;
+            }
+            explorer
+        });
         let events = cx.subscribe_in(&view, window, Self::on_explorer_event);
         // Tab titles and the sidebar follow the current folder.
         let observe = cx.observe(&view, |_, _, cx| cx.notify());
