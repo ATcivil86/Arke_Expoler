@@ -269,7 +269,7 @@ fn update_shortcut(
     process_flags: &dyn Fn(&str) -> bool,
 ) -> windows::core::Result<bool> {
     use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ,
+        CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ, STGM_READWRITE,
     };
     use windows::Win32::UI::Shell::ShellLink;
     use windows::core::Interface as _;
@@ -284,6 +284,10 @@ fn update_shortcut(
     if !target_of(&link).is_some_and(|target| starts_exe(&target, exe)) {
         return Ok(false);
     }
+    // Arke's: loaded again to write, since a shortcut loaded to read keeps its properties
+    // read-only (setting the ID failed with STG_E_ACCESSDENIED).
+    // SAFETY: as above.
+    unsafe { file.Load(PCWSTR(path_w.as_ptr()), STGM_READWRITE) }?;
     let store: IPropertyStore = link.cast()?;
     let key = PKEY_AppUserModel_ID;
     // SAFETY: a COM call on the link's property store; key outlives it.
