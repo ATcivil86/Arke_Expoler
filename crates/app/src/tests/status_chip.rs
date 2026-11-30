@@ -97,7 +97,8 @@ fn a_selection_adds_its_count_and_size(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("status-chip-selection").is_some());
     // Both files: their sizes add up.
     view.update(cx, |v, cx| {
-        v.selection.select_name(Arc::from("b.txt"));
+        v.selection
+            .select_names([Arc::from("a.txt"), Arc::from("b.txt")]);
         cx.notify();
     });
     settle(cx);
