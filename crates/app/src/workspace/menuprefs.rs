@@ -6,7 +6,7 @@
 //! Stores stable keys in `Settings::menu_hidden` and `Settings::menu_order` (`menu_order.rs`);
 //! `explorer/menu.rs` applies them.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, DragMoveEvent, Entity, Focusable, Pixels, SharedString,
@@ -18,6 +18,7 @@ use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::menu_order::{self, Slot};
+use crate::reorder::Reorder;
 use crate::settings::{Settings, SettingsStore};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, UiFont as _};
@@ -214,9 +215,14 @@ fn toggle(key: &'static str) -> impl Fn(&mut Settings) + 'static {
     }
 }
 
+/// A row of the lists that reorder by drag: whether it is a pinned command, and its key (an
+/// entry's key, or a pinned command's pin key).
+type RowKey = (bool, SharedString);
+
 thread_local! {
-    /// The row being dragged: an entry's key, or a pinned command's pin key.
-    static DRAGGING: RefCell<Option<SharedString>> = const { RefCell::new(None) };
+    /// The drag to reorder the entries or the pinned commands, as the favorites tiles do
+    /// (`arke_ui::reorder`): the row taken leaves its place empty, the others slide.
+    static REORDER: Reorder<RowKey> = Reorder::default();
     /// How wide the list's rows were drawn, for the row that follows the pointer.
     static ROW_W: Cell<f32> = const { Cell::new(320.) };
 }
@@ -270,15 +276,13 @@ impl Render for MenuRowPreview {
 }
 
 /// `row` dragged as `drag`: it takes the place of the rows of its list it is dragged over, saved
-/// as it goes, so the preview follows. While dragged, its place in the list is dimmed. A grip in
-/// the row's left padding shows on hover, so the rows read as draggable.
-fn draggable(
-    row: gpui::Stateful<gpui::Div>,
-    drag: DraggedMenuRow,
-    cx: &App,
-) -> gpui::Stateful<gpui::Div> {
+/// as it goes, so the preview follows; the other rows slide to their places and its own stays
+/// empty while a copy follows the pointer, as with the favorites tiles (`arke_ui::reorder`). A
+/// grip in the row's left padding shows on hover, so the rows read as draggable.
+fn draggable(row: gpui::Stateful<gpui::Div>, drag: DraggedMenuRow) -> AnyElement {
     let (key, pinned) = (drag.key.clone(), drag.pinned);
-    let lifted = cx.has_active_drag() && DRAGGING.with_borrow(|d| d.as_deref() == Some(&*key));
+    let row_key: RowKey = (pinned, key.clone());
+    let lifted = REORDER.with(|r| r.is_lifted(&row_key));
     let group = SharedString::from(format!("menu-drag-{}-{key}", u8::from(pinned)));
     let grip = div()
         .absolute()
@@ -299,13 +303,9 @@ fn draggable(
             d.invisible()
                 .group_hover(group.clone(), gpui::Styled::visible)
         });
-    row.relative()
-        .group(group)
-        .child(grip)
-        .cursor_grab()
-        .when(lifted, |d| d.opacity(0.4))
+    let row = crate::reorder::draggable(row.relative().group(group).child(grip), lifted)
         .on_drag(drag, |row, _, _, cx| {
-            DRAGGING.with_borrow_mut(|d| *d = Some(row.key.clone()));
+            REORDER.with(|r| r.lift((row.pinned, row.key.clone())));
             let width = px(ROW_W.get());
             cx.new(|_| MenuRowPreview {
                 row: row.clone(),
@@ -314,7 +314,8 @@ fn draggable(
         })
         .on_drag_move(move |e: &DragMoveEvent<DraggedMenuRow>, _, cx| {
             reorder(&key, pinned, e, cx);
-        })
+        });
+    REORDER.with(|r| r.item(row_key, row.into_any_element()))
 }
 
 /// The dragged row is over row `key` of the list: it takes that row's place, once the pointer is
@@ -342,6 +343,8 @@ fn reorder(key: &SharedString, pinned: bool, e: &DragMoveEvent<DraggedMenuRow>, 
         if !past(from, to) {
             return;
         }
+        // The rows that move slide from where they are.
+        REORDER.with(Reorder::moving);
         SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(
                 |s| {
@@ -364,6 +367,7 @@ fn reorder(key: &SharedString, pinned: bool, e: &DragMoveEvent<DraggedMenuRow>, 
         if !past(from, to) {
             return;
         }
+        REORDER.with(Reorder::moving);
         let order = menu_order::stored(&menu_order::moved(&order, from, to));
         SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(|s| s.menu_order = order, cx);
@@ -371,7 +375,7 @@ fn reorder(key: &SharedString, pinned: bool, e: &DragMoveEvent<DraggedMenuRow>, 
     }
 }
 
-fn pref_row(ix: usize, pref: &'static MenuPref, s: &Settings, cx: &App) -> AnyElement {
+fn pref_row(ix: usize, pref: &'static MenuPref, s: &Settings) -> AnyElement {
     let on = pref.switch_id.is_none() || !hidden(s, pref.key);
     let row = div()
         .id(SharedString::from(format!("menu-row-{}", pref.key)))
@@ -428,7 +432,7 @@ fn pref_row(ix: usize, pref: &'static MenuPref, s: &Settings, cx: &App) -> AnyEl
         icon: pref.icon,
         label: label(pref).into(),
     };
-    draggable(row, drag, cx).into_any_element()
+    draggable(row, drag)
 }
 
 /// "Reset": every entry on again, in the built-in order; shown only when something changed.
@@ -469,12 +473,13 @@ pub(super) fn menu_section(
     window: &Window,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
-    let app: &App = cx;
+    // Before the rows: a drag that ended puts its row back.
+    REORDER.with(|r| r.frame(cx.has_active_drag()));
     let rows: Vec<AnyElement> = menu_order::resolve(&s.menu_order)
         .into_iter()
         .filter_map(pref)
         .enumerate()
-        .map(|(ix, pref)| pref_row(ix, pref, s, app))
+        .map(|(ix, pref)| pref_row(ix, pref, s))
         .collect();
     let list = div()
         .relative()
@@ -511,7 +516,7 @@ pub(super) fn menu_section(
         .child(preview_menu(s));
     let changed = !s.menu_hidden.is_empty() || !s.menu_order.is_empty();
     let reset = changed.then(reset_button);
-    let pinned = pinned_card(s, cx);
+    let pinned = pinned_card(s);
     vec![
         div()
             .flex()
@@ -541,7 +546,7 @@ pub(super) fn menu_section(
 
 /// Windows commands pinned to the main menu, each removable, dragged to reorder them. Pinning
 /// happens via the pin button under "More options".
-fn pinned_card(s: &Settings, cx: &App) -> AnyElement {
+fn pinned_card(s: &Settings) -> AnyElement {
     let rows: Vec<AnyElement> = s
         .menu_pinned
         .iter()
@@ -586,9 +591,7 @@ fn pinned_card(s: &Settings, cx: &App) -> AnyElement {
                     .debug_selector(move || selector)
                     .child(row),
                 drag,
-                cx,
             )
-            .into_any_element()
         })
         .collect();
     let rows = if rows.is_empty() {

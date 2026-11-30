@@ -695,14 +695,9 @@ impl Explorer {
         current: Choice,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        div()
-            .flex()
+        crate::controls::segmented_track()
             .flex_none()
             .items_center()
-            .gap(theme::s_2())
-            .p(theme::s_2())
-            .rounded(theme::r_8())
-            .bg(theme::segment_track())
             .children(Choice::ALL.into_iter().enumerate().map(|(k, choice)| {
                 let active = choice == current;
                 let enabled = conflict.allows(choice);
@@ -717,21 +712,17 @@ impl Explorer {
                     .px(theme::s_8())
                     .flex()
                     .items_center()
-                    .rounded(theme::r_4())
                     .text_size(theme::fs_12())
                     .whitespace_nowrap()
-                    .when(active, |d| {
-                        d.bg(theme::segment_thumb())
-                            .shadow(theme::elev_thumb())
-                            .text_color(theme::text())
+                    .when(active || enabled, |d| {
+                        crate::controls::segment(d, active, theme::text_subtle())
                     })
                     .when(!active && enabled, |d| {
-                        d.text_color(theme::text_subtle())
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme::wash()))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        d.cursor_pointer().on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
                                 this.choose_conflict(ix, choice, cx);
-                            }))
+                            },
+                        ))
                     })
                     .when(!enabled, |d| d.text_color(theme::text_disabled()))
                     .child(label)

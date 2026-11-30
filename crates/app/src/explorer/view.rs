@@ -339,17 +339,12 @@ impl Explorer {
 
     /// Details, Icons and Columns, with the view options flyout's chevron at the end.
     fn render_view_switcher(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        // The shared segmented control, as the search scope strip: a recessed track with the
+        // current view raised in it.
+        crate::controls::segmented_track()
             .debug_selector(|| "view-switcher".to_owned())
-            .flex()
             .flex_none()
             .items_center()
-            .gap(theme::s_2())
-            .p(theme::s_2())
-            .rounded(theme::r_8())
-            // Same segmented style as the search scope strip: a recessed track with the current
-            // view as a raised pill.
-            .bg(theme::segment_track())
             .child(segment(
                 "view-details",
                 Icon::ViewList,
@@ -3196,12 +3191,8 @@ fn segment(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(theme::r_4())
         .cursor_pointer()
-        .when(active, |d| {
-            d.bg(theme::segment_thumb()).shadow(theme::elev_thumb())
-        })
-        .when(!active, |d| d.hover(|s| s.bg(theme::wash())))
+        .map(|d| crate::controls::segment(d, active, theme::text_subtle()))
         .toolbar_button(id, on_click)
         .child(
             svg()

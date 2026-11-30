@@ -45,7 +45,9 @@
 mod plural;
 
 // The design system and widgets live in arke-ui; they keep their paths here (`crate::theme`).
-use arke_ui::{a11y, keynav, motion, popup, scrollbar, slider, splitter, text_input, theme};
+use arke_ui::{
+    a11y, controls, keynav, motion, popup, reorder, scrollbar, slider, splitter, text_input, theme,
+};
 
 mod api;
 mod archive_password;

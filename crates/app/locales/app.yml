@@ -2405,13 +2405,13 @@ update.route_desc:
   pt-BR: Só para atualizações. Vazio usa o GitHub diretamente
   ja: 更新にだけ使います。空欄なら GitHub に直接接続します
 update.route_placeholder:
-  en: "https://mirror.example.com/ or 127.0.0.1:7890"
-  zh-TW: "https://mirror.example.com/ 或 127.0.0.1:7890"
-  zh-CN: "https://mirror.example.com/ 或 127.0.0.1:7890"
-  de: "https://mirror.example.com/ oder 127.0.0.1:7890"
-  es: "https://mirror.example.com/ o 127.0.0.1:7890"
-  pt-BR: "https://mirror.example.com/ ou 127.0.0.1:7890"
-  ja: "https://mirror.example.com/ または 127.0.0.1:7890"
+  en: "https://mirror/ or host:port"
+  zh-TW: "https://鏡像/ 或 主機:埠"
+  zh-CN: "https://镜像/ 或 主机:端口"
+  de: "https://mirror/ oder Host:Port"
+  es: "https://espejo/ o host:puerto"
+  pt-BR: "https://espelho/ ou host:porta"
+  ja: "https://ミラー/ または ホスト:ポート"
 update.route_not_https:
   en: "Use an https:// address, or a proxy as host:port"
   zh-TW: "請用 https:// 開頭的網址，或「主機:埠」格式的代理"

@@ -1063,7 +1063,6 @@ impl Explorer {
             .items_center()
             .justify_center()
             .gap(theme::s_6())
-            .rounded(theme::r_4())
             .border_1()
             .border_color(if at {
                 theme::signal_line()
@@ -1073,17 +1072,9 @@ impl Explorer {
             .cursor_pointer()
             .text_size(theme::fs_12())
             .whitespace_nowrap()
-            // Same segmented style as the view switcher: raised pill on a recessed track.
-            .when(on, |d| {
-                d.bg(theme::segment_thumb())
-                    .shadow(theme::elev_thumb())
-                    .text_color(theme::text())
-                    .font_weight(theme::FW_STRONG)
-            })
-            .when(!on, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-            })
+            // The shared segmented control: a rounded raised segment inset in the track.
+            .map(|d| crate::controls::segment(d, on, theme::text_muted()))
+            .when(on, |d| d.font_weight(theme::FW_STRONG))
             .child(
                 svg()
                     .path(scope.icon().path())
@@ -1188,14 +1179,9 @@ impl Explorer {
                     .gap(theme::s_8())
                     .child(panel_heading(t!("scope.section"), None))
                     .child(
-                        div()
+                        crate::controls::segmented_track()
                             .id("scope-group")
                             .a11y(gpui::Role::RadioGroup, t!("scope.section"))
-                            .p(theme::s_2())
-                            .flex()
-                            .gap(theme::s_2())
-                            .rounded(theme::r_8())
-                            .bg(theme::segment_track())
                             .children(segments),
                     )
                     .child(status),
