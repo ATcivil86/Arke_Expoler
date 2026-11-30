@@ -87,11 +87,17 @@ struct Labels {
     placeholder: SharedString,
 }
 
+/// Reads a page's scope label and placeholder, for [`SearchBox`].
+type LabelsOf = Box<dyn Fn(&App) -> Option<Labels>>;
+
+/// Each item's fields to match, one row per item.
+type FieldRows = Arc<[Box<[String]>]>;
+
 /// A page's search box: magnifier, text, × while it holds text, and the scope it works on. It
 /// looks like the folder's and reads what it says from its page through [`FilterPage`].
 pub(crate) struct SearchBox {
     input: Entity<TextInput>,
-    labels: Box<dyn Fn(&App) -> Option<Labels>>,
+    labels: LabelsOf,
     /// The placeholder given to the text box last: it's only set again when the page's changes
     /// (another language).
     placeholder: SharedString,
@@ -335,7 +341,7 @@ impl Render for SearchBox {
 /// A page's search box in its title row, as wide as the folder's at rest.
 pub(crate) fn title_slot(search: Entity<SearchBox>) -> AnyElement {
     div()
-        .flex_shrink()
+        .flex_shrink(1.)
         .w(gpui::relative(REST_SHARE))
         // A narrow window squeezes it before the title and the window buttons.
         .min_w(theme::h_ctl() * 3.)
@@ -378,7 +384,7 @@ pub(crate) struct ItemFilter {
     /// The query the rows shown were matched with.
     shown_for: String,
     /// The items' fields, with the revision they were given at.
-    rows: Option<(u64, Arc<[Box<[String]>]>)>,
+    rows: Option<(u64, FieldRows)>,
     task: Option<Task<()>>,
 }
 
@@ -434,7 +440,7 @@ impl ItemFilter {
         let rows = if let Some(rows) = cached {
             rows
         } else {
-            let rows: Arc<[Box<[String]>]> = page.filter_rows().into();
+            let rows: FieldRows = page.filter_rows().into();
             page.item_filter().rows = Some((revision, Arc::clone(&rows)));
             rows
         };

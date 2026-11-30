@@ -41,7 +41,7 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
-    ws.update_in(cx, |ws, window, cx| ws.open_recycle_for_test(window, cx));
+    ws.update_in(cx, crate::workspace::Workspace::open_recycle_for_test);
     let page = ws
         .update(cx, |ws, _| ws.recycle_for_test())
         .expect("page should be open");
@@ -125,7 +125,7 @@ fn a_long_recycle_bin_filters_in_the_background(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
-    ws.update_in(cx, |ws, window, cx| ws.open_recycle_for_test(window, cx));
+    ws.update_in(cx, crate::workspace::Workspace::open_recycle_for_test);
     let page = ws.update(cx, |ws, _| ws.recycle_for_test()).unwrap();
     wait_page(cx, &page, "items not listed", |p, _| {
         p.items_for_test().len() == count
@@ -155,7 +155,7 @@ fn ctrl_f_on_home_searches_this_pc(cx: &mut TestAppContext) {
 
     for new_tab in [false, true] {
         ws.update_in(cx, |ws, window, cx| {
-            ws.open_home_for_test(new_tab, window, cx)
+            ws.open_home_for_test(new_tab, window, cx);
         });
         cx.run_until_parked();
         let tabs = ws.update(cx, |ws, _| ws.tab_views().count());
@@ -253,7 +253,7 @@ fn search_results_name_the_search_in_the_tab_and_path_bar(cx: &mut TestAppContex
     cx.simulate_keystrokes("ctrl-shift-f");
     cx.simulate_input("alpha");
     cx.run_until_parked();
-    assert_eq!(titles(cx), [in_t.clone()]);
+    assert_eq!(titles(cx), std::slice::from_ref(&in_t));
     assert_eq!(
         ws.update(cx, |ws, cx| ws.window_title(cx)),
         format!("{in_t} - Arke")
@@ -431,7 +431,7 @@ fn a_page_of_its_own_plugs_into_the_search_box(cx: &mut TestAppContext) {
     let names = |cx: &mut VisualTestContext| page.update(cx, |p, _| p.shown_names());
     let search = page.update(cx, |p, _| p.search_box()).unwrap();
     page.update_in(cx, |p, window, cx| {
-        p.search.update(cx, |b, cx| b.focus(window, cx))
+        p.search.update(cx, |b, cx| b.focus(window, cx));
     });
     cx.run_until_parked();
     assert_eq!(
@@ -452,7 +452,7 @@ fn a_page_of_its_own_plugs_into_the_search_box(cx: &mut TestAppContext) {
 
     // Esc in the box: emptied, every item back, the keyboard on the page.
     page.update_in(cx, |p, window, cx| {
-        p.search.update(cx, |b, cx| b.focus(window, cx))
+        p.search.update(cx, |b, cx| b.focus(window, cx));
     });
     cx.run_until_parked();
     cx.simulate_keystrokes("escape");
@@ -471,7 +471,7 @@ fn a_page_of_its_own_filters_long_lists_in_the_background(cx: &mut TestAppContex
         .collect();
     let (page, cx) = fake_page_window(cx, items);
     page.update_in(cx, |p, window, cx| {
-        p.search.update(cx, |b, cx| b.focus(window, cx))
+        p.search.update(cx, |b, cx| b.focus(window, cx));
     });
     cx.run_until_parked();
     cx.simulate_input("x_03999");

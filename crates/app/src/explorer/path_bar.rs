@@ -1437,7 +1437,7 @@ fn search_tag(label: String) -> AnyElement {
     div()
         .debug_selector(|| "path-search-tag".to_owned())
         .flex()
-        .flex_shrink()
+        .flex_shrink(1.)
         .min_w_0()
         .items_center()
         .gap(theme::s_4())
