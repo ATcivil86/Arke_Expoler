@@ -1059,6 +1059,11 @@ impl PlatformWindow for WindowsWindow {
                 // DWMSBT_TABBEDWINDOW => MicaAlt
                 dwm_set_window_composition_attribute(hwnd, 4);
             }
+            // Arke: DWMSBT_TRANSIENTWINDOW => Acrylic. Like Mica, Windows shows it opaque while
+            // the window is inactive.
+            WindowBackgroundAppearance::AcrylicBackdrop => {
+                dwm_set_window_composition_attribute(hwnd, 3);
+            }
         }
     }
 

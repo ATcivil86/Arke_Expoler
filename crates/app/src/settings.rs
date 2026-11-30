@@ -214,13 +214,16 @@ pub(crate) enum DarkShade {
     Gray,
 }
 
-/// Window background material. Mica needs Windows 11; everything else is solid.
+/// Window background material. Mica, Mica Alt and Acrylic need Windows 11; everything else is
+/// solid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Material {
     #[default]
     Mica,
     MicaAlt,
+    /// The desktop and the windows behind, blurred (`DWMSBT_TRANSIENTWINDOW`).
+    Acrylic,
     Solid,
 }
 
@@ -2336,6 +2339,18 @@ mod tests {
             (look.tint, look.material),
             (Tint::Accent, Material::MicaAlt)
         );
+        let acrylic = Settings {
+            material: Material::Acrylic,
+            ..Settings::default()
+        };
+        save(&path, &acrylic).unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains(r#""material": "acrylic""#),
+            "saved under its snake_case name"
+        );
+        assert_eq!(load(&path).unwrap().material, Material::Acrylic);
         std::fs::write(&path, br##"{"tint":"#102030"}"##).unwrap();
         assert_eq!(load(&path).unwrap().tint, Tint::Color(0x10_2030));
         assert_eq!(Accent::parse_hex("#0af"), Some(0x00aaff));

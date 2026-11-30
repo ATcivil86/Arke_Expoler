@@ -1410,6 +1410,7 @@ impl Workspace {
                     &[
                         (Material::Mica, t!("material.mica")),
                         (Material::MicaAlt, t!("material.mica_alt")),
+                        (Material::Acrylic, t!("material.acrylic")),
                         (Material::Solid, t!("material.solid")),
                     ],
                     s.material,
