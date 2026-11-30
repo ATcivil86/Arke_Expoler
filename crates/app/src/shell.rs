@@ -214,6 +214,7 @@ pub(crate) fn failure_text(failure: &ItemFailure) -> String {
         FailReason::DiskFull => t!("fail.disk_full", name = name),
         FailReason::Offline => t!("fail.offline", name = name),
         FailReason::NameTaken => t!("fail.name_taken", name = name),
+        FailReason::PropertiesLost => t!("fail.properties_lost", name = name),
         FailReason::DriveGone => {
             t!("error.path", path = name, error = t!("fail.drive_gone"))
         }
@@ -391,6 +392,7 @@ fn failures_summary_text(summary: &FailureSummary) -> String {
         FailReason::DiskFull => t!("fail.why_disk_full").into_owned(),
         FailReason::Offline => t!("fail.why_offline").into_owned(),
         FailReason::NameTaken => t!("fail.why_name_taken").into_owned(),
+        FailReason::PropertiesLost => t!("fail.why_properties_lost").into_owned(),
         FailReason::Gone => t!("fail.why_gone").into_owned(),
         FailReason::DriveGone => t!("fail.drive_gone").into_owned(),
         FailReason::Other if summary.detail.is_empty() => t!("fail.why_other").into_owned(),

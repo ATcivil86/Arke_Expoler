@@ -401,6 +401,7 @@ pub(crate) fn settle(scan: &Scan, choices: &[Choice]) -> Option<SettledOp> {
         items: settling.items,
         replaced: settling.replaced,
         emptied: settling.emptied,
+        drop_properties: false,
     })
 }
 

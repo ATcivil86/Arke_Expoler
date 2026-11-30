@@ -886,6 +886,9 @@ pub(crate) struct Explorer {
     /// Items a recycle left because they are too big for the Recycle Bin, waiting to be asked
     /// about (the dialog needs a Window; asked during render, once no other dialog is open).
     pub(crate) too_big_ask: Option<(Vec<PathBuf>, ops::OpFollowUp)>,
+    /// Items copies and moves kept back because the destination can't keep some of their
+    /// properties, waiting to be asked about, one operation at a time (asked like `too_big_ask`).
+    pub(crate) properties_ask: Vec<ops::PropertiesAsk>,
     /// Subfolder sizes, computed in the background.
     folder_sizes: sizes::FolderSizes,
     /// The selection's totals, kept until the list or the selection changes
@@ -1185,6 +1188,7 @@ impl Explorer {
             quick_look: preview::QuickLook::default(),
             confirm_dialog: confirm::ConfirmDialog::new(),
             too_big_ask: None,
+            properties_ask: Vec::new(),
             folder_sizes: sizes::FolderSizes::default(),
             sel_totals: selection_totals::TotalsCache::default(),
             preview: None,

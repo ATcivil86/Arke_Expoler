@@ -1,6 +1,7 @@
-//! Confirmation dialogs: before recycling (when enabled), before deleting permanently and on
-//! extension changes. The name conflict dialog of copies and moves (`conflict_dialog.rs`) keeps
-//! its state here too, so either one open owns the keyboard.
+//! Confirmation dialogs: before recycling (when enabled), before deleting permanently, on
+//! extension changes, and about items a copy or move kept back because the destination can't
+//! keep some of their properties. The name conflict dialog of copies and moves
+//! (`conflict_dialog.rs`) keeps its state here too, so either one open owns the keyboard.
 //!
 //! Covers the whole window like Quick Look. Enter and Y confirm on the press, N cancels (the
 //! access keys of Explorer's dialogs) and Space confirms on the release
@@ -17,7 +18,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::Explorer;
-use super::ops::OpFollowUp;
+use super::ops::{OpFollowUp, PropertiesAsk};
 use crate::a11y::A11yExt as _;
 use crate::shell::FileOp;
 use crate::theme::{self, UiFont as _};
@@ -47,6 +48,21 @@ pub(crate) enum ConfirmAction {
         purge: Vec<PathBuf>,
         follow: OpFollowUp,
     },
+    /// Copy or move again, without the properties the destination can't keep, the items kept
+    /// back for them; cancelling skips them (#613).
+    DropProperties(Box<PropertiesAsk>),
+}
+
+impl ConfirmAction {
+    /// What the button that doesn't confirm says: Skip for items left out, Cancel otherwise.
+    fn cancel_label(&self) -> SharedString {
+        match self {
+            Self::DropProperties(_) => t!("conflict.skip"),
+            Self::Op(..) | Self::NoBin { .. } => t!("confirm.cancel"),
+        }
+        .into_owned()
+        .into()
+    }
 }
 
 /// Why items to recycle would be deleted permanently instead.
@@ -217,6 +233,76 @@ impl Explorer {
         self.ask_no_recycle_bin(Vec::new(), purge, NoBinWhy::TooBig, follow, window, cx);
     }
 
+    /// Asks about the items copies and moves kept back because the destination can't keep some of
+    /// their properties (`properties_ask`), one operation at a time. Called during render, since
+    /// the dialog takes focus, and only once no other dialog is open.
+    pub(super) fn poll_properties_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm_dialog.is_open() || self.properties_ask.is_empty() {
+            return;
+        }
+        let ask = self.properties_ask.remove(0);
+        self.ask_drop_properties(ask, window, cx);
+    }
+
+    /// Like File Explorer's question about properties that can't be copied: the destination (an
+    /// exFAT drive, say) can't keep some of these items' properties, so they were left out.
+    /// Asked once for the operation, naming the items like a failure report does; the confirm
+    /// button copies or moves them without those properties, Skip leaves them out.
+    fn ask_drop_properties(
+        &mut self,
+        ask: PropertiesAsk,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const NAMES: usize = 3;
+        let names: Vec<String> = ask
+            .rerun
+            .items
+            .iter()
+            .map(|item| {
+                item.source.file_name().map_or_else(
+                    || item.source.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        let body = match names.as_slice() {
+            [one] => t!("confirm.lossy_one", name = one.as_str()),
+            many => {
+                let mut shown = many
+                    .iter()
+                    .take(NAMES)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(&t!("ops.list_separator"));
+                if many.len() > NAMES {
+                    shown.push_str(&t!("fail.more_items", count = many.len() - NAMES));
+                }
+                t!(
+                    "confirm.lossy_many",
+                    count = arke_core::format::format_count(many.len()),
+                    names = shown
+                )
+            }
+        }
+        .into_owned();
+        let ok = if ask.rerun.is_move() {
+            t!("confirm.lossy_move")
+        } else {
+            t!("confirm.lossy_copy")
+        }
+        .into_owned();
+        self.ask(
+            t!("confirm.lossy_title").into_owned(),
+            body,
+            ok,
+            false,
+            ConfirmAction::DropProperties(Box::new(ask)),
+            window,
+            cx,
+        );
+    }
+
     /// Ask once before recycling (when "Confirm before deleting" is on).
     pub(super) fn ask_recycle(
         &mut self,
@@ -306,6 +392,7 @@ impl Explorer {
                     cx,
                 );
             }
+            ConfirmAction::DropProperties(ask) => self.run_without_properties(*ask, cx),
         }
         cx.notify();
     }
@@ -358,9 +445,16 @@ impl Explorer {
     }
 
     /// Cancel (Esc, the button, clicking outside): the dialog fades out. Confirming closes it at
-    /// once, since the operation starts right away.
+    /// once, since the operation starts right away. Items kept back for properties the
+    /// destination can't keep are skipped, and reported as such.
     fn confirm_cancel(&mut self, _: &ConfirmCancel, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(confirm) = self.confirm_dialog.open.take() {
+        if let Some(mut confirm) = self.confirm_dialog.open.take() {
+            let skipped = match &mut confirm.action {
+                ConfirmAction::DropProperties(ask) => {
+                    Some((ask.verb, std::mem::take(&mut ask.failed)))
+                }
+                ConfirmAction::Op(..) | ConfirmAction::NoBin { .. } => None,
+            };
             crate::motion::Leaving::start(
                 self,
                 confirm,
@@ -368,6 +462,9 @@ impl Explorer {
                 cx,
             );
             window.focus(&self.list_focus, cx);
+            if let Some((verb, failed)) = skipped {
+                self.skip_without_properties(verb, failed, cx);
+            }
             cx.notify();
         }
     }
@@ -388,6 +485,12 @@ impl Explorer {
             .open
             .as_ref()
             .map(|c| c.body.to_string())
+    }
+
+    /// The open confirmation's confirm button (tests).
+    #[cfg(test)]
+    pub(crate) fn confirm_ok_label(&self) -> Option<String> {
+        self.confirm_dialog.open.as_ref().map(|c| c.ok.to_string())
     }
 
     pub(super) fn render_confirm(
@@ -491,7 +594,7 @@ impl Explorer {
                                     .child(
                                         dialog_button(
                                             "confirm-cancel",
-                                            t!("confirm.cancel").into_owned().into(),
+                                            confirm.action.cancel_label(),
                                             false,
                                             false,
                                         )
