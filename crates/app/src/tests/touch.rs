@@ -283,6 +283,7 @@ fn the_mouse_still_draws_a_marquee(cx: &mut TestAppContext) {
 /// the machine.
 #[gpui::test]
 fn a_flick_glides_on_slowing_down_until_a_touch_stops_it(cx: &mut TestAppContext) {
+    const FRAME: Duration = Duration::from_millis(60);
     let (view, cx) = many_files(cx, 2000);
     let bounds = view.update(cx, |v, _| v.list_bounds_for_test());
     let start = point(bounds.left() + px(60.), bounds.bottom() - px(40.));
@@ -303,7 +304,6 @@ fn a_flick_glides_on_slowing_down_until_a_touch_stops_it(cx: &mut TestAppContext
     assert!((last + 200.).abs() < 1., "while the finger is down: {last}");
 
     // Each frame glides by the time since the last; the speed drops from frame to frame.
-    const FRAME: Duration = Duration::from_millis(60);
     let mut speeds = Vec::new();
     for _ in 0..3 {
         gpui::advance_gesture_clock(FRAME);
