@@ -152,6 +152,7 @@ fn worker<K: Clone + Eq + Hash>(shared: &Shared<K>) {
             loop {
                 if state.shutdown {
                     state.workers -= 1;
+                    drop(state);
                     return;
                 }
                 if let Some(key) = state.queue.pop_front() {
@@ -171,6 +172,7 @@ fn worker<K: Clone + Eq + Hash>(shared: &Shared<K>) {
                 // Nothing came: end. Work queued just as the wait ran out is taken first.
                 if waited.timed_out() && state.queue.is_empty() {
                     state.workers -= 1;
+                    drop(state);
                     return;
                 }
             }
