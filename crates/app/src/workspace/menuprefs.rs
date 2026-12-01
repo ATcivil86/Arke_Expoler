@@ -47,8 +47,9 @@ pub(crate) struct MenuPref {
     /// The switch's element id; `None` for basic entries, which are always shown.
     switch_id: Option<&'static str>,
     icon: Icon,
-    /// Name and description locale keys.
-    label: &'static str,
+    /// Locale keys of the menu's own labels for this entry, joined with " / " when one row covers
+    /// several rows of the menu (#655): the list reads as the menu does.
+    label: &'static [&'static str],
     note: Option<&'static str>,
 }
 
@@ -58,140 +59,140 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
         key: "open",
         switch_id: None,
         icon: Icon::Open,
-        label: "menu.open",
+        label: &["menu.open"],
         note: None,
     },
     MenuPref {
         key: "new_tab",
         switch_id: Some("menu-pref-new_tab"),
         icon: Icon::TabOpen,
-        label: "menu.open_in_new_tab",
+        label: &["menu.open_in_new_tab"],
         note: Some("menupref.folders"),
     },
     MenuPref {
         key: "new",
         switch_id: None,
         icon: Icon::Plus,
-        label: "menu.new",
+        label: &["menu.new"],
         note: None,
     },
     MenuPref {
         key: "view",
         switch_id: Some("menu-pref-view"),
         icon: Icon::ViewList,
-        label: "menupref.view",
+        label: &["menu.view", "settings.sort_by", "menu.refresh"],
         note: Some("menupref.blank"),
     },
     MenuPref {
         key: "search_folder",
         switch_id: Some("menu-pref-search_folder"),
         icon: Icon::Search,
-        label: "menu.search_in_folder",
+        label: &["menu.search_in_folder"],
         note: Some("menupref.folders"),
     },
     MenuPref {
         key: "pin",
         switch_id: Some("menu-pref-pin"),
         icon: Icon::Pin,
-        label: "menupref.pin",
+        label: &["sidebar.add_favorite", "sidebar.remove_favorite"],
         note: None,
     },
     MenuPref {
         key: "terminal",
         switch_id: Some("menu-pref-terminal"),
         icon: Icon::Terminal,
-        label: "menu.open_terminal",
+        label: &["menu.open_terminal"],
         note: None,
     },
     MenuPref {
         key: "archive",
         switch_id: Some("menu-pref-archive"),
         icon: Icon::Zip,
-        label: "menupref.archive",
+        label: &["menu.compress", "menu.extract_here"],
         note: None,
     },
     MenuPref {
         key: "set_background",
         switch_id: Some("menu-pref-set_background"),
         icon: Icon::Image,
-        label: "menu.set_background",
+        label: &["menu.set_background"],
         note: Some("menupref.images"),
     },
     MenuPref {
         key: "import_settings",
         switch_id: Some("menu-pref-import_settings"),
         icon: Icon::Settings,
-        label: "menu.import_settings",
+        label: &["menu.import_settings"],
         note: Some("menupref.json"),
     },
     MenuPref {
         key: "move_new_folder",
         switch_id: Some("menu-pref-move_new_folder"),
         icon: Icon::FolderPlus,
-        label: "menu.move_to_new_folder",
+        label: &["menu.move_to_new_folder"],
         note: None,
     },
     MenuPref {
         key: "new_window",
         switch_id: Some("menu-pref-new_window"),
         icon: Icon::External,
-        label: "menu.open_new_window",
+        label: &["menu.open_new_window"],
         note: Some("menupref.folders"),
     },
     MenuPref {
         key: "open_with",
         switch_id: Some("menu-pref-open_with"),
         icon: Icon::OpenWith,
-        label: "menupref.open_with",
+        label: &["menu.choose_app"],
         note: None,
     },
     MenuPref {
         key: "shelf",
         switch_id: Some("menu-pref-shelf"),
         icon: Icon::Shelf,
-        label: "menu.add_to_shelf",
+        label: &["menu.add_to_shelf"],
         note: None,
     },
     MenuPref {
         key: "cloud",
         switch_id: Some("menu-pref-cloud"),
         icon: Icon::Cloud,
-        label: "menupref.cloud",
+        label: &["menu.keep_on_device", "menu.free_up_space"],
         note: Some("menupref.cloud_note"),
     },
     MenuPref {
         key: "copy_path",
         switch_id: Some("menu-pref-copy_path"),
         icon: Icon::CopyPath,
-        label: "menu.copy_path",
+        label: &["menu.copy_path"],
         note: None,
     },
     MenuPref {
         key: "relative_path",
         switch_id: Some("menu-pref-relative_path"),
         icon: Icon::CopyPath,
-        label: "menu.copy_relative_path",
+        label: &["menu.copy_relative_path"],
         note: Some("menupref.tree"),
     },
     MenuPref {
         key: "reveal",
         switch_id: Some("menu-pref-reveal"),
         icon: Icon::Explorer,
-        label: "menu.reveal_in_explorer",
+        label: &["menu.reveal_in_explorer"],
         note: None,
     },
     MenuPref {
         key: "properties",
         switch_id: Some("menu-pref-properties"),
         icon: Icon::Info,
-        label: "menu.properties",
+        label: &["menu.properties"],
         note: None,
     },
     MenuPref {
         key: "more_options",
         switch_id: Some("menu-pref-more_options"),
         icon: Icon::Menu,
-        label: "menu.more_options",
+        label: &["menu.more_options"],
         note: Some("menupref.more_note"),
     },
 ];
@@ -741,8 +742,26 @@ impl Workspace {
     }
 }
 
+/// One label of the real menu, as it reads there (the archive's name is an example one).
+fn menu_label(key: &str, locale: &str) -> String {
+    if key == "menu.compress" {
+        t!("menu.compress", name = "Photos.zip", locale = locale).into_owned()
+    } else {
+        t!(key, locale = locale).into_owned()
+    }
+}
+
+/// The entry's name in the list: the menu's own words (#655).
+fn label_in(pref: &MenuPref, locale: &str) -> String {
+    pref.label
+        .iter()
+        .map(|key| menu_label(key, locale))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
 fn label(pref: &MenuPref) -> String {
-    t!(pref.label).into_owned()
+    label_in(pref, &rust_i18n::locale())
 }
 
 /// A row of the preview (`None` in a list of them is a separator).
@@ -772,7 +791,7 @@ fn preview_rows(s: &Settings) -> Vec<Option<PreviewRow>> {
         .into_iter()
         .next()
         .map_or_else(
-            || t!("menupref.open_with").into_owned(),
+            || t!("menu.choose_app").into_owned(),
             |app| t!("menu.open_with", name = app.name.as_str()).into_owned(),
         );
     let row = |key: &'static str, icon: Icon, label: &str| {
@@ -959,6 +978,44 @@ fn preview_actions() -> AnyElement {
 #[cfg(test)]
 mod tests {
     use crate::menu_order::{CORE, DEFAULT};
+
+    /// Every language in the locale file.
+    const LOCALES: [&str; 7] = ["en", "zh-TW", "zh-CN", "de", "es", "pt-BR", "ja"];
+
+    /// Each row of the list is made of labels the real menu builds with the same keys, so the
+    /// list and the menu can't drift apart (#655), and reads as them in every language.
+    #[test]
+    fn rows_are_named_as_the_menu_names_them() {
+        let menu = include_str!("../explorer/menu.rs");
+        for pref in super::MENU_PREFS {
+            assert!(!pref.label.is_empty(), "{}", pref.key);
+            for key in pref.label {
+                assert!(
+                    menu.contains(&format!("t!(\"{key}\"")),
+                    "{}: the menu has no row named {key}",
+                    pref.key
+                );
+            }
+            for locale in LOCALES {
+                let parts: Vec<String> = pref
+                    .label
+                    .iter()
+                    .map(|key| super::menu_label(key, locale))
+                    .collect();
+                assert_eq!(
+                    super::label_in(pref, locale),
+                    parts.join(" / "),
+                    "{} in {locale}",
+                    pref.key
+                );
+                assert!(
+                    parts.iter().all(|p| !p.is_empty() && !p.starts_with("menu.")),
+                    "{} in {locale}: {parts:?}",
+                    pref.key
+                );
+            }
+        }
+    }
 
     /// The list has a row for every entry the order knows, in the built-in order; basic entries
     /// have no switch.
