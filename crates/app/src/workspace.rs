@@ -3462,8 +3462,8 @@ impl Workspace {
                 let pinned = self.tabs[ix].pinned;
                 div()
                     .when(pinned, |d| d.w(crate::theme::scaled_px(132.)).flex_none())
-                    // All shrink alike, sharing the strip, down to their icon and the start of the
-                    // title; past that the strip scrolls.
+                    // Down to a width that keeps the titles apart (#533); past that the strip
+                    // scrolls.
                     .when(!pinned, |d| {
                         d.w(crate::theme::scaled_px(200.))
                             .min_w(crate::theme::scaled_px(tabstrip::TAB_MIN_W))
