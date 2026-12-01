@@ -120,7 +120,10 @@ enum HostRequest {
     /// Ejecting an optical drive with the shell's `eject` verb on its root (a mounted image can't
     /// be released from a standard user's process otherwise). The host retires after it, as
     /// after a command.
-    Eject { id: u64, root: PathBuf },
+    Eject {
+        id: u64,
+        root: PathBuf,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -163,6 +166,14 @@ pub(crate) fn run() {
         true,
         LINGER,
     );
+}
+
+/// The reply to request `id` from what the platform call returned.
+fn host_reply(id: u64, result: Result<Reply, crate::shell::PlatformError>) -> HostReply {
+    HostReply {
+        id,
+        result: result.map_err(|e| ShellError::from(e).to_string()),
+    }
 }
 
 /// Serves requests until input ends, then returns: right away if no command ran here,
@@ -237,23 +248,14 @@ where
                     allowed,
                 } => {
                     invoked = true;
-                    HostReply {
-                        id,
-                        result: crate::platform::sys::drop_marshaled_on_folder(
-                            data, folder, keys, allowed,
-                        )
-                        .map(|()| Reply::Dropped)
-                        .map_err(|e| ShellError::from(e).to_string()),
-                    }
+                    let dropped =
+                        crate::platform::sys::drop_marshaled_on_folder(data, folder, keys, allowed);
+                    host_reply(id, dropped.map(|()| Reply::Dropped))
                 }
                 HostRequest::Eject { id, root } => {
                     invoked = true;
-                    HostReply {
-                        id,
-                        result: crate::platform::sys::eject_with_shell_verb(root)
-                            .map(|()| Reply::Ejected)
-                            .map_err(|e| ShellError::from(e).to_string()),
-                    }
+                    let ejected = crate::platform::sys::eject_with_shell_verb(root);
+                    host_reply(id, ejected.map(|()| Reply::Ejected))
                 }
                 HostRequest::Handlers { .. }
                 | HostRequest::QueryHandler { .. }
