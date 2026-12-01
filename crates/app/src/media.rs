@@ -1,6 +1,8 @@
 //! Thumbnail and system icon cache, one per app, shared by all tabs and windows.
 //!
-//! - Thumbnails: 3 background threads read via `Fs::read` and decode with `arke_core::thumbs`.
+//! - Thumbnails: up to 3 background threads read via `Fs::read` and decode with
+//!   `arke_core::thumbs` (a loader's threads start with work and end after a while without any,
+//!   `arke_core::loader`).
 //!   Each result is also kept compressed ([`arke_core::thumb_cache`]) in memory and on disk, so
 //!   seeing it again costs a 0.1–0.2 ms decode instead of reading the original.
 //! - Design files (PSD, PSB, AI) get the thumbnail they carry, on the same threads
