@@ -731,5 +731,13 @@ fn the_duplicate_tab_command_opens_this_folder_beside_the_tab(cx: &mut TestAppCo
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
+    // The new tab lists its folder on a background thread: wait for it before reading its path.
+    let tab = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(
+        cx,
+        &tab,
+        "the new tab lists the folder",
+        loaded(r"C:\a\sub"),
+    );
     assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a\sub"));
 }
