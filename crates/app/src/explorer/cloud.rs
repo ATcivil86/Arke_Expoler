@@ -34,6 +34,11 @@ use crate::shell::{CloudScan, Shell};
 
 /// Shortest time between two reads of the same folder while it keeps changing.
 const RESCAN_GAP: Duration = Duration::from_millis(500);
+/// How often the items found uploading are read again (#619). The sync client's last change
+/// notice can come just before an item reads as synced, with nothing after it, so the arrows
+/// would stay; reading only the uploading items, only while there are any, costs nothing
+/// otherwise.
+const PENDING_POLL: Duration = Duration::from_secs(3);
 /// Folders whose last states are kept for going back.
 const CACHED_FOLDERS: usize = 32;
 /// Sync root folders remembered by this tab.
@@ -92,6 +97,8 @@ struct ProviderReads {
     inflight: bool,
     /// Asked for while one ran.
     queued: HashMap<Arc<str>, bool>,
+    /// The next read of the items still uploading, while there are any.
+    poll: Option<Task<()>>,
 }
 
 impl ProviderReads {
@@ -563,6 +570,11 @@ impl Explorer {
         let tx = self.events_tx.clone();
         spawn_thread("cloud-items", move || {
             let pending = shell.cloud_pending_items(&dir, &items);
+            log::debug!(
+                "cloud items of {}: read {}, uploading {pending:?}",
+                dir.display(),
+                items.len()
+            );
             let _ = tx.send(AppEvent::CloudItems {
                 dir,
                 checked: items,
@@ -591,6 +603,17 @@ impl Explorer {
         if let Some(next) = next {
             // Asked for meanwhile: already marked asked, so start it directly.
             self.read_cloud_items(next, true);
+        }
+        if self.cloud.reads.pending.is_empty() {
+            self.cloud.reads.poll = None;
+        } else if self.cloud.reads.poll.is_none() {
+            self.cloud.reads.poll = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PENDING_POLL).await;
+                let _ = this.update(cx, |this, _| {
+                    this.cloud.reads.poll = None;
+                    this.reread_pending_items();
+                });
+            }));
         }
     }
 }
@@ -1003,14 +1026,20 @@ mod tests {
         let rows = [file("up.bin", 0)];
         let mut reads = ProviderReads::default();
         let all = items(&[("up.bin", false)]);
-        assert_eq!(reads.ask(reads.unread(&rows, 0..1), false), Some(all.clone()));
+        assert_eq!(
+            reads.ask(reads.unread(&rows, 0..1), false),
+            Some(all.clone())
+        );
         // Synced when first read.
         assert_eq!(reads.finished(&all, &[]), None);
         assert!(reads.unread(&rows, 0..1).is_empty());
         assert!(reads.pending_items().is_empty());
         // The recheck when the upload starts.
         reads.rescan();
-        assert_eq!(reads.ask(reads.unread(&rows, 0..1), false), Some(all.clone()));
+        assert_eq!(
+            reads.ask(reads.unread(&rows, 0..1), false),
+            Some(all.clone())
+        );
         assert_eq!(reads.finished(&all, &names(&["up.bin"])), None);
         assert_eq!(reads.pending_items(), all);
     }
