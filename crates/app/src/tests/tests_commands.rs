@@ -679,9 +679,11 @@ fn open_in_terminal_and_duplicate_tab_are_commands_without_a_key(cx: &mut TestAp
         cx.run_until_parked();
         cx.simulate_input(query);
         cx.run_until_parked();
+        let key = format!("cmd.{id}");
+        let label = t!(&key).into_owned();
         assert_eq!(
             labels(&ws, cx).first(),
-            Some(&t!(&format!("cmd.{id}")).into_owned()),
+            Some(&label),
             "{query} in the palette"
         );
         let shown = palette(&ws, cx).update(cx, |p, _| p.row_shortcuts());
