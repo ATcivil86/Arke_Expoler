@@ -1964,38 +1964,6 @@ menupref.reset:
   es: Restablecer
   pt-BR: Redefinir
   ja: リセット
-menupref.pin:
-  en: Pin / Unpin
-  zh-TW: 釘選／取消釘選
-  zh-CN: 固定/取消固定
-  de: Anheften / Lösen
-  es: Anclar / Desanclar
-  pt-BR: Fixar / Desafixar
-  ja: ピン留め / ピン留め解除
-menupref.archive:
-  en: Compress and extract
-  zh-TW: 壓縮與解壓縮
-  zh-CN: 压缩和解压缩
-  de: Komprimieren und Extrahieren
-  es: Comprimir y extraer
-  pt-BR: Compactar e extrair
-  ja: 圧縮と展開
-menupref.open_with:
-  en: Open with programs you add
-  zh-TW: 以你加入的程式開啟
-  zh-CN: 用你添加的程序打开
-  de: Mit hinzugefügten Programmen öffnen
-  es: Abrir con los programas que agregue
-  pt-BR: Abrir com os programas que você adicione
-  ja: 追加したプログラムで開く
-menupref.view:
-  en: "View, sort and refresh"
-  zh-TW: 檢視方式、排序與重新整理
-  zh-CN: 查看方式、排序和刷新
-  de: Ansicht, Sortierung und Aktualisieren
-  es: Ver, ordenar y actualizar
-  pt-BR: Exibir, ordenar e atualizar
-  ja: 表示、並べ替え、更新
 menupref.folders:
   en: On folders
   zh-TW: 在資料夾上
@@ -5034,14 +5002,6 @@ error.cloud_pin_failed:
   es: "No se pudo cambiar cómo se conservan estos archivos: %{error}"
   pt-BR: "Não foi possível alterar como estes arquivos são mantidos: %{error}"
   ja: "これらのファイルの保持方法を変更できませんでした: %{error}"
-menupref.cloud:
-  en: Always keep on this device / Free up space
-  zh-TW: 一律保留在此裝置／釋放空間
-  zh-CN: 始终保留在此设备上/释放空间
-  de: Immer auf diesem Gerät behalten / Speicherplatz freigeben
-  es: Mantener siempre en este dispositivo / Liberar espacio
-  pt-BR: Sempre manter neste dispositivo / Liberar espaço
-  ja: 常にこのデバイス上に保持する / 空き領域を増やす
 menupref.cloud_note:
   en: Only in OneDrive and other cloud folders
   zh-TW: 只在 OneDrive 等雲端資料夾裡
