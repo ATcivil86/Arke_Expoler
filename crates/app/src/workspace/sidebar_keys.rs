@@ -403,14 +403,6 @@ impl Workspace {
         let Some(now) = self.stop(window, cx) else {
             return false;
         };
-        // Each button of the pane row is a stop of its own.
-        if now == Stop::Toolbar
-            && self
-                .active_view()
-                .update(cx, |e, cx| e.toolbar_walk(forward, cx))
-        {
-            return true;
-        }
         // The Home page's sections are stops of their own.
         if now == Stop::List(0) && self.home_open() && self.home_tab_section(forward, cx) {
             return true;
@@ -472,11 +464,6 @@ impl Workspace {
                 } else {
                     self.activate_pane(tab, pane, window, cx);
                 }
-            }
-            // Backwards into the pane row: its last button.
-            Stop::Toolbar if !forward => {
-                self.active_view()
-                    .update(cx, |e, cx| e.focus_toolbar_last(window, cx));
             }
             Stop::Toolbar => self.focus_region(Region::Toolbar, window, cx),
             Stop::Sidebar => self.focus_region(Region::Sidebar, window, cx),

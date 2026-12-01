@@ -437,8 +437,8 @@ fn buttons(went: &[String]) -> Vec<&str> {
     out
 }
 
-/// Tab goes list, sidebar, path bar, each button of the pane row, the search box and its panel,
-/// and round to the list; Shift+Tab goes the other way, through the same buttons.
+/// Tab goes list, sidebar, path bar, the pane row (one stop), the search box and its panel, and
+/// round to the list; Shift+Tab goes the other way (#322).
 #[gpui::test]
 fn tab_walks_every_stop_and_shift_tab_walks_back(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
@@ -450,13 +450,19 @@ fn tab_walks_every_stop_and_shift_tab_walks_back(cx: &mut TestAppContext) {
         "{forward:?}"
     );
     let row = buttons(&forward);
-    assert!(row.len() >= 2, "each button is a stop: {forward:?}");
+    assert_eq!(row.len(), 1, "the row is one stop: {forward:?}");
     assert!(
         row.iter().all(|b| *b != "?"),
         "the row is on a button: {forward:?}"
     );
-    let distinct: std::collections::BTreeSet<_> = row.iter().collect();
-    assert_eq!(distinct.len(), row.len(), "no button twice: {forward:?}");
+    assert_eq!(
+        forward
+            .iter()
+            .filter(|at| at.starts_with("toolbar:"))
+            .count(),
+        1,
+        "Tab goes through the row in one step: {forward:?}"
+    );
     assert_eq!(stop(&ws, cx), "list0");
 
     let back = round(&ws, cx, "shift-tab");
@@ -481,9 +487,9 @@ fn tab_goes_on_from_the_search_box_the_path_bar_and_the_tree(cx: &mut TestAppCon
     assert!(last.starts_with("toolbar:"), "{last}");
     key(cx, "tab");
     assert_eq!(stop(&ws, cx), "search", "and forward again");
-    // Into the panel (scope, filters, contents), and past it to the list.
+    // Into the panel (scope, filters and contents are one stop), and past it to the list.
     let after = round_to(&ws, cx, "tab", "list0");
-    assert!(after.iter().all(|at| at == "search"), "{after:?}");
+    assert_eq!(after, ["search"], "the box, the panel, then the list");
 
     key(cx, "ctrl-l");
     assert_eq!(stop(&ws, cx), "path");
