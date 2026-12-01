@@ -79,6 +79,10 @@ pub(super) struct VideoView {
 }
 
 /// Whether the controls show, and what keeps them up.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one overlay: shown, fading, hovered, a hide pending"
+)]
 struct Controls {
     shown: bool,
     /// Hidden but still fading out (drawn inert).
@@ -248,8 +252,7 @@ impl Explorer {
         // Fullscreen is the screen's size: frames are made for the larger of the two.
         let screen = window
             .display(cx)
-            .map(|d| d.bounds().size)
-            .unwrap_or_default();
+            .map_or_else(Default::default, |d| d.bounds().size);
         let max = (
             device(theme::ql_max_w().max(screen.width)),
             device(theme::ql_max_h().max(screen.height)),
@@ -545,7 +548,7 @@ impl Explorer {
                 let mut wait = HIDE_AFTER;
                 loop {
                     cx.background_executor().timer(wait).await;
-                    match this.update(cx, |this, cx| this.video_maybe_hide(cx)) {
+                    match this.update(cx, Self::video_maybe_hide) {
                         Ok(Some(left)) => wait = left,
                         _ => break,
                     }
@@ -896,7 +899,7 @@ impl Explorer {
                 .mr(theme::s_4())
                 .relative()
                 .child(track(&view.volume, level, this, |this, fraction, cx| {
-                    this.video_set_volume(f64::from(fraction), cx)
+                    this.video_set_volume(f64::from(fraction), cx);
                 }))
         });
         div()
@@ -996,17 +999,6 @@ impl Explorer {
             .video
             .as_ref()
             .is_some_and(|v| v.controls.shown)
-    }
-
-    /// Tests: the session of the video Quick Look plays.
-    #[cfg(test)]
-    pub(crate) fn video_session_for_test(&self) -> Option<u64> {
-        self.previewer
-            .video
-            .as_ref()?
-            .session
-            .as_ref()
-            .map(|s| s.id)
     }
 }
 
