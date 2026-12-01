@@ -3,7 +3,8 @@
 //! - The bar sits in each pane's first row, between Up and the view buttons (see
 //!   `explorer/top_bar.rs`). Its width comes from the pane's, never from the path (#528, see
 //!   `explorer/fold.rs`); a path too long for it collapses levels into "…", the drive and the
-//!   current folder staying.
+//!   current folder staying. It is always drawn as a field, the search box's (#646), so it
+//!   reads as one box apart from the buttons beside it.
 //! - A segment navigates; a click on the blank end of the bar starts editing (also Ctrl+L, Alt+D).
 //! - A › between segments lists the folders in the level to its left (current one in bold) for
 //!   jumping to siblings; the trailing › lists subfolders. The collapsed "…" lists the hidden
@@ -45,6 +46,13 @@ actions!(explorer, [PathUp, PathDown, PathAccept, PathClose]);
 /// path (the breadcrumbs collapse before eating into it).
 fn path_blank_min() -> gpui::Pixels {
     crate::theme::scaled_px(40.)
+}
+/// The path bar's fill and line (#646): the search box's (`controls::search_field`), so both
+/// read as the same kind of field. At rest the light wash with a clear line, set apart from the
+/// buttons around it; while `editing`, the surface inside the accent's line, as the search box
+/// being typed in.
+fn path_field(editing: bool) -> (gpui::Rgba, gpui::Rgba) {
+    crate::controls::search_field(editing, false)
 }
 /// How much more readily the levels above the current folder shrink than the current folder
 /// itself, once collapsing levels into "…" isn't enough (a single very long name).
@@ -829,10 +837,10 @@ impl Explorer {
         })
     }
 
-    /// The path bar's room outside its breadcrumbs: the bar's padding, the leading and trailing ›
-    /// and the blank area for clicking to edit.
+    /// The path bar's room outside its breadcrumbs: the bar's line and padding, the leading and
+    /// trailing › and the blank area for clicking to edit.
     fn path_chrome() -> Pixels {
-        theme::s_4() * 2. + theme::s_20() * 2. + path_blank_min()
+        px(2.) + theme::s_4() * 2. + theme::s_20() * 2. + path_blank_min()
     }
 
     /// Segments to draw (index, name and path; None is the collapsed "…"), total count, and the
@@ -1016,6 +1024,10 @@ impl Explorer {
         .top_0()
         .left_0()
         .size_full();
+        // Always a field, as the search box is (#646): one box with the same fill, set apart from
+        // the buttons around it. Its line is there in every state, clear at rest, so nothing
+        // moves when it shows.
+        let (fill, line) = path_field(self.path_bar.editing);
         let bar = div()
             .id("path-bar")
             .debug_selector(|| "path-bar".to_owned())
@@ -1028,6 +1040,9 @@ impl Explorer {
             .items_center()
             .px(theme::s_4())
             .rounded(theme::r_8())
+            .border_1()
+            .bg(fill)
+            .border_color(line)
             .child(capture);
         if self.path_bar.editing {
             return bar
@@ -1044,9 +1059,6 @@ impl Explorer {
                     }
                 }))
                 .px(theme::s_8())
-                .bg(theme::paper())
-                .border_1()
-                .border_color(theme::signal_line())
                 .child(div().flex_1().min_w_0().child(self.path_bar.input.clone()))
                 .into_any_element();
         }
@@ -1078,9 +1090,10 @@ impl Explorer {
         let tail = current_dir
             .filter(|_| !compact && search_tag.is_none())
             .map(|dir| Self::tail_chevron(dir, tail_open, cx));
-        // The bar fills its slot, so its highlight covers all of it.
+        // The bar fills its slot. Pointed at, its hairline shows, as a text box's at rest; the
+        // crumbs light up inside it.
         bar.cursor_text()
-            .hover(|s| s.bg(theme::wash()))
+            .hover(|s| s.border_color(theme::line()))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.start_edit_path(window, cx);
             }))
@@ -1939,6 +1952,11 @@ impl Explorer {
     /// Tests: where the path bar was drawn.
     pub(crate) fn path_bar_bounds_for_test(&self) -> Bounds<Pixels> {
         self.path_bar.bounds.get()
+    }
+
+    /// Tests: the fill and line the path bar draws now (resting or being edited).
+    pub(crate) fn path_field_for_test(&self) -> (gpui::Rgba, gpui::Rgba) {
+        path_field(self.path_bar.editing)
     }
 
     /// Tests: current autocomplete entries.

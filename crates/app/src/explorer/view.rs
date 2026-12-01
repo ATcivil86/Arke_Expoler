@@ -155,15 +155,9 @@ impl Explorer {
             .when(!collapsed, |d| d.pl(theme::s_12()).pr(theme::s_4()))
             .rounded(theme::r_8())
             .border_1()
-            .when(focused, |d| {
-                d.bg(theme::surface()).border_color(theme::signal_line())
-            })
-            .when(!focused, |d| {
-                d.bg(theme::wash()).border_color(if active {
-                    theme::line_strong()
-                } else {
-                    theme::clear()
-                })
+            .map(|d| {
+                let (fill, line) = crate::controls::search_field(focused, active);
+                d.bg(fill).border_color(line)
             })
             .child(
                 svg()

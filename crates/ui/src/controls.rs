@@ -4,8 +4,8 @@
 //! and whether Tab stops at it (`keynav::KeyStop`), which differ from place to place.
 
 use gpui::{
-    App, Div, ElementId, Entity, Focusable as _, Hsla, Pixels, SharedString, Stateful, Window, div,
-    prelude::*, svg,
+    App, Div, ElementId, Entity, Focusable as _, Hsla, Pixels, Rgba, SharedString, Stateful, Window,
+    div, prelude::*, svg,
 };
 
 use crate::assets::Icon;
@@ -262,10 +262,24 @@ pub fn field(input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
     field_frame(input.focus_handle(cx).is_focused(window)).child(input.clone())
 }
 
+/// A search box's fill and line (drawn with `border_1`): the surface inside the accent's line
+/// while it has the focus; at rest a light wash whose line shows only once something is `typed`,
+/// so an empty box sits quietly in its bar. The path bar wears the same, so the two read as the
+/// same kind of field.
+pub fn search_field(focused: bool, typed: bool) -> (Rgba, Rgba) {
+    if focused {
+        (theme::surface(), theme::signal_line())
+    } else if typed {
+        (theme::wash(), theme::line_strong())
+    } else {
+        (theme::wash(), theme::clear())
+    }
+}
+
 /// The frame of a search box (a magnifier, the input, and an [`x_button`] once something is
-/// typed): a [`field_frame`] whose line shows only once something is `typed`, so an empty box
-/// sits quietly in its bar.
+/// typed): a [`field_frame`] colored as [`search_field`].
 pub fn search_frame(focused: bool, typed: bool) -> Div {
+    let (fill, line) = search_field(focused, typed);
     div()
         .h(theme::h_ctl())
         .pl(theme::s_12())
@@ -275,16 +289,8 @@ pub fn search_frame(focused: bool, typed: bool) -> Div {
         .gap(theme::s_6())
         .rounded(theme::r_8())
         .border_1()
-        .when(focused, |d| {
-            d.bg(theme::surface()).border_color(theme::signal_line())
-        })
-        .when(!focused, |d| {
-            d.bg(theme::wash()).border_color(if typed {
-                theme::line_strong()
-            } else {
-                theme::clear()
-            })
-        })
+        .bg(fill)
+        .border_color(line)
 }
 
 /// How a [`ghost_button`] reads at rest.
