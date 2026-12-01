@@ -1,7 +1,7 @@
 //! The shelf in the sidebar (`shelf.rs` holds the items).
 //!
-//! - The Shelf row is always there: drop files on it (from Arke or Windows) to add them, click it
-//!   to show or hide the items. Its menu has "Copy here", "Move here" and "Clear shelf".
+//! - The Shelf row is there unless hidden (#323): drop files on it (from Arke or Windows) to add them, click it
+//!   to show or hide the items. Its menu has "Copy here", "Move here", "Clear shelf" and "Hide".
 //! - Each item shows its name and folder; click goes to it, drag copies it out (Shift moves), the
 //!   x removes it. Missing items are dimmed.
 //! - "Copy here" / "Move here" act on the active tab's folder.
@@ -17,7 +17,8 @@ use gpui::{
 use rust_i18n::t;
 
 use super::Workspace;
-use super::sidebar::{SidebarAction, tooltip_text};
+use super::sidebar::{SidebarAction, section_menu, tooltip_text};
+use crate::settings::SidebarSection;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::{DragPreview, DraggedFiles, ShelfDrag, kind_icon};
@@ -170,6 +171,7 @@ impl Workspace {
         };
         let mut header = div()
             .id("shelf-row")
+            .debug_selector(|| "shelf-row".to_owned())
             .a11y(gpui::Role::Button, t!("shelf.title"))
             .a11y_open_close(open, cx.entity().downgrade(), |this, _, cx| {
                 this.toggle_shelf(cx);
@@ -226,9 +228,10 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                    if !menu.is_empty() {
-                        this.open_sidebar_menu(e.position, menu.clone(), cx);
-                    }
+                    // Its own actions, then Hide and the sections to show again (#323).
+                    let mut items = menu.clone();
+                    items.extend(section_menu(SidebarSection::Shelf, cx));
+                    this.open_sidebar_menu(e.position, items, cx);
                 }),
             )
             // Files dropped here join the shelf; nothing is copied or moved.

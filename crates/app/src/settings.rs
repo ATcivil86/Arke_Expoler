@@ -48,8 +48,9 @@ pub(crate) enum PinSlot {
 }
 
 /// A sidebar section. Favorites, This PC and Network collapse to their heading; Home (its row)
-/// never collapses, nor do the tabs. Home, Favorites and This PC can be hidden (#323); the tiles
-/// belong to Favorites.
+/// never collapses, nor do the tabs. Home, Favorites, the Shelf, This PC and Network can be hidden
+/// (#323); the tiles belong to Favorites. The Shelf hides but doesn't collapse here: its own row
+/// opens and closes its items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SidebarSection {
@@ -57,6 +58,8 @@ pub(crate) enum SidebarSection {
     Favorites,
     ThisPc,
     Network,
+    /// Added in 0.11; 0.10 skips the name (`known_sections`) and shows the Shelf.
+    Shelf,
 }
 
 /// Reads the collapsed sections, skipping names this version doesn't know (a section added later):
@@ -2041,6 +2044,11 @@ mod tests {
             json.contains(r#""hidden_sections":["home","this_pc","network"]"#),
             "{json}"
         );
+        // The Shelf (0.11) is kept; the name 0.10 doesn't know is skipped without losing the rest.
+        let shelf = read(br#"{"hidden_sections": ["shelf", "someday"]}"#);
+        assert_eq!(shelf.hidden_sections, vec![SidebarSection::Shelf]);
+        let json = serde_json::to_string(&shelf).unwrap();
+        assert!(json.contains(r#""hidden_sections":["shelf"]"#), "{json}");
 
         let mut s = Settings::default();
         s.set_hidden(SidebarSection::Favorites, true);
