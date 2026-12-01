@@ -171,11 +171,17 @@ fn drop_now(marshaled: &[u8], folder: &Path, keys: u32, allowed: u32) -> Result<
 /// The drop target of `path` in the shell (a folder, or a Send To target), as File Explorer
 /// drops on it.
 pub(crate) fn drop_target_of(path: &Path, owner: HWND) -> windows::core::Result<IDropTarget> {
+    ui_object_of(path, owner)
+}
+
+/// The UI object `T` (`IDropTarget`, `IContextMenu`, ...) of `path` in the shell, from its
+/// parent folder's `GetUIObjectOf`, as File Explorer asks for it.
+pub(crate) fn ui_object_of<T: Interface>(path: &Path, owner: HWND) -> windows::core::Result<T> {
     let name = wide(path.as_os_str());
     let mut pidl = std::ptr::null_mut();
     // SAFETY: name is NUL-terminated; the PIDL is freed below.
     unsafe { SHParseDisplayName(PCWSTR(name.as_ptr()), None, &raw mut pidl, 0, None) }?;
-    let target = (|| {
+    let object = (|| {
         // SAFETY: pidl is a valid absolute PIDL until it is freed below.
         let parent: IShellFolder = unsafe { SHBindToParent(pidl, None) }?;
         // SAFETY: as above; `child` points into it.
@@ -186,11 +192,11 @@ pub(crate) fn drop_target_of(path: &Path, owner: HWND) -> windows::core::Result<
     // SAFETY: allocated by SHParseDisplayName and freed once, here; `child` is gone with the
     // closure.
     unsafe { ILFree(Some(pidl.cast_const())) };
-    target
+    object
 }
 
 /// Pumps this thread's messages until the process exits.
-fn pump_forever() {
+pub(crate) fn pump_forever() {
     let mut msg = MSG::default();
     // SAFETY: standard message loop; msg is a valid output buffer.
     while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.0 > 0 {

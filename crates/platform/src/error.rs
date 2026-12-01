@@ -180,4 +180,7 @@ pub enum EjectError {
         /// What the system reported as holding the drive.
         name: String,
     },
+    /// The shell's own eject verb failed; the reason it gave.
+    #[error("{0}")]
+    Shell(String),
 }

@@ -59,6 +59,7 @@ pub(crate) fn eject_error_text(error: &EjectError) -> String {
         EjectError::NotFound => t!("eject.not_found").into_owned(),
         EjectError::Busy => t!("eject.busy").into_owned(),
         EjectError::BusyBy { name } => t!("eject.busy_by", name = name).into_owned(),
+        EjectError::Shell(reason) => reason.clone(),
     }
 }
 
