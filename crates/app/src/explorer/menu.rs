@@ -3041,7 +3041,7 @@ impl Explorer {
         use crate::prefs::Col;
         let mut entries: Vec<MenuEntry> = Col::ALL
             .into_iter()
-            .filter(|&col| col != Col::Name)
+            .filter(|col| Col::MOVABLE.contains(col))
             .map(|col| {
                 MenuEntry::Item(MenuItem {
                     checked: col.shown(),

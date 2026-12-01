@@ -1770,15 +1770,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entry = &hit.entry;
-        let parent = Path::new(&*hit.rel)
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty());
-        let location = match (base, parent) {
-            (Some(base), Some(parent)) => base.join(parent).display().to_string(),
-            (Some(base), None) => base.display().to_string(),
-            (None, Some(parent)) => parent.display().to_string(),
-            (None, None) => t!("list.here").into_owned(),
-        };
+        let location = hit_location(base, hit);
         let is_selected = self.hit_selected(ix, hit);
         // As in a folder's rows: no ring when the cursor is the only selected item.
         let is_cursor = cursor == Some(ix) && !(is_selected && self.search_selected_count() <= 1);
@@ -1836,12 +1828,14 @@ impl Explorer {
             )
             .child(Self::location_cell(ix, &hit.rel, location, cx))
             .child(
-                div()
-                    .w(crate::prefs::modified_width())
-                    .flex_none()
-                    .text_size(theme::fs_12())
-                    .text_color(theme::text_muted())
-                    .child(self.date_text(entry.modified, true)),
+                date_cell(
+                    self.date_text(entry.modified, true),
+                    crate::prefs::modified_width(),
+                )
+                .debug_selector({
+                    let rel = Arc::clone(&hit.rel);
+                    move || format!("date:{rel}")
+                }),
             )
             .child(size_cell(entry, super::sizes::FolderSize::Unknown))
             .into_any_element()
@@ -1856,14 +1850,8 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let rel = Arc::clone(rel);
-        div()
+        location_box(crate::prefs::width(crate::prefs::Col::Location))
             .debug_selector(move || format!("location:{rel}"))
-            .w(theme::col_location())
-            .flex_none()
-            // Keep the end of long paths (the folders nearest the file).
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis_start()
             .text_size(theme::fs_12())
             .text_color(theme::text_muted())
             .cursor_pointer()
@@ -3673,6 +3661,31 @@ const GLYPH_ZOOM: f32 = 1.25;
 
 /// Size column: files show their own size; folders use the background result (a dim "…" or the last
 /// value while computing).
+/// The Location column's cell, `width` wide. A path that doesn't fit loses its middle, as in
+/// Explorer: the drive and the first folders stay, and so does the folder the hit is in.
+pub(crate) fn location_box(width: Pixels) -> gpui::Div {
+    div()
+        .w(width)
+        .flex_none()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_middle()
+}
+
+/// Where a search hit is, as its Location column shows it. `base` is the folder searched when
+/// that isn't the one shown ("Search in this folder").
+pub(super) fn hit_location(base: Option<&Path>, hit: &arke_core::SearchHit) -> String {
+    let parent = Path::new(&*hit.rel)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty());
+    match (base, parent) {
+        (Some(base), Some(parent)) => base.join(parent).display().to_string(),
+        (Some(base), None) => base.display().to_string(),
+        (None, Some(parent)) => parent.display().to_string(),
+        (None, None) => t!("list.here").into_owned(),
+    }
+}
+
 pub(super) fn size_cell(entry: &Entry, folder: super::sizes::FolderSize) -> impl IntoElement {
     let (text, subtle) = size_text(entry, folder);
     div()
@@ -3960,7 +3973,7 @@ impl Explorer {
             preview_user: crate::prefs::preview_width(),
             parent_w: Self::parent_column_width(),
             current_w: crate::prefs::view_column_width(crate::prefs::ViewColumn::Current),
-            location_w: theme::col_location(),
+            location_w: crate::prefs::width(crate::prefs::Col::Location),
             col_w: crate::prefs::Col::ALL.map(|col| {
                 // Search results always show modified and size.
                 let on = match col {
@@ -4146,10 +4159,12 @@ fn backdrop_layer() -> Option<impl IntoElement> {
 }
 
 /// Date column (modified, created) showing `text`, from [`Explorer::date_text`].
-pub(super) fn date_cell(text: SharedString, width: Pixels) -> impl IntoElement {
+pub(crate) fn date_cell(text: SharedString, width: Pixels) -> gpui::Div {
     div()
         .w(width)
         .flex_none()
+        // A narrow column cuts the text; it never draws over the next one.
+        .truncate()
         .text_size(theme::fs_12())
         .text_color(theme::text_muted())
         .child(text)
