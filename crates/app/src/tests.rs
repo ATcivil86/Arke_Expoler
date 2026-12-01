@@ -1251,6 +1251,10 @@ impl Shell for FakeShell {
         Ok(())
     }
 
+    fn is_optical(&self, root: &Path) -> bool {
+        self.blank_discs.lock().iter().any(|d| d == root)
+    }
+
     fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {
         assert!(!arke_core::fs::is_ui_thread());
         if self.blank_discs.lock().iter().any(|d| d == root) {

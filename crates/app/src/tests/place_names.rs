@@ -362,6 +362,45 @@ fn a_drive_menu_has_drive_things(cx: &mut TestAppContext) {
     assert!(!folder.contains(&format), "{folder:?}");
 }
 
+/// An optical drive (a disc or a mounted image) has no Format or Disk Cleanup, as in File
+/// Explorer.
+#[gpui::test]
+fn a_disc_menu_has_no_format_or_disk_cleanup(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    fs.insert_dir(r"E:\", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        label: "DVD Drive (E:)".into(),
+        path: PathBuf::from(r"E:\"),
+        kind: PlaceKind::Drive {
+            remote: false,
+            space: None,
+        },
+    });
+    shell.blank_discs.lock().push(PathBuf::from(r"E:\"));
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\a");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| {
+        loaded(r"C:\a")(v) && v.places.len() > 1
+    });
+    let disc = ws.update(cx, |ws, cx| {
+        ws.place_menu_labels_for_test(Path::new(r"E:\"), cx)
+    });
+    assert!(
+        disc.contains(&t!("menu.properties").to_string()),
+        "{disc:?}"
+    );
+    assert!(
+        !disc.contains(&t!("menu.format_drive").to_string()),
+        "{disc:?}"
+    );
+    assert!(
+        !disc.contains(&t!("menu.disk_cleanup").to_string()),
+        "{disc:?}"
+    );
+}
+
 /// A mapped drive and a network place: the same rows as any folder, in the same order, with
 /// their own (rename, disconnect, search, forget) in between, and lines between the groups.
 #[gpui::test]

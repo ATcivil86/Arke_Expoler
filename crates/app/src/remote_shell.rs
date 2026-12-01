@@ -1429,6 +1429,9 @@ impl Shell for RemoteShell {
     fn is_ejectable(&self, root: &Path) -> bool {
         remote(root).is_none() && self.inner.is_ejectable(root)
     }
+    fn is_optical(&self, root: &Path) -> bool {
+        remote(root).is_none() && self.inner.is_optical(root)
+    }
     fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {
         if remote(root).is_some() {
             return crate::shell::DiscMedia::NotOptical;

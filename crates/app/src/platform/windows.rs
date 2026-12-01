@@ -1319,6 +1319,12 @@ impl Shell for WinShell {
         crate::platform::windows::eject::is_ejectable(root)
     }
 
+    fn is_optical(&self, root: &Path) -> bool {
+        let root_w = wide(root);
+        // SAFETY: root_w is NUL-terminated. GetDriveTypeW reads local mount info only.
+        unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) == DRIVE_CDROM }
+    }
+
     fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {
         debug_assert!(!arke_core::fs::is_ui_thread());
         crate::platform::windows::optical::media(root)

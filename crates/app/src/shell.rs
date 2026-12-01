@@ -1115,6 +1115,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = root;
         false
     }
+    /// Whether the drive at `root` is an optical drive (CD, DVD, a mounted disc image): no disc
+    /// access, fast enough to call while opening a menu.
+    fn is_optical(&self, root: &Path) -> bool {
+        let _ = root;
+        false
+    }
     /// Whether the drive at `root` is an optical drive holding a blank disc (or no disc, or a
     /// readable one): a few cheap system calls, asked before opening a drive so a blank disc isn't
     /// listed for many seconds (#470). Background thread.

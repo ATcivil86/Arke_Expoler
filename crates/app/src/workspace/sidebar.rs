@@ -2092,7 +2092,8 @@ impl Workspace {
                     SidebarAction::EjectDrive(place.clone()),
                 ));
             }
-            if drive {
+            // A disc can't be formatted or cleaned up here: File Explorer doesn't offer either.
+            if drive && !view.services.shell.is_optical(path) {
                 if !is_system_drive(path) {
                     items.push(row(
                         t!("menu.format_drive"),
