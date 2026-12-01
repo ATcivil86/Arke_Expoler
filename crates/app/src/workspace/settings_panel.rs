@@ -1108,12 +1108,7 @@ impl Workspace {
             .filter(|p| self.shows(&p.owner))?;
         let s = SettingsStore::global(cx).read(cx).settings.clone();
         let search_box = search::search_box(&page.search, window, cx);
-        let top_bar = if Self::horizontal_tabs(cx) {
-            // The tab names the page: the row has the tabs, then the search box.
-            self.tab_title_row(vec![search_box], window, cx)
-        } else {
-            Self::render_settings_top_bar(search_box, window, cx).into_any_element()
-        };
+        let top_bar = Self::render_settings_top_bar(search_box, window, cx);
         #[cfg(windows)]
         let uninstall_dialog = self.render_uninstall_dialog(cx);
         #[cfg(not(windows))]
@@ -1305,6 +1300,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .child(top_bar)
+                .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     // Same paper surface as the file list.
                     div()

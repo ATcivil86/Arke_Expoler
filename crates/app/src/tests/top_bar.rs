@@ -1219,13 +1219,11 @@ fn the_sort_button_sits_before_the_view_switcher(cx: &mut TestAppContext) {
     );
 }
 
-/// Tabs on top sit in the title row, as in Edge, Chrome or File Explorer: after the sidebar's
-/// header (back, forward, refresh), before the window buttons, with the search box between them
-/// resting as its magnifier. Typed in, the box opens and the tabs give way. Empty title bar before
-/// and after the tabs drags the window; no row of tabs is left between the title row and the pane.
+/// Tabs on top, as in VS Code: the title row (search, window buttons) stays on top, as with tabs
+/// in the sidebar; the tab strip goes under it, over the panes.
 #[gpui::test]
-fn horizontal_tabs_sit_in_the_title_row(cx: &mut TestAppContext) {
-    let (ws, view, cx) = open_deep(cx, 1000.);
+fn horizontal_tabs_go_under_the_title_row(cx: &mut TestAppContext) {
+    let (ws, _view, cx) = open_deep(cx, 1000.);
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(
@@ -1238,64 +1236,17 @@ fn horizontal_tabs_sit_in_the_title_row(cx: &mut TestAppContext) {
     let title = bounds(cx, "title-row");
     let strip = bounds(cx, "tab-strip");
     let search = bounds(cx, "filter-box");
-    let caption = bounds(cx, "caption-lead");
     assert_eq!(title.top(), px(0.), "the title row is on top");
+    assert!(strip.top() >= title.bottom() - px(0.5), "the tabs under it");
     assert!(
-        strip.top() >= title.top() - px(0.5) && strip.bottom() <= title.bottom() + px(0.5),
-        "the tabs are in it: {strip:?} in {title:?}"
+        strip.left() >= title.left() - px(0.5),
+        "over the panes, not the sidebar"
     );
+    assert!(search.right() <= title.right());
     assert!(
-        strip.left() >= bounds(cx, "refresh").right(),
-        "after back, forward and refresh"
+        cx.debug_bounds("caption-lead").is_some(),
+        "the title row has the window buttons"
     );
-    assert!(
-        search.left() >= strip.right() - px(0.5) && search.right() <= caption.left() + px(0.5),
-        "the search box between the tabs and the window buttons: {strip:?} {search:?} {caption:?}"
-    );
-    assert_eq!(search.size.width, theme::h_ctl(), "at rest, its magnifier");
-    let tab = bounds(cx, "tab-0");
-    assert!(
-        tab.top() >= title.top() && tab.bottom() <= title.bottom(),
-        "{tab:?}"
-    );
-    for drag in ["title-tabs-lead", "strip-drag"] {
-        let area = bounds(cx, drag);
-        assert!(
-            area.size.width > px(0.)
-                && area.top() >= title.top()
-                && area.bottom() <= title.bottom(),
-            "{drag} drags the window: {area:?}"
-        );
-    }
-    assert!(
-        bounds(cx, "title-tabs-lead").right() <= tab.left() + px(0.5),
-        "before the tabs"
-    );
-    assert!(
-        bounds(cx, "strip-drag").left() >= tab.right() - px(0.5),
-        "after them"
-    );
-    assert!(
-        bounds(cx, "pane-row").top() < title.bottom() + theme::h_ctx(),
-        "no row of tabs between the title row and the pane"
-    );
-
-    // Typed in, the box opens; the tabs give way.
-    cx.dispatch_action(FocusFilter);
-    settle(cx);
-    assert!(searching(cx, &view));
-    let open = bounds(cx, "filter-box");
-    assert!(
-        open.size.width >= crate::theme::scaled_px(200.),
-        "open to type in: {open:?}"
-    );
-    assert!(
-        bounds(cx, "tab-strip").size.width < strip.size.width,
-        "the tabs gave it room"
-    );
-    assert!(open.right() <= bounds(cx, "caption-lead").left() + px(0.5));
-    cx.simulate_keystrokes("escape escape");
-    settle(cx);
 
     // More tabs than fit: the strip scrolls, and the active tab is scrolled into view.
     let paths: Vec<String> = (0..14).map(|i| format!(r"C:\tabs\tab{i}")).collect();
@@ -1314,47 +1265,6 @@ fn horizontal_tabs_sit_in_the_title_row(cx: &mut TestAppContext) {
     assert!(
         tab.left() >= strip.left() - px(1.) && tab.right() <= strip.right() + px(1.),
         "the active (last) tab is in view: {tab:?} in {strip:?}"
-    );
-    assert!(
-        cx.debug_bounds("strip-scroll-right").is_some(),
-        "the scroll buttons say there are more"
-    );
-
-    // A narrow window: the tabs scroll, the search box and the window buttons stay in it, and
-    // there is still title bar to drag.
-    cx.simulate_resize(size(px(800.), px(650.)));
-    settle(cx);
-    let caption = bounds(cx, "caption-lead");
-    assert!(caption.right() <= px(800.), "{caption:?}");
-    assert!(bounds(cx, "filter-box").right() <= caption.left() + px(0.5));
-    assert!(bounds(cx, "strip-drag").size.width >= theme::s_32() - px(0.5));
-}
-
-/// Tabs on top, a page shown instead of the panes (Home, Settings) keeps the tabs in its title
-/// row: the tab names the page, so its row has the tabs, then its search box.
-#[gpui::test]
-fn horizontal_tabs_stay_in_the_title_row_of_a_page(cx: &mut TestAppContext) {
-    let (ws, _view, cx) = open_deep(cx, 1000.);
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(
-                |st| st.tab_layout = crate::settings::TabLayout::Horizontal,
-                cx,
-            );
-        });
-    });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx)
-    });
-    settle(cx);
-    let title = bounds(cx, "title-row");
-    let strip = bounds(cx, "tab-strip");
-    assert_eq!(title.top(), px(0.));
-    assert!(strip.top() >= title.top() - px(0.5) && strip.bottom() <= title.bottom() + px(0.5));
-    assert!(cx.debug_bounds("caption-lead").is_some());
-    assert!(
-        bounds(cx, "home-path-row").top() < title.bottom() + theme::h_ctx(),
-        "no row of tabs under it"
     );
 }
 

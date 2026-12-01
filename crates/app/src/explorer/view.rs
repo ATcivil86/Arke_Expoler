@@ -3249,7 +3249,7 @@ pub(crate) fn caption_buttons(window: &Window) -> impl IntoElement {
 
 /// [`caption_buttons`] without the space before them (the title row makes that space a drag
 /// area).
-pub(crate) fn caption_group(window: &Window) -> gpui::Div {
+pub(super) fn caption_group(window: &Window) -> gpui::Div {
     let maximized = window.is_maximized();
     let gap = theme::s_2();
     let button = |id: &'static str, icon: Icon, area: WindowControlArea, close: bool| {

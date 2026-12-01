@@ -92,7 +92,6 @@ pub(crate) use preview::VideoShown;
 #[cfg(test)]
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
 pub(crate) use top_bar::TitleLayout;
-pub(crate) use view::caption_group;
 
 #[cfg(test)]
 pub(crate) use conflicts::Choice;

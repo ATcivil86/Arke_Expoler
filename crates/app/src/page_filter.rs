@@ -305,17 +305,6 @@ impl Render for SearchBox {
     }
 }
 
-/// Tabs on top: a page's search box after the tabs in the title row, a short field that gives
-/// way to the window buttons in a narrow window.
-pub(crate) fn title_tool(search: Entity<SearchBox>) -> AnyElement {
-    div()
-        .flex_shrink(1.)
-        .w(theme::scaled_px(240.))
-        .min_w(theme::h_ctl() * 3.)
-        .child(search)
-        .into_any_element()
-}
-
 /// A page's search box in its title row, as wide as the folder's at rest.
 pub(crate) fn title_slot(search: Entity<SearchBox>) -> AnyElement {
     div()

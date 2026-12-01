@@ -720,40 +720,34 @@ impl Workspace {
             .whats_new
             .as_ref()
             .filter(|p| self.shows(&p.owner))?;
-        let top_bar = if Self::horizontal_tabs(cx) {
-            // The tab names the page: the row has the tabs alone.
-            self.tab_title_row(Vec::new(), window, cx)
-        } else {
-            div()
-                .h(theme::h_bar())
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(theme::s_2())
-                .pr(theme::s_8())
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(theme::s_8())
-                        .px(theme::s_8())
-                        .child(
-                            svg()
-                                .path(Icon::Bolt.path())
-                                .size(theme::icon())
-                                .text_color(theme::text_muted()),
-                        )
-                        .child(
-                            div()
-                                .font_weight(theme::FW_STRONG)
-                                .child(t!("whats_new.title").into_owned()),
-                        ),
-                )
-                .child(super::drag_area("whats-new-drag", cx).flex_1().h_full())
-                .child(crate::explorer::caption_buttons(window))
-                .into_any_element()
-        };
+        let top_bar = div()
+            .h(theme::h_bar())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(theme::s_2())
+            .pr(theme::s_8())
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(theme::s_8())
+                    .px(theme::s_8())
+                    .child(
+                        svg()
+                            .path(Icon::Bolt.path())
+                            .size(theme::icon())
+                            .text_color(theme::text_muted()),
+                    )
+                    .child(
+                        div()
+                            .font_weight(theme::FW_STRONG)
+                            .child(t!("whats_new.title").into_owned()),
+                    ),
+            )
+            .child(super::drag_area("whats-new-drag", cx).flex_1().h_full())
+            .child(crate::explorer::caption_buttons(window));
         Some(
             div()
                 .id("whats-new-page")
@@ -763,6 +757,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .child(top_bar)
+                .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     div()
                         .relative()

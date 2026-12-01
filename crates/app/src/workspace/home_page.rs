@@ -465,10 +465,15 @@ impl Workspace {
             return None;
         }
         let open = self.home_open();
-        // Lined up with the first row beside it, under the title row both share (#574): the
-        // pane's row of buttons (the tabs are in the title row when on top). Centered on that
-        // row, so its text sits on the same line as the path bar's.
-        let lead = ((theme::h_ctx() - theme::h_row_side()) / 2.).max(px(0.));
+        // Lined up with the first row beside it, under the title row both share (#574): the tab
+        // strip with tabs on top, the pane's row of buttons with tabs in the sidebar. Centered
+        // on that row, so its text sits on the same line as the tabs' or the path bar's.
+        let beside = if Self::horizontal_tabs(cx) {
+            theme::h_bar()
+        } else {
+            theme::h_ctx()
+        };
+        let lead = ((beside - theme::h_row_side()) / 2.).max(px(0.));
         let row = div()
             .id("open-home")
             .debug_selector(|| "open-home".to_owned())
@@ -528,46 +533,36 @@ impl Workspace {
         let focus = self.home_focus(cx)?;
         let view = self.active_view().clone();
         let path_row = view.update(cx, |e, cx| e.render_home_path_row(focus, window, cx));
-        let top_bar = if Self::horizontal_tabs(cx) {
-            // The tab names the page: the row has the tabs, then the search box.
-            let tools = search
-                .map(crate::page_filter::title_tool)
-                .into_iter()
-                .collect();
-            self.tab_title_row(tools, window, cx)
-        } else {
-            div()
-                .h(theme::h_bar())
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(theme::s_2())
-                .pr(theme::s_8())
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(theme::s_8())
-                        .px(theme::s_8())
-                        .child(
-                            svg()
-                                .path(Icon::KfHome.path())
-                                .size(theme::icon())
-                                .text_color(theme::text_muted()),
-                        )
-                        .child(
-                            div()
-                                .font_weight(theme::FW_STRONG)
-                                .child(t!("home.title").into_owned()),
-                        ),
-                )
-                .child(super::drag_area("home-drag", cx).flex_1().h_full())
-                .children(search.map(crate::page_filter::title_slot))
-                .child(super::drag_area("home-drag-end", cx).flex_1().h_full())
-                .child(crate::explorer::caption_buttons(window))
-                .into_any_element()
-        };
+        let top_bar = div()
+            .h(theme::h_bar())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(theme::s_2())
+            .pr(theme::s_8())
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(theme::s_8())
+                    .px(theme::s_8())
+                    .child(
+                        svg()
+                            .path(Icon::KfHome.path())
+                            .size(theme::icon())
+                            .text_color(theme::text_muted()),
+                    )
+                    .child(
+                        div()
+                            .font_weight(theme::FW_STRONG)
+                            .child(t!("home.title").into_owned()),
+                    ),
+            )
+            .child(super::drag_area("home-drag", cx).flex_1().h_full())
+            .children(search.map(crate::page_filter::title_slot))
+            .child(super::drag_area("home-drag-end", cx).flex_1().h_full())
+            .child(crate::explorer::caption_buttons(window));
         Some(
             div()
                 .id("home-page")
@@ -577,6 +572,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .child(top_bar)
+                .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     div()
                         .relative()
