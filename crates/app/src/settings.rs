@@ -79,9 +79,7 @@ fn known_sections<'de, D: serde::Deserializer<'de>>(
 
 /// Reads the material, falling back to the default for a name this version doesn't know: one
 /// unknown value must not fail the whole file, which would fall back to every default.
-fn known_material<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Material, D::Error> {
+fn known_material<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Material, D::Error> {
     let raw = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(raw).unwrap_or_default())
 }
@@ -2319,6 +2317,74 @@ mod tests {
         assert_eq!(full.pinned, [p(FAVORITES_MAX - 1), p(50)]);
     }
 
+    /// Acrylic saves so 0.10 still reads the file: `material` keeps a value 0.10 knows and the
+    /// backdrop goes in a field 0.10 ignores.
+    #[test]
+    fn acrylic_saves_so_0_10_can_read_the_file() {
+        // 0.10's enum: three variants, same rename rule. It must read what 0.11 saved.
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Material010 {
+            Mica,
+            MicaAlt,
+            Solid,
+        }
+        #[derive(Deserialize)]
+        struct Look010 {
+            material: Material010,
+        }
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let path = tmp_dir.path().join("settings.json");
+        let acrylic = Settings {
+            material: Material::Acrylic,
+            ..Settings::default()
+        };
+        save(&path, &acrylic).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["material"], "mica");
+        assert_eq!(json["backdrop"], "acrylic");
+        assert_eq!(load(&path).unwrap().material, Material::Acrylic);
+        for material in [
+            Material::Mica,
+            Material::MicaAlt,
+            Material::Acrylic,
+            Material::Solid,
+        ] {
+            let saved = Settings {
+                material,
+                ..Settings::default()
+            };
+            save(&path, &saved).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            let old: Look010 = serde_json::from_slice(&bytes).unwrap();
+            let read_as_expected = match material {
+                Material::Mica | Material::Acrylic => matches!(old.material, Material010::Mica),
+                Material::MicaAlt => matches!(old.material, Material010::MicaAlt),
+                Material::Solid => matches!(old.material, Material010::Solid),
+            };
+            assert!(read_as_expected, "0.10 reads {material:?}");
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                json.get("backdrop").is_some(),
+                material == Material::Acrylic,
+                "backdrop only for Acrylic"
+            );
+            assert_eq!(load(&path).unwrap().material, material);
+        }
+        // A pre-release that wrote `acrylic` into `material`, and a name nobody knows.
+        std::fs::write(&path, br#"{"material":"acrylic"}"#).unwrap();
+        assert_eq!(load(&path).unwrap().material, Material::Acrylic);
+        std::fs::write(&path, br#"{"material":"glass","tint":"accent"}"#).unwrap();
+        let odd = load(&path).unwrap();
+        assert_eq!(
+            (odd.material, odd.tint),
+            (Material::default(), Tint::Accent)
+        );
+        std::fs::write(&path, br#"{"material":"solid","backdrop":"vibrant"}"#).unwrap();
+        assert_eq!(load(&path).unwrap().material, Material::Solid);
+    }
+
     #[test]
     fn round_trips_and_tolerates_missing_fields() {
         let tmp_dir = tempfile::tempdir().unwrap();
@@ -2392,65 +2458,6 @@ mod tests {
             (Tint::Accent, Material::MicaAlt)
         );
         // Acrylic is stored where 0.10 can read it: `mica` plus a `backdrop`.
-        let acrylic = Settings {
-            material: Material::Acrylic,
-            ..Settings::default()
-        };
-        save(&path, &acrylic).unwrap();
-        let json: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(json["material"], "mica");
-        assert_eq!(json["backdrop"], "acrylic");
-        assert_eq!(load(&path).unwrap().material, Material::Acrylic);
-        // 0.10's enum: three variants, same rename rule. It must read what 0.11 saved.
-        #[derive(Deserialize)]
-        #[serde(rename_all = "snake_case")]
-        enum Material010 {
-            Mica,
-            MicaAlt,
-            Solid,
-        }
-        #[derive(Deserialize)]
-        struct Look010 {
-            material: Material010,
-            #[allow(dead_code)]
-            tint: Tint,
-        }
-        for material in [
-            Material::Mica,
-            Material::MicaAlt,
-            Material::Acrylic,
-            Material::Solid,
-        ] {
-            let saved = Settings {
-                material,
-                ..Settings::default()
-            };
-            save(&path, &saved).unwrap();
-            let bytes = std::fs::read(&path).unwrap();
-            let old: Look010 = serde_json::from_slice(&bytes).unwrap();
-            let read_as_expected = match material {
-                Material::Mica | Material::Acrylic => matches!(old.material, Material010::Mica),
-                Material::MicaAlt => matches!(old.material, Material010::MicaAlt),
-                Material::Solid => matches!(old.material, Material010::Solid),
-            };
-            assert!(read_as_expected, "0.10 reads {material:?}");
-            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(
-                json.get("backdrop").is_some(),
-                material == Material::Acrylic,
-                "backdrop only for Acrylic"
-            );
-            assert_eq!(load(&path).unwrap().material, material);
-        }
-        // A pre-release that wrote `acrylic` into `material`, and a name nobody knows.
-        std::fs::write(&path, br#"{"material":"acrylic"}"#).unwrap();
-        assert_eq!(load(&path).unwrap().material, Material::Acrylic);
-        std::fs::write(&path, br#"{"material":"glass","tint":"accent"}"#).unwrap();
-        let odd = load(&path).unwrap();
-        assert_eq!((odd.material, odd.tint), (Material::default(), Tint::Accent));
-        std::fs::write(&path, br#"{"material":"solid","backdrop":"vibrant"}"#).unwrap();
-        assert_eq!(load(&path).unwrap().material, Material::Solid);
         std::fs::write(&path, br##"{"tint":"#102030"}"##).unwrap();
         assert_eq!(load(&path).unwrap().tint, Tint::Color(0x10_2030));
         // The file list's color for the frame (#576) is read back as it was chosen.
