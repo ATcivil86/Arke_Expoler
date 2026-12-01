@@ -31,7 +31,7 @@ impl SessionSave {
 
 impl Workspace {
     /// The Settings or Recycle Bin page tab `ix` shows, which it comes back as (#598).
-    fn tab_page(&self, ix: usize) -> Option<crate::settings::SessionPage> {
+    pub(super) fn tab_page(&self, ix: usize) -> Option<crate::settings::SessionPage> {
         use crate::settings::SessionPage;
         let here = |owner: &super::pages::Owner| self.tab_of(owner) == Some(ix);
         if self.pages.settings.as_ref().is_some_and(|p| here(&p.owner)) {
