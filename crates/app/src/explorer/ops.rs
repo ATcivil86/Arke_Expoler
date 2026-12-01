@@ -1606,6 +1606,9 @@ impl Explorer {
         let text = leaf.to_string();
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", cx);
+            // No name can be longer, so typing or pasting stops there, as in File Explorer's
+            // rename box (#645).
+            input.set_max_len(arke_core::path::NAME_MAX);
             input.set_text(text, cx);
             input.select_range(range, cx);
             input
