@@ -77,10 +77,11 @@ type Item = (Arc<str>, bool);
 
 /// The items of the current folder whose upload state was read (#619). A folder's own Cloud Files
 /// state says in sync while a file inside still uploads, and a file the sync client hasn't taken
-/// over has no state; File Explorer shows arrows for both, from `System.StorageProviderState`, one
-/// property read per item. So only drawn folders, and drawn files already found not synced, are
-/// read, once, on a background thread; the ones found pending are read again whenever the folder
-/// is rescanned or rechecked, and nothing is read while none is pending.
+/// over (or lists as a plain file) has no state; File Explorer shows arrows for both, from
+/// `System.StorageProviderState`, one property read per item. So only drawn items are read, on a
+/// background thread, once per visit and again after every scan or recheck of the folder (an
+/// upload starts or ends without the folder's own state changing); the ones found pending are
+/// also read again while scrolled out of view.
 #[derive(Default)]
 struct ProviderReads {
     /// Read, or being read.
@@ -94,28 +95,29 @@ struct ProviderReads {
 }
 
 impl ProviderReads {
-    /// Items among rows `range` of `entries` that were never asked for: folders, and files the
-    /// scan found not synced. Placeholders (which the sync client reports itself) and links are
-    /// never read.
-    fn unread(
-        &self,
-        entries: &[Entry],
-        range: std::ops::Range<usize>,
-        scanned: &States,
-    ) -> Vec<Item> {
+    /// Items among rows `range` of `entries` that were not asked for since the last scan: folders
+    /// and files. Links, hidden and system items, and online-only items (which can't be
+    /// uploading) are never read.
+    fn unread(&self, entries: &[Entry], range: std::ops::Range<usize>) -> Vec<Item> {
         let end = range.end.min(entries.len());
         entries
             .get(range.start.min(end)..end)
             .unwrap_or_default()
             .iter()
-            .filter(|e| !self.asked.contains(&e.name))
             .filter(|e| {
-                e.kind == EntryKind::Dir
-                    || (e.kind == EntryKind::File
-                        && scanned.get(&e.name) == Some(&CloudSync::NotSynced))
+                matches!(e.kind, EntryKind::Dir | EntryKind::File)
+                    && !e.is_hidden()
+                    && !e.is_system()
+                    && !e.is_cloud_placeholder()
+                    && !self.asked.contains(&e.name)
             })
             .map(|e| (Arc::clone(&e.name), e.kind == EntryKind::Dir))
             .collect()
+    }
+
+    /// The folder was scanned or rechecked: its drawn items are read again.
+    fn rescan(&mut self) {
+        self.asked.clear();
     }
 
     /// The read items still uploading, to read again.
@@ -501,6 +503,8 @@ impl Explorer {
             return;
         }
         self.cloud.scanned = scanned;
+        // The drawn items are read again: an upload may have started or ended.
+        self.cloud.reads.rescan();
         self.cloud.inflight = false;
         self.cloud.last_scan = Some(Instant::now());
         if self.cloud.visit_rule.scanned(sync_root) {
@@ -527,7 +531,7 @@ impl Explorer {
         if !self.current_path().is_some_and(|dir| self.in_cloud(dir)) {
             return;
         }
-        let unread = self.cloud.reads.unread(entries, range, &self.cloud.scanned);
+        let unread = self.cloud.reads.unread(entries, range);
         if unread.is_empty() {
             return;
         }
@@ -729,8 +733,11 @@ impl Explorer {
         if self.cloud.recheck.finished(ready) {
             self.start_recheck();
         }
-        // The hint may be the sync client finishing an upload: read items still marked again.
+        // The hint may be an upload starting or ending: the drawn items are read again (the
+        // repaint asks for them) and so are the ones marked uploading.
+        self.cloud.reads.rescan();
         self.reread_pending_items();
+        cx.notify();
     }
 }
 
@@ -948,56 +955,64 @@ mod tests {
         Arc::new(list.iter().map(|(n, s)| (Arc::from(*n), *s)).collect())
     }
 
-    /// Only folders among the rows drawn are read, and each only once.
+    /// Only the rows drawn are read, and each only once until the folder is scanned again.
     #[test]
-    fn only_visible_folders_are_read_once() {
-        let rows = [
-            folder("a"),
-            file("f.txt", 0),
-            folder("b"),
-            folder("c"),
-            folder("d"),
-        ];
-        let none = scanned(&[]);
+    fn only_visible_items_are_read_once_per_scan() {
+        let rows = [folder("a"), file("f.txt", 0), folder("b"), folder("c")];
         let mut reads = ProviderReads::default();
         assert_eq!(
-            reads.unread(&rows, 0..3, &none),
-            items(&[("a", true), ("b", true)])
+            reads.unread(&rows, 0..3),
+            items(&[("a", true), ("f.txt", false), ("b", true)])
         );
         // Rows past the end of the list (the list may ask for them) are ignored.
-        assert_eq!(
-            reads.unread(&rows, 3..99, &none),
-            items(&[("c", true), ("d", true)])
-        );
-        assert!(reads.unread(&rows, 9..12, &none).is_empty());
-        let first = items(&[("a", true), ("b", true)]);
-        assert_eq!(reads.ask(first.clone(), false), Some(first));
+        assert_eq!(reads.unread(&rows, 3..99), items(&[("c", true)]));
+        assert!(reads.unread(&rows, 9..12).is_empty());
+        let first = items(&[("a", true), ("f.txt", false), ("b", true)]);
+        assert_eq!(reads.ask(first.clone(), false), Some(first.clone()));
         // Asked for already: nothing more to read, and nothing is asked twice.
-        assert_eq!(reads.unread(&rows, 0..3, &none), Vec::<Item>::new());
+        assert_eq!(reads.unread(&rows, 0..3), Vec::<Item>::new());
         assert_eq!(reads.ask(items(&[("a", true)]), false), None);
+        // A scan or recheck of the folder: the drawn rows are asked again.
+        assert_eq!(reads.finished(&first, &[]), None);
+        reads.rescan();
+        assert_eq!(reads.unread(&rows, 0..3), first);
     }
 
-    /// A file is read only when the scan found it not synced; placeholders never are.
+    /// Plain files in a sync root are read; links, hidden and system items and online-only
+    /// items are not.
     #[test]
-    fn only_not_synced_files_are_read() {
+    fn plain_files_are_read_but_not_hidden_or_online_only_ones() {
         let rows = [
-            file("fresh.txt", 0),
-            file("held.txt", 0),
-            file("placeholder.txt", 0x400),
             file("plain.txt", 0),
+            file("placeholder.txt", 0x400),
+            file("hidden.txt", 0x2),
+            file("desktop.ini", 0x6),
+            file("online.pdf", ONLINE_ONLY),
+            Entry::new("link", EntryKind::Link { is_dir: false }, 0, None, 0),
         ];
-        let found = scanned(&[
-            ("fresh.txt", CloudSync::NotSynced),
-            ("held.txt", CloudSync::NotSynced),
-            ("placeholder.txt", CloudSync::Syncing),
-        ]);
         let reads = ProviderReads::default();
         assert_eq!(
-            reads.unread(&rows, 0..4, &found),
-            items(&[("fresh.txt", false), ("held.txt", false)])
+            reads.unread(&rows, 0..6),
+            items(&[("plain.txt", false), ("placeholder.txt", false)])
         );
-        // Before the scan came back no file is read.
-        assert!(reads.unread(&rows, 0..4, &scanned(&[])).is_empty());
+    }
+
+    /// A file that starts uploading after it was read is found by the next read after a recheck.
+    #[test]
+    fn a_file_that_becomes_pending_after_the_first_read_is_picked_up() {
+        let rows = [file("up.bin", 0)];
+        let mut reads = ProviderReads::default();
+        let all = items(&[("up.bin", false)]);
+        assert_eq!(reads.ask(reads.unread(&rows, 0..1), false), Some(all.clone()));
+        // Synced when first read.
+        assert_eq!(reads.finished(&all, &[]), None);
+        assert!(reads.unread(&rows, 0..1).is_empty());
+        assert!(reads.pending_items().is_empty());
+        // The recheck when the upload starts.
+        reads.rescan();
+        assert_eq!(reads.ask(reads.unread(&rows, 0..1), false), Some(all.clone()));
+        assert_eq!(reads.finished(&all, &names(&["up.bin"])), None);
+        assert_eq!(reads.pending_items(), all);
     }
 
     /// A pending file shows as syncing; one that reads as another value stays not synced.
@@ -1011,6 +1026,7 @@ mod tests {
         let both = items(&[("up.bin", false), ("held.txt", false)]);
         assert!(reads.ask(both.clone(), false).is_some());
         assert_eq!(reads.finished(&both, &names(&["up.bin"])), None);
+        // Other values (the platform reads only 4 as pending) change nothing.
         let shown = with_pending(&found, &reads.pending);
         assert_eq!(shown.get("up.bin"), Some(&CloudSync::Syncing));
         assert_eq!(shown.get("held.txt"), Some(&CloudSync::NotSynced));
