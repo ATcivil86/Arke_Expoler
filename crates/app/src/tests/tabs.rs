@@ -4096,11 +4096,12 @@ fn reopening_a_closed_tab_brings_its_page_back(cx: &mut TestAppContext) {
     let titles = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
         ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx))
     };
+    // Page tabs opened from the sidebar go to the end, in the order they were opened (#656).
     let expected = [
         "a".to_owned(),
-        t!("settings.title").into_owned(),
-        t!("recycle.title").into_owned(),
         t!("home.title").into_owned(),
+        t!("recycle.title").into_owned(),
+        t!("settings.title").into_owned(),
     ];
     assert_eq!(titles(&ws, cx), expected);
     // Each page's tab, closed from the end, comes back in the same place showing its page.

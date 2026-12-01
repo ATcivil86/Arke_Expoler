@@ -28,8 +28,9 @@ fn open_columns_with(
 ) -> (Entity<Explorer>, &mut VisualTestContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\m", vec![dir("one"), dir(LONG), file("b.txt", 1)]);
+    let inner = current.iter().any(|e| &*e.name == "inner");
     fs.insert_dir(r"C:\m\one", current);
-    if current.iter().any(|e| &*e.name == "inner") {
+    if inner {
         fs.insert_dir(r"C:\m\one\inner", vec![]);
     }
     let (ws, cx) = setup_workspace(cx, fs, r"C:\m\one");
