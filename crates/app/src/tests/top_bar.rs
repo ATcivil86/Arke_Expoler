@@ -459,7 +459,9 @@ fn the_path_bar_is_a_field_in_each_pane(cx: &mut TestAppContext) {
     let resting = crate::controls::search_field(false, false);
     assert!(resting.0.a > 0., "the resting field has a fill");
     let field = |cx: &mut VisualTestContext, view: &Entity<Explorer>| {
-        view.update(cx, |v, _| (v.path_bar_bounds_for_test(), v.path_field_for_test()))
+        view.update(cx, |v, _| {
+            (v.path_bar_bounds_for_test(), v.path_field_for_test())
+        })
     };
     let (left_bar, left_field) = field(cx, &left);
     let (right_bar, right_field) = field(cx, &right);

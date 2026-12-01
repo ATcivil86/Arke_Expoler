@@ -504,14 +504,20 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
             t!("sidebar.follow_folder").into_owned(),
         ])
     );
-    assert_eq!(checks(&ws, cx), Some(vec![true, false, true, false, true, false]));
+    assert_eq!(
+        checks(&ws, cx),
+        Some(vec![true, false, true, false, true, false])
+    );
     pick(&ws, cx, &this_pc);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Favorites]);
     assert!(drawn(cx, "this-pc-header"), "back");
 
     let at = bounds(cx, "tab-list-end").center();
     right_click(cx, at);
-    assert_eq!(checks(&ws, cx), Some(vec![true, false, true, true, true, false]));
+    assert_eq!(
+        checks(&ws, cx),
+        Some(vec![true, false, true, true, true, false])
+    );
     pick(&ws, cx, &favorites);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(
@@ -544,7 +550,10 @@ fn home_hides_only_its_row(cx: &mut TestAppContext) {
 
     let at = bounds(cx, "tab-list-end").center();
     right_click(cx, at);
-    assert_eq!(checks(&ws, cx), Some(vec![false, true, true, true, true, false]));
+    assert_eq!(
+        checks(&ws, cx),
+        Some(vec![false, true, true, true, true, false])
+    );
     pick(&ws, cx, &home);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(drawn(cx, "open-home") && drawn(cx, "tile-slot-0"));
@@ -638,7 +647,10 @@ fn network_hides_and_comes_back(cx: &mut TestAppContext) {
 
     let at = bounds(cx, "tab-list-end").center();
     right_click(cx, at);
-    assert_eq!(checks(&ws, cx), Some(vec![true, true, true, true, false, false]));
+    assert_eq!(
+        checks(&ws, cx),
+        Some(vec![true, true, true, true, false, false])
+    );
     pick(&ws, cx, &network);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(drawn(cx, "network-header"), "back");

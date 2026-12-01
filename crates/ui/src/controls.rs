@@ -4,8 +4,8 @@
 //! and whether Tab stops at it (`keynav::KeyStop`), which differ from place to place.
 
 use gpui::{
-    App, Div, ElementId, Entity, Focusable as _, Hsla, Pixels, Rgba, SharedString, Stateful, Window,
-    div, prelude::*, svg,
+    App, Div, ElementId, Entity, Focusable as _, Hsla, Pixels, Rgba, SharedString, Stateful,
+    Window, div, prelude::*, svg,
 };
 
 use crate::assets::Icon;

@@ -18,10 +18,10 @@ use rust_i18n::t;
 
 use super::Workspace;
 use super::sidebar::{SidebarAction, section_menu, tooltip_text};
-use crate::settings::SidebarSection;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::{DragPreview, DraggedFiles, ShelfDrag, kind_icon};
+use crate::settings::SidebarSection;
 use crate::shelf::{ShelfItem, ShelfStore};
 use crate::theme;
 
