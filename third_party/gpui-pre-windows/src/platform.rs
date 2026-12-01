@@ -109,6 +109,9 @@ pub(crate) struct WindowsPlatformState {
     /// thread; see [`DrawCoordinator`].
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
     directx_devices: RefCell<Option<DirectXDevices>>,
+    /// Arke: the last window closed and `IDLE_GPU_TIMER_ID` will give back the GPU memory it left
+    /// (see `release_idle_gpu`); cleared when a window opens first.
+    idle_gpu_release: Cell<bool>,
     low_power_mode_enabled: Cell<bool>,
 }
 
@@ -140,6 +143,7 @@ impl WindowsPlatformState {
             cursor_visible: Arc::new(AtomicBool::new(true)),
             draw_coordinator: Rc::new(DrawCoordinator::new()),
             directx_devices: RefCell::new(directx_devices),
+            idle_gpu_release: Cell::new(false),
             low_power_mode_enabled: Cell::new(false),
             menus: RefCell::new(Vec::new()),
         }
@@ -837,6 +841,12 @@ impl Platform for WindowsPlatform {
         }
         // Arke: the first window waits for the devices made on another thread.
         self.finish_attach();
+        // Arke: a window is coming, so the GPU memory the last one left stays (see
+        // `release_idle_gpu`). Before the window is made: a timer message pumped meanwhile must
+        // not unbind what its renderer sets up.
+        if self.inner.state.idle_gpu_release.replace(false) {
+            unsafe { KillTimer(Some(self.handle), IDLE_GPU_TIMER_ID) }.log_err();
+        }
         // Arke: a popup is owned by the window it is anchored to.
         let popup_owner = match &options.kind {
             WindowKind::AnchoredPopup(popup) => self
@@ -1341,7 +1351,9 @@ impl WindowsPlatformInner {
             | WM_GPUI_DOCK_MENU_ACTION
             | WM_GPUI_KEYBOARD_LAYOUT_CHANGED
             | WM_GPUI_DISPLAYS_CHANGED
-            | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(msg, wparam, lparam),
+            | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
+            // Arke: see `release_idle_gpu`.
+            WM_TIMER if wparam.0 == IDLE_GPU_TIMER_ID => self.release_idle_gpu(handle),
             WM_POWERBROADCAST => self.handle_power_broadcast(wparam, lparam),
             WM_DISPLAYCHANGE => self.handle_display_change(handle),
             WM_QUERYENDSESSION => Some(1),
@@ -1355,14 +1367,23 @@ impl WindowsPlatformInner {
         }
     }
 
-    fn handle_gpui_events(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+    fn handle_gpui_events(
+        &self,
+        handle: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<isize> {
         if wparam.0 != self.validation_number {
             log::error!("Wrong validation number while processing message: {message}");
             return None;
         }
         match message {
             WM_GPUI_CLOSE_ONE_WINDOW => {
-                self.close_one_window(HWND(lparam.0 as _));
+                // Arke: with no window left, the GPU memory they used is given back shortly.
+                if self.close_one_window(HWND(lparam.0 as _)) {
+                    self.schedule_idle_gpu_release(handle);
+                }
                 Some(0)
             }
             WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD => self.run_foreground_task(),
@@ -1412,6 +1433,54 @@ impl WindowsPlatformInner {
         // Windows may terminate the application as soon as we return from this handler, but if we post a WM_QUIT message now,
         // we may get to gracefully shut down the app before we're terminated by the OS.
         unsafe { PostQuitMessage(0) };
+        Some(0)
+    }
+
+    /// Arke: starts (or starts over) the wait before [`Self::release_idle_gpu`], counted from the
+    /// last window closing. Not at once: the closed window's renderer can still be on its way out
+    /// (its `HWND` is destroyed by a task that runs after this message), and a window opened
+    /// again right away (a folder opened from the desktop just after closing Arke) reuses what is
+    /// still there.
+    fn schedule_idle_gpu_release(&self, handle: HWND) {
+        if self.state.directx_devices.borrow().is_none() {
+            return;
+        }
+        self.state.idle_gpu_release.set(true);
+        if unsafe { SetTimer(Some(handle), IDLE_GPU_TIMER_ID, IDLE_GPU_DELAY_MS, None) } == 0 {
+            self.state.idle_gpu_release.set(false);
+            log::debug!(
+                "no timer to release GPU memory: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+
+    /// Arke: no window has been open for [`IDLE_GPU_DELAY_MS`]: frees what the driver still holds
+    /// for the closed ones (their swap chains, atlas textures and buffers, and the driver's own
+    /// buffers), keeping the device, which takes 0.2–0.6 s to make again
+    /// ([`DirectXDevices::release_idle_memory`]). Upstream keeps it all until the next window
+    /// draws: with nothing drawing, Direct3D never flushes the objects released meanwhile.
+    fn release_idle_gpu(&self, handle: HWND) -> Option<isize> {
+        unsafe { KillTimer(Some(handle), IDLE_GPU_TIMER_ID) }.log_err();
+        // A window opened meanwhile, or this message was already queued when it did.
+        if !self.state.idle_gpu_release.replace(false) {
+            return Some(0);
+        }
+        let no_window = self
+            .raw_window_handles
+            .upgrade()
+            .is_some_and(|windows| windows.read().is_empty());
+        if !no_window {
+            return Some(0);
+        }
+        if let Some(devices) = self.state.directx_devices.borrow().as_ref() {
+            let started = std::time::Instant::now();
+            devices.release_idle_memory();
+            log::info!(
+                "no window open: GPU memory released in {:.1} ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+        }
         Some(0)
     }
 
@@ -1943,6 +2012,11 @@ fn handle_gpu_device_lost(
     }
     Ok(())
 }
+
+/// Arke: the platform window's timer for `WindowsPlatformInner::release_idle_gpu` (its only one).
+const IDLE_GPU_TIMER_ID: usize = 1;
+/// Arke: how long after the last window closes its GPU memory is given back.
+const IDLE_GPU_DELAY_MS: u32 = 2000;
 
 const PLATFORM_WINDOW_CLASS_NAME: PCWSTR = w!("Zed::PlatformWindow");
 

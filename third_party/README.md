@@ -295,6 +295,21 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   gpui-pre below) sets `DWMWA_SYSTEMBACKDROP_TYPE` to `DWMSBT_TRANSIENTWINDOW` (3), through the
   same `dwm_set_window_composition_attribute` as Mica and Mica Alt, so it needs the same Windows 11
   build (22621) and does nothing before it. Arke's "Acrylic" background material.
+- GPU memory after the last window (`src/platform.rs` `schedule_idle_gpu_release`,
+  `release_idle_gpu`, `IDLE_GPU_TIMER_ID`, `IDLE_GPU_DELAY_MS`,
+  `WindowsPlatformState::idle_gpu_release`, the `WM_TIMER` arm of `handle_msg`,
+  `handle_gpui_events` and `open_window`;
+  `src/directx_devices.rs` `DirectXDevices::release_idle_memory`). Direct3D 11 destroys released
+  objects only when the immediate context is flushed, and with no window left nothing draws, so
+  upstream kept the closed windows' swap chain buffers, atlas textures and instance buffers, plus
+  the driver's internal buffers, until the next window drew (Arke stays running in the tray). Two
+  seconds after the last window closes (counted from the last close; a window opened meanwhile
+  cancels it before it is made), the platform window's timer calls `ClearState` and `Flush` on
+  the shared immediate context and `IDXGIDevice3::Trim`. The device, the shaders and vsync stay:
+  making the device again costs 0.2–0.6 s. `ClearState` is safe with no window: a new window's
+  renderer sets its rasterizer state when it is made and binds everything else every frame. The
+  log says how long it took (`GPU memory released`). Test:
+  `releasing_idle_memory_keeps_the_device`. Worth offering upstream. (#658)
 
 ## gpui-pre 0.3.14
 
