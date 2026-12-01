@@ -211,8 +211,10 @@ pub(crate) fn item_from_record(bytes: &[u8], now: String, is_dir: bool) -> Optio
         _ => return None,
     };
     let units: Vec<u16> = path
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
         .take_while(|&unit| unit != 0)
         .collect();
     // A name that isn't valid Unicode couldn't be put back under it: left out, as the shell's

@@ -460,7 +460,7 @@ fn a_big_bin_shows_its_first_items_while_the_rest_is_read(cx: &mut TestAppContex
 
     // Window activation goes on with the listing running, rather than starting over.
     for _ in 0..3 {
-        page.update(cx, |p, cx| p.refresh(cx));
+        page.update(cx, crate::recycle_bin::RecycleBin::refresh);
         cx.run_until_parked();
     }
     assert_eq!(shell.recycle_listings.load(Ordering::Relaxed), 1);
@@ -515,7 +515,7 @@ fn a_bin_that_cant_be_listed_says_why_instead_of_loading(cx: &mut TestAppContext
         is_dir: false,
     };
     *shell.recycled.lock() = vec![item("a.txt", 100), item("b.txt", 200)];
-    page.update(cx, |p, cx| p.reload(cx));
+    page.update(cx, crate::recycle_bin::RecycleBin::reload);
     wait_page(cx, &page, "partly listed", |p, _| !p.listing_for_test());
     page.update(cx, |p, cx| {
         assert_eq!(p.items_for_test(), ["b.txt", "a.txt"]);
@@ -527,7 +527,7 @@ fn a_bin_that_cant_be_listed_says_why_instead_of_loading(cx: &mut TestAppContext
 
     // Readable again: the whole bin.
     *shell.recycle_error.lock() = None;
-    page.update(cx, |p, cx| p.reload(cx));
-    wait_page(cx, &page, "listed whole", |p, cx| p.whole_bin_for_test(cx));
+    page.update(cx, crate::recycle_bin::RecycleBin::reload);
+    wait_page(cx, &page, "listed whole", crate::recycle_bin::RecycleBin::whole_bin_for_test);
     assert_eq!(page.update(cx, |p, _| p.items_for_test()), ["b.txt", "a.txt"]);
 }
