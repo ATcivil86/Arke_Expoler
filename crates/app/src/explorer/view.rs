@@ -3775,7 +3775,7 @@ impl Explorer {
         self.poll_conflict_ask(window, cx);
         self.schedule_notice_dismiss(cx);
         self.sync_preview(cx);
-        self.sync_video(cx);
+        self.sync_video(window, cx);
         self.sync_parent_column();
         self.sync_link_targets();
         self.sync_folder_sizes(cx);
@@ -3786,6 +3786,10 @@ impl Explorer {
 impl Render for Explorer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::a11y::sync(window);
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         // What the lists below ask of the media cache this frame replaces what they asked before.
         let (window_id, view) = (window.window_handle().window_id(), cx.entity_id());
         self.media

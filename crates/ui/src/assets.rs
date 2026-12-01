@@ -80,6 +80,8 @@ icons![
     Pause => "pause",
     Volume => "volume",
     VolumeMuted => "volume-muted",
+    Fullscreen => "fullscreen",
+    FullscreenExit => "fullscreen-exit",
     TabsTop => "tabs-top",
     TabsSide => "tabs-side",
     // File icon layers

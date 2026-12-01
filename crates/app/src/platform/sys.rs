@@ -174,10 +174,13 @@ pub(crate) use super::windows::pdf::render_page as render_pdf_page;
 pub(crate) use arke_platform::windows::media_info::media_details as read_media_details;
 
 // Video in Quick Look (#37): closing a closed video's texture handles, and the player
-// `video_host.rs` runs in its helper process with the 1 ms timer it plays by
+// `video_host.rs` runs in its helper process with the 1 ms timer it plays by (test builds play
+// with a fake player)
+#[cfg(all(windows, not(test)))]
+pub(crate) use arke_platform::windows::video::Player as VideoPlayer;
 #[cfg(windows)]
 pub(crate) use arke_platform::windows::video::{
-    OpenRequest as VideoOpenRequest, Player as VideoPlayer, PlayerEvent as VideoEvent,
+    OpenRequest as VideoOpenRequest, Opened as VideoOpened, PlayerEvent as VideoEvent,
     close_shared_handle, precise_timer as precise_video_timer,
 };
 

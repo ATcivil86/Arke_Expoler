@@ -62,6 +62,7 @@ Opening and navigating:
 | Space | Quick look (preview) of the selected item; press it again or Esc to close |
 | K | In Quick Look on a video: play or pause |
 | Left, Right | In Quick Look on a video: back or forward 5 seconds (on a PDF or slides: turn pages) |
+| F | In Quick Look on a video: full screen and back (so does a double-click on the picture); Esc leaves full screen first, a second Esc closes Quick Look |
 | Shift+F10 or the Menu key | Open the context menu for the selection |
 
 Changing files:

@@ -886,6 +886,9 @@ pub(crate) struct Explorer {
     pub(crate) view_cue: crate::motion::Cue,
     /// Space-bar Quick Look, open or fading out (`preview.rs` keeps it).
     pub(crate) quick_look: preview::QuickLook,
+    /// Tests: how many times the pane rendered (a playing video's frames must not add to it).
+    #[cfg(test)]
+    pub(crate) renders: u64,
     /// The confirmation dialog, open or fading out (`confirm.rs` keeps it).
     pub(crate) confirm_dialog: confirm::ConfirmDialog,
     /// Items a recycle left because they are too big for the Recycle Bin, waiting to be asked
@@ -1191,6 +1194,8 @@ impl Explorer {
             preview_cue: crate::motion::Cue::default(),
             view_cue: crate::motion::Cue::default(),
             quick_look: preview::QuickLook::default(),
+            #[cfg(test)]
+            renders: 0,
             confirm_dialog: confirm::ConfirmDialog::new(),
             too_big_ask: None,
             properties_ask: Vec::new(),
@@ -3420,6 +3425,10 @@ impl Explorer {
         if self.close_view_options(cx) || self.close_sort_options(cx) {
             return;
         }
+        // A video in fullscreen leaves fullscreen first, as players do; Esc again closes Quick Look.
+        if self.video_leave_fullscreen(cx) {
+            return;
+        }
         if self.quick_look.open {
             self.toggle_quick_look(cx);
             return;
@@ -3850,7 +3859,10 @@ impl Explorer {
             return;
         }
         // K plays or pauses the video Quick Look plays (Space closes Quick Look, as ever).
-        if text.eq_ignore_ascii_case("k") && self.video_toggle_play(cx) {
+        // F switches it to fullscreen and back.
+        if (text.eq_ignore_ascii_case("k") && self.video_toggle_play(cx))
+            || (text.eq_ignore_ascii_case("f") && self.video_toggle_fullscreen(cx))
+        {
             cx.stop_propagation();
             return;
         }

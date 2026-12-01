@@ -1204,6 +1204,53 @@ pub fn scrim_strong() -> Rgba {
 pub fn stage() -> Rgba {
     p().ground
 }
+/// Quick Look's video player (#37) sits on the picture in either theme, like a native player:
+/// black around the picture, and light controls over a dark scrim.
+const VIDEO_BLACK: Rgba = Rgba {
+    r: 0.,
+    g: 0.,
+    b: 0.,
+    a: 1.,
+};
+const VIDEO_WHITE: Rgba = Rgba {
+    r: 1.,
+    g: 1.,
+    b: 1.,
+    a: 1.,
+};
+/// The video stage: black, as players letterbox.
+pub fn video_stage() -> Rgba {
+    VIDEO_BLACK
+}
+/// The bottom of the scrim behind the video's controls (it fades up to [`video_scrim_clear`]).
+pub fn video_scrim() -> Rgba {
+    alpha(VIDEO_BLACK, 0.6)
+}
+/// The top of the scrim: clear, in the scrim's color.
+pub fn video_scrim_clear() -> Rgba {
+    alpha(VIDEO_BLACK, 0.)
+}
+/// The video controls' icons and text.
+pub fn video_ink() -> Rgba {
+    alpha(VIDEO_WHITE, 0.95)
+}
+/// The video controls' quieter text (the length).
+pub fn video_ink_muted() -> Rgba {
+    alpha(VIDEO_WHITE, 0.7)
+}
+/// The seek and volume tracks.
+pub fn video_track() -> Rgba {
+    alpha(VIDEO_WHITE, 0.3)
+}
+/// A video control under the pointer.
+pub fn video_wash() -> Rgba {
+    alpha(VIDEO_WHITE, 0.16)
+}
+/// The time label over the seek bar.
+pub fn video_tip() -> Rgba {
+    alpha(VIDEO_BLACK, 0.8)
+}
+
 /// Transparent, in the ink's color (so fades between it and the ink stay that color).
 pub fn clear() -> Rgba {
     alpha(p().ink, 0.)

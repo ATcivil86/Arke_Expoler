@@ -34,7 +34,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_SHARED_RESOURCE_READ, DXGI_SHARED_RESOURCE_WRITE, IDXGIAdapter,
-    IDXGIFactory4, IDXGIKeyedMutex, IDXGIResource1,
+    IDXGIDevice, IDXGIFactory4, IDXGIKeyedMutex, IDXGIResource1,
 };
 use windows::Win32::Media::MediaFoundation::{
     CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFDXGIDeviceManager, IMFMediaEngine,
@@ -87,6 +87,9 @@ pub struct Opened {
     pub has_audio: bool,
     /// The ring's textures, as NT handles valid in Arke's process ([`RING`] of them).
     pub handles: Vec<u64>,
+    /// The LUID of the adapter the device was made on, as read back from the device (the same
+    /// encoding as the request's), so a log line shows whether it is Arke's.
+    pub adapter_luid: u64,
 }
 
 /// Something the engine reports between ticks.
@@ -98,7 +101,18 @@ pub enum PlayerEvent {
     Paused,
     /// Playback reached the end.
     Ended,
-    /// Playback failed (a decoder error mid-stream, the device gone).
+    /// The picture changed size mid-stream: the ring was made again at the new size, with new
+    /// handles in Arke's process (the old ones are Arke's to close).
+    Resized {
+        /// The new textures' size.
+        width: u32,
+        /// See `width`.
+        height: u32,
+        /// The new ring's handles.
+        handles: Vec<u64>,
+    },
+    /// Playback failed (a decoder error mid-stream, the device gone, the textures couldn't be
+    /// made again at a new size).
     Error(String),
 }
 
@@ -197,6 +211,13 @@ pub struct Player {
     next: usize,
     width: u32,
     height: u32,
+    /// The picture's size as the engine decodes it, to notice a change mid-stream.
+    native: (u32, u32),
+    /// Where new textures go when the picture changes size, and how large they may be.
+    arke_pid: u32,
+    max: (u32, u32),
+    /// Events found while ticking (a size change), handed out with the engine's own.
+    pending: Vec<PlayerEvent>,
     // Kept alive while the engine uses them, dropped after it in this order.
     device: ID3D11Device,
     _manager: IMFDXGIDeviceManager,
@@ -219,7 +240,7 @@ impl Player {
     pub fn open(request: &OpenRequest<'_>) -> Result<(Self, Opened), VideoError> {
         let com = Mta::init()?;
         let mf = MediaFoundation::start()?;
-        let device = device_on(request.adapter_luid)?;
+        let (device, adapter_luid) = device_on(request.adapter_luid)?;
 
         let mut token = 0u32;
         let mut manager: Option<IMFDXGIDeviceManager> = None;
@@ -261,6 +282,11 @@ impl Player {
             unsafe { factory.CreateInstance(0, &attributes) }.map_err(media("media engine"))?;
         // SAFETY: plain property setter on the engine.
         unsafe { engine.SetAutoPlay(false) }.map_err(media("media engine"))?;
+        // Sound on at full volume until Arke says otherwise, whatever the engine's defaults.
+        // SAFETY: plain property setter on the engine.
+        unsafe { engine.SetMuted(false) }.map_err(media("media engine"))?;
+        // SAFETY: as above.
+        unsafe { engine.SetVolume(1.) }.map_err(media("media engine"))?;
         let source = BSTR::from(request.path.as_os_str().to_string_lossy().as_ref());
         // SAFETY: the engine copies the string; setting the source starts loading it.
         unsafe { engine.SetSource(&source) }.map_err(media("source"))?;
@@ -272,16 +298,21 @@ impl Player {
             next: 0,
             width: 0,
             height: 0,
+            native: (0, 0),
+            arke_pid: request.arke_pid,
+            max: (request.max_width, request.max_height),
+            pending: Vec::new(),
             device,
             _manager: manager,
             _mf: mf,
             _com: com,
         };
         player.wait_for_metadata()?;
-        let (width, height) = player.display_size(request.max_width, request.max_height)?;
+        player.native = player.native_size()?;
+        let (width, height) = player.display_size()?;
         player.width = width;
         player.height = height;
-        let handles = player.make_ring(request.arke_pid)?;
+        let handles = player.make_ring()?;
         // SAFETY: plain getters on the engine.
         let duration = unsafe { player.engine.GetDuration() };
         // SAFETY: as above.
@@ -292,6 +323,7 @@ impl Player {
             duration: (duration.is_finite() && duration > 0.).then_some(duration),
             has_audio,
             handles,
+            adapter_luid,
         };
         Ok((player, opened))
     }
@@ -332,9 +364,8 @@ impl Player {
         )
     }
 
-    /// The picture's display size fitted within the maximum (never scaled up), or why there's
-    /// no picture.
-    fn display_size(&self, max_width: u32, max_height: u32) -> Result<(u32, u32), VideoError> {
+    /// The picture's size as the engine decodes it.
+    fn native_size(&self) -> Result<(u32, u32), VideoError> {
         let (mut width, mut height) = (0u32, 0u32);
         // SAFETY: both out pointers are valid locals.
         unsafe {
@@ -342,6 +373,13 @@ impl Player {
                 .GetNativeVideoSize(Some(&raw mut width), Some(&raw mut height))
         }
         .map_err(|e| VideoError::Media(format!("video size: {e}")))?;
+        Ok((width, height))
+    }
+
+    /// The picture's display size fitted within the maximum (never scaled up), or why there's
+    /// no picture.
+    fn display_size(&self) -> Result<(u32, u32), VideoError> {
+        let (width, height) = self.native;
         let (mut horizontal, mut vertical) = (0u32, 0u32);
         // SAFETY: as above.
         let aspect = unsafe {
@@ -352,12 +390,16 @@ impl Player {
             .ok()
             .filter(|()| horizontal > 0 && vertical > 0)
             .map(|()| (horizontal, vertical));
-        display_size((width, height), aspect, (max_width, max_height))
+        display_size((width, height), aspect, self.max)
             .ok_or_else(|| VideoError::Media("no picture".into()))
     }
 
-    /// The ring of shared textures, their handles duplicated into Arke's process.
-    fn make_ring(&mut self, arke_pid: u32) -> Result<Vec<u64>, VideoError> {
+    /// The ring of shared textures at the current size, their handles duplicated into Arke's
+    /// process; replaces the ring there was.
+    fn make_ring(&mut self) -> Result<Vec<u64>, VideoError> {
+        self.ring.clear();
+        self.next = 0;
+        let arke_pid = self.arke_pid;
         let desc = D3D11_TEXTURE2D_DESC {
             Width: self.width,
             Height: self.height,
@@ -508,9 +550,11 @@ impl Player {
         !paused && !ended
     }
 
-    /// What the engine reported since the last call.
-    pub fn events(&self) -> Vec<PlayerEvent> {
-        self.events
+    /// What the engine reported since the last call, and size changes found while ticking.
+    pub fn events(&mut self) -> Vec<PlayerEvent> {
+        let mut events = std::mem::take(&mut self.pending);
+        let engine = self
+            .events
             .try_iter()
             .filter_map(|event| match event {
                 e if e == MF_MEDIA_ENGINE_EVENT_PLAYING.0 as u32 => Some(PlayerEvent::Playing),
@@ -521,7 +565,35 @@ impl Player {
                 }
                 _ => None,
             })
-            .collect()
+            .collect::<Vec<_>>();
+        events.extend(engine);
+        events
+    }
+
+    /// The picture changed size mid-stream (an adaptive stream, a resolution switch): the ring
+    /// is made again at the new size instead of squeezing frames into the old one. Reported
+    /// through [`Player::events`].
+    fn follow_size(&mut self) {
+        let Ok(native) = self.native_size() else {
+            return;
+        };
+        if native == self.native || native.0 == 0 || native.1 == 0 {
+            return;
+        }
+        self.native = native;
+        let remade = self.display_size().and_then(|(width, height)| {
+            self.width = width;
+            self.height = height;
+            self.make_ring()
+        });
+        self.pending.push(match remade {
+            Ok(handles) => PlayerEvent::Resized {
+                width: self.width,
+                height: self.height,
+                handles,
+            },
+            Err(err) => PlayerEvent::Error(format!("new picture size: {err}")),
+        });
     }
 
     /// Copies the engine's frame into the next texture of the ring when it has a new one, and
@@ -539,6 +611,7 @@ impl Player {
         if hr.0 != 0 {
             return None;
         }
+        self.follow_size();
         let index = self.next;
         let slot = self.ring.get(index)?;
         if !acquire(&slot.mutex, WRITE_WAIT_MS) {
@@ -635,8 +708,9 @@ impl Drop for OwnedHandle {
 }
 
 /// A Direct3D 11 device on the adapter with this LUID, for video (decoding through the media
-/// engine) and BGRA textures, safe to use from the engine's threads.
-fn device_on(luid: u64) -> Result<ID3D11Device, VideoError> {
+/// engine) and BGRA textures, safe to use from the engine's threads; and the LUID of the adapter
+/// the device is on, read back from it.
+fn device_on(luid: u64) -> Result<(ID3D11Device, u64), VideoError> {
     if luid == 0 {
         return Err(VideoError::Adapter("Arke's adapter isn't known".into()));
     }
@@ -677,7 +751,18 @@ fn device_on(luid: u64) -> Result<ID3D11Device, VideoError> {
         // SAFETY: plain setter on the device context's interface.
         let _ = unsafe { multithread.SetMultithreadProtected(true) };
     }
-    Ok(device)
+    let used = device
+        .cast::<IDXGIDevice>()
+        .ok()
+        // SAFETY: plain getter on the device's DXGI interface.
+        .and_then(|dxgi| unsafe { dxgi.GetAdapter() }.ok())
+        // SAFETY: plain getter on the adapter.
+        .and_then(|adapter| unsafe { adapter.GetDesc() }.ok())
+        .map_or(0, |desc| {
+            (u64::from(desc.AdapterLuid.HighPart.cast_unsigned()) << 32)
+                | u64::from(desc.AdapterLuid.LowPart)
+        });
+    Ok((device, used))
 }
 
 /// The size to show a picture of `native` pixels with pixel aspect ratio `aspect` (`x:y`) at,

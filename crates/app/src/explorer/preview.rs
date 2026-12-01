@@ -920,6 +920,8 @@ pub(crate) struct Previewer {
     /// The video Quick Look plays (#37), and the sound the next one starts with.
     video: Option<video::VideoView>,
     sound: video::Sound,
+    /// The video's fullscreen: asked for, and carried out on the window.
+    full: video::FullScreen,
     /// Height the pane's frame got at the last layout (less than asked for in a short window), so
     /// a PDF's pages fit what is shown.
     frame_h: Rc<Cell<Option<Pixels>>>,
@@ -951,6 +953,7 @@ impl Previewer {
             media: None,
             video: None,
             sound: video::Sound::default(),
+            full: video::FullScreen::default(),
             frame_h: Rc::default(),
             split: Rc::default(),
             info_scroll: Default::default(),
@@ -2921,6 +2924,29 @@ impl Explorer {
         };
         let preview = self.preview.as_ref()?;
         let viewport = window.viewport_size();
+        // A video in fullscreen: the picture over the whole window, nothing else of Quick Look.
+        if leaving.is_none()
+            && self.video_fullscreen()
+            && let Some(player) = self.video_player(preview, cx)
+        {
+            return Some(
+                deferred(
+                    anchored().position(point(px(0.), px(0.))).child(
+                        div()
+                            .id("ql-video-full")
+                            .debug_selector(|| "ql-video-full".into())
+                            .occlude()
+                            .w(viewport.width)
+                            .h(viewport.height)
+                            .bg(theme::video_stage())
+                            .on_scroll(|_, _, cx| cx.stop_propagation())
+                            .child(player),
+                    ),
+                )
+                .with_priority(2)
+                .into_any_element(),
+            );
+        }
         let size = look_card(viewport);
         let card = div()
             .id("quick-look")
@@ -3001,14 +3027,19 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // A playing video's black stage runs between the bars with no hairlines, like a player.
+        let video = self.video_keys_shown(preview);
         div()
             .debug_selector(|| "ql-stage".into())
             .flex_1()
             .min_h_0()
             .relative()
-            .border_y_1()
-            .border_color(theme::line())
-            .bg(look_backdrop(preview))
+            .when(!video, |d| d.border_y_1().border_color(theme::line()))
+            .bg(if video {
+                theme::video_stage()
+            } else {
+                look_backdrop(preview)
+            })
             .child(self.quick_look_body(preview, window, cx))
             .children(self.video_note(preview, cx))
             .children(self.doc_zoom_chip(preview, cx))
@@ -3333,7 +3364,10 @@ impl Explorer {
                     if let Some((width, height)) = media.resolution() {
                         parts.push(format!("{width} × {height}"));
                     }
-                    if let Some(ms) = media.duration_ms {
+                    // A playing video shows its time and length in its controls instead.
+                    if let Some(ms) = media.duration_ms
+                        && !self.video_keys_shown(preview)
+                    {
                         parts.push(arke_core::media_info::format_duration(ms));
                     }
                 }
@@ -3410,6 +3444,7 @@ impl Explorer {
                     .when(video, |d| {
                         d.child(hint(&["K"], t!("preview.ql_key_play").into_owned()))
                             .child(hint(&["←", "→"], t!("preview.ql_key_seek").into_owned()))
+                            .child(hint(&["F"], t!("preview.ql_key_fullscreen").into_owned()))
                     })
                     .child(hint(&["Enter"], t!("menu.open").into_owned()))
                     .child(hint(&["Esc"], t!("toast.close").into_owned()))

@@ -143,12 +143,23 @@ type SelectCallback = Box<dyn Fn(Vec<Arc<str>>) + Send>;
 /// `broken*` none; `noplayer*` can't be played here at all; `slow*` opens but its first frame never
 /// comes), plays
 /// and pauses when told, and seeks where it is told. It hands out no texture handles, so nothing
-/// real is ever drawn or closed. Every command it gets is kept, with its session.
+/// real is ever drawn or closed. Every command it gets is kept, with its session; a test can send
+/// a session reports of its own ([`FakeVideoHost::report`]) and see whether Quick Look gave up on
+/// it ([`FakeVideoHost::abandoned`]).
 #[derive(Default)]
 struct FakeVideoHost {
     commands: Arc<Mutex<Vec<(u64, crate::video_host::Command)>>>,
     sessions: std::sync::atomic::AtomicU64,
+    /// Each session's report channel and its abandoned flag.
+    open: Mutex<Vec<FakeVideoSession>>,
 }
+
+/// A session of [`FakeVideoHost`]: its id, where its reports go, and its abandoned flag.
+type FakeVideoSession = (
+    u64,
+    flume::Sender<crate::video_host::Report>,
+    Arc<std::sync::atomic::AtomicBool>,
+);
 
 impl FakeVideoHost {
     fn open(&self, path: &Path) -> Option<crate::video_host::VideoSession> {
@@ -163,6 +174,7 @@ impl FakeVideoHost {
         let (commands, from_session) = flume::unbounded::<Command>();
         let (to_session, reports) = flume::unbounded();
         let log = Arc::clone(&self.commands);
+        let injected = to_session.clone();
         std::thread::spawn(move || {
             let send = |report| {
                 let _ = to_session.send(report);
@@ -180,6 +192,7 @@ impl FakeVideoHost {
                     duration: Some(60.),
                     has_audio: true,
                     handles: Vec::new(),
+                    adapter: 0,
                 });
                 if !name.starts_with("slow") {
                     send(Report::Frame {
@@ -216,7 +229,26 @@ impl FakeVideoHost {
                 }
             }
         });
-        Some(VideoSession::new(id, commands, reports, |_| {}))
+        let session = VideoSession::new(id, commands, reports, |_| {});
+        self.open
+            .lock()
+            .push((id, injected, session.abandoned_flag()));
+        Some(session)
+    }
+
+    /// Sends session `id` a report, as its host would.
+    fn report(&self, id: u64, report: crate::video_host::Report) {
+        if let Some((_, sender, _)) = self.open.lock().iter().find(|(s, _, _)| *s == id) {
+            let _ = sender.send(report);
+        }
+    }
+
+    /// Whether Quick Look gave up on session `id` (its host would be ended, not kept).
+    fn abandoned(&self, id: u64) -> bool {
+        self.open
+            .lock()
+            .iter()
+            .any(|(s, _, flag)| *s == id && flag.load(Ordering::Relaxed))
     }
 
     /// The commands the host got so far, with their sessions.
