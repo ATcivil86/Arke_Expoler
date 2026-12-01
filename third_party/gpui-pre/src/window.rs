@@ -3081,6 +3081,16 @@ impl Window {
         self.invalidator.wake_platform();
     }
 
+    /// Arke: presents the last drawn scene again on the next frame, without rendering any view.
+    /// For content the renderer reads when it presents (a [`crate::SharedTexture`]'s current
+    /// frame): a video's new frame costs a present, not a render of the window's views.
+    pub fn request_present(&self) {
+        self.needs_present.set(true);
+        self.platform_window.schedule_frame();
+        // Like next-frame callbacks, this is frame demand without dirtying the window.
+        self.invalidator.wake_platform();
+    }
+
     /// Schedule a frame to be drawn on the next animation frame.
     ///
     /// This is useful for elements that need to animate continuously, such as a video player or an animated GIF.

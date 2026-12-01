@@ -280,9 +280,17 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   by the texture's size), from an instance buffer of its own, with a sampler that clamps at the
   edges; the texture's keyed mutex is held (key 0) around the draw, and a texture the producer
   holds past 8 ms is left out of that frame. `AcquireSync` reports a timeout as a success code,
-  so it is called through the vtable and its code compared. `adapter_luid` says which adapter
-  the devices were made on, so the producer (Arke's video host) makes its textures there. Arke
-  plays Quick Look's videos with it (#37).
+  so it is called through the vtable and its code compared. Which texture of the ring to draw is
+  read when the scene is presented (`SharedTexture::current_index`), so a new frame needs only
+  gpui-pre's `Window::request_present`. `adapter_luid` says which adapter the devices were made
+  on, so the producer (Arke's video host) makes its textures there. Arke plays Quick Look's
+  videos with it (#37).
+- `src/window.rs` `toggle_fullscreen` and `WindowsWindowState::fullscreen_placement`: going
+  fullscreen saves the window's whole placement (`GetWindowPlacement`: maximized or not, and the
+  restored bounds) and leaving puts it back (`SetWindowPlacement`) after upstream's own restore
+  of the style and rectangle. Upstream only put the rectangle back, so a maximized window came
+  back maximized in size but with its restored bounds as the maximized ones. Quick Look's video
+  fullscreen (#37).
 - `src/window.rs` `set_background_appearance`: `WindowBackgroundAppearance::AcrylicBackdrop` (see
   gpui-pre below) sets `DWMWA_SYSTEMBACKDROP_TYPE` to `DWMSBT_TRANSIENTWINDOW` (3), through the
   same `dwm_set_window_composition_attribute` as Mica and Mica Alt, so it needs the same Windows 11
@@ -347,8 +355,15 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   ring of Direct3D 11 textures another process shares through NT handles (BGRA, keyed mutex),
   fitted like an image (`ObjectFit::Contain` letterboxes it). Upstream's surface takes only a
   CoreVideo buffer (macOS). The ring has an id of its own, so textures opened for one ring are
-  never used for a later one that reuses a handle value. gpui-pre-windows draws it (see there).
-  Arke plays Quick Look's videos with it (#37).
+  never used for a later one that reuses a handle value. Which texture holds the frame is an
+  atomic (`SharedTexture::current`) read when the scene is presented, not when it is painted, and
+  `Window::request_present` (new) presents the last drawn scene again on the next frame without
+  rendering any view (`needs_present`, as after a draw, and the platform's frame source woken as
+  for a next-frame callback): a video's new frame costs a present, not a render of the window's
+  views. gpui-pre-windows draws it (see there). Arke plays Quick Look's videos with it (#37).
+- `src/app.rs` `App::hide_cursor_until_mouse_moves`: the platform's own call (GPUI uses it while
+  typing), for the app. Quick Look's video in fullscreen hides the pointer with its controls
+  (#37).
 - `src/platform.rs` `WindowBackgroundAppearance::AcrylicBackdrop`: a third Windows 11 backdrop
   beside `MicaBackdrop` and `MicaAltBackdrop`, applied by gpui-pre-windows (see there). Other
   platforms compare against `Blurred` only, so they treat it like any other non-blurred

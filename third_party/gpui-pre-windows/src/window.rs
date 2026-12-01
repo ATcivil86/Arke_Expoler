@@ -104,6 +104,8 @@ pub struct WindowsWindowState {
     /// Shared with [`WindowsPlatformState::draw_coordinator`] and every other window.
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
     fullscreen: Cell<Option<StyleAndBounds>>,
+    /// Arke: the window's placement when it went fullscreen, put back when it leaves.
+    fullscreen_placement: Cell<Option<WINDOWPLACEMENT>>,
     initial_placement: Cell<Option<WindowOpenStatus>>,
     hwnd: HWND,
     pub(crate) a11y: RefCell<Option<A11yState>>,
@@ -215,6 +217,7 @@ impl WindowsWindowState {
             touches: Touches::default(),
             display: Cell::new(display),
             fullscreen: Cell::new(fullscreen),
+            fullscreen_placement: Cell::new(None),
             initial_placement: Cell::new(initial_placement),
             hwnd,
             invalidate_devices,
@@ -354,6 +357,16 @@ impl WindowsWindowInner {
                     None => {
                         let (window_bounds, _) = this.state.calculate_window_bounds();
                         this.state.fullscreen_restore_bounds.set(window_bounds);
+                        // Arke: the whole placement (maximized or not, the restored bounds), put
+                        // back as it was when fullscreen ends.
+                        let mut placement = WINDOWPLACEMENT {
+                            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                            ..Default::default()
+                        };
+                        let saved = unsafe { GetWindowPlacement(this.hwnd, &mut placement) };
+                        this.state
+                            .fullscreen_placement
+                            .set(saved.is_ok().then_some(placement));
 
                         let style =
                             WINDOW_STYLE(unsafe { get_window_long(this.hwnd, GWL_STYLE) } as _);
@@ -398,6 +411,15 @@ impl WindowsWindowInner {
                     )
                 }
                 .log_err();
+                // Arke: leaving fullscreen puts the placement back exactly (a window that was
+                // maximized is maximized again, with its restored bounds as before).
+                if !this.state.is_fullscreen()
+                    && let Some(placement) = this.state.fullscreen_placement.take()
+                {
+                    unsafe { SetWindowPlacement(this.hwnd, &placement) }
+                        .context("failed to restore the window placement after fullscreen")
+                        .log_err();
+                }
             })
             .detach();
     }

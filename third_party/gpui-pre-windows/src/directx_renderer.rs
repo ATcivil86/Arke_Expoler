@@ -1044,7 +1044,7 @@ impl DirectXRenderer {
             let Some(frame) = self
                 .shared_textures
                 .ring(&devices.device, texture)
-                .and_then(|frames| frames.get(texture.index))
+                .and_then(|frames| frames.get(texture.current_index()))
             else {
                 continue;
             };

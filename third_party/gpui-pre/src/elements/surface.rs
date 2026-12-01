@@ -37,21 +37,46 @@ impl From<CFRetained<CVPixelBuffer>> for SurfaceSource {
 /// frame, the renderer while it draws one, so neither sees half a frame. The renderer opens the
 /// ring once (`ID3D11Device1::OpenSharedResource1`) on the first frame that draws it and lets it go
 /// on the first frame that doesn't; the handles stay the caller's to close.
+///
+/// Which texture holds the frame is read when the scene is presented, not when it is painted: a
+/// new frame only needs its index stored in [`SharedTexture::current`] and
+/// [`Window::request_present`], so no view renders again for it.
 #[cfg(target_os = "windows")]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct SharedTexture {
     /// Names the ring: textures opened for one id are never used for another, even when a handle
     /// value comes back for a later ring after the first one's were closed.
     pub id: u64,
     /// The ring's textures, as NT handles valid in this process.
     pub handles: Arc<[u64]>,
-    /// Which of them holds the frame to draw.
-    pub index: usize,
+    /// Which of them holds the frame to draw (an index into `handles`).
+    pub current: Arc<std::sync::atomic::AtomicUsize>,
     /// The textures' width in pixels.
     pub width: u32,
     /// The textures' height in pixels.
     pub height: u32,
 }
+
+#[cfg(target_os = "windows")]
+impl SharedTexture {
+    /// The texture holding the frame to draw.
+    pub fn current_index(&self) -> usize {
+        self.current.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl PartialEq for SharedTexture {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && Arc::ptr_eq(&self.current, &other.current)
+            && self.handles == other.handles
+            && (self.width, self.height) == (other.width, other.height)
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Eq for SharedTexture {}
 
 #[cfg(target_os = "windows")]
 impl From<SharedTexture> for SurfaceSource {
@@ -154,10 +179,7 @@ impl Element for Surface {
             // draws nothing.
             #[cfg(target_os = "windows")]
             SurfaceSource::SharedTexture(texture) => {
-                if texture.width == 0
-                    || texture.height == 0
-                    || texture.index >= texture.handles.len()
-                {
+                if texture.width == 0 || texture.height == 0 || texture.handles.is_empty() {
                     return;
                 }
                 let size = crate::size(texture.width.into(), texture.height.into());

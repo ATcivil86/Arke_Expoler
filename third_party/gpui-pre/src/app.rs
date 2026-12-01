@@ -1385,6 +1385,12 @@ impl App {
         self.platform.graphical_environment()
     }
 
+    /// Arke: hides the mouse cursor until it moves over one of the app's windows again (a video
+    /// player's controls fading out in fullscreen take the pointer with them).
+    pub fn hide_cursor_until_mouse_moves(&self) {
+        self.platform.hide_cursor_until_mouse_moves();
+    }
+
     /// Returns the current policy for hiding the cursor in response to
     /// keyboard input.
     pub fn cursor_hide_mode(&self) -> CursorHideMode {
