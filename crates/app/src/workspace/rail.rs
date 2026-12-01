@@ -552,10 +552,15 @@ impl Workspace {
     }
 
     /// The pinned list: pinned folders, then the Recycle Bin (when pinned) and the Shelf. With
-    /// Favorites hidden (#323) only the Shelf stays, as in the full sidebar.
+    /// Favorites hidden (#323) only the Shelf stays, as in the full sidebar, unless it is hidden
+    /// too.
     fn rail_pins(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // Named first, with the settings borrowed rather than the names copied on every frame:
         // drawing the buttons needs `cx` to itself.
+        let hidden_shelf = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .is_hidden(SidebarSection::Shelf);
         let (pinned, recycle_pinned): (Vec<(PathBuf, String)>, bool) = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
             if settings.is_hidden(SidebarSection::Favorites) {
@@ -611,7 +616,9 @@ impl Workspace {
                 .into_any_element(),
             );
         }
-        out.push(Self::rail_shelf(cx));
+        if !hidden_shelf {
+            out.push(Self::rail_shelf(cx));
+        }
         out
     }
 

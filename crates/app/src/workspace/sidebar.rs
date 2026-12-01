@@ -4,7 +4,8 @@
 //! The tree under This PC follows the active pane's folder (#241): the folders down to it expand
 //! by themselves and close again once it moves elsewhere.
 //! Favorites, This PC, Network and Tabs each collapse to their heading (remembered); Home doesn't.
-//! Home, Favorites and This PC can be hidden from their heading's menu (Home's from its row's) and
+//! Home, Favorites, the Shelf, This PC and Network can be hidden from their heading's menu (Home's
+//! and the Shelf's from their rows') and
 //! shown again from the menu of the sidebar's empty space (#323). The tiles belong to Favorites,
 //! under its heading (#648): hiding Home leaves them, hiding or collapsing Favorites takes them
 //! too (#463). Tiles drag like
@@ -1156,6 +1157,8 @@ fn section_id(section: SidebarSection) -> (&'static str, SharedString) {
         SidebarSection::Favorites => ("pin-list-label", t!("sidebar.favorites")),
         SidebarSection::ThisPc => ("this-pc-header", t!("sidebar.this_pc")),
         SidebarSection::Network => ("network-header", t!("sidebar.network")),
+        // The Shelf's row, not a heading; the name is what the menu of the empty space lists.
+        SidebarSection::Shelf => ("shelf-row", t!("shelf.title")),
     };
     (id, title.into_owned().into())
 }
@@ -1168,14 +1171,16 @@ const fn section_icon(section: SidebarSection) -> Icon {
         SidebarSection::Favorites => Icon::Pin,
         SidebarSection::ThisPc => Icon::Drive,
         SidebarSection::Network => Icon::Globe,
+        SidebarSection::Shelf => Icon::Shelf,
     }
 }
 
 /// The sections that can be hidden (#323, #387), in the order the menu of the sidebar's empty
 /// space lists them.
-const HIDEABLE: [SidebarSection; 4] = [
+const HIDEABLE: [SidebarSection; 5] = [
     SidebarSection::Home,
     SidebarSection::Favorites,
+    SidebarSection::Shelf,
     SidebarSection::ThisPc,
     SidebarSection::Network,
 ];
@@ -1657,10 +1662,11 @@ impl Workspace {
         let pinned = settings.pinned.clone();
         let recycle_pinned = settings.recycle_pinned;
         let home_hidden = settings.is_hidden(SidebarSection::Home);
+        let shelf_hidden = settings.is_hidden(SidebarSection::Shelf);
         // Collapsed, Favorites keeps only its heading: the tiles go with the list (#648).
         let collapsed = settings.is_collapsed(SidebarSection::Favorites);
         // Hidden (#323, #463): Favorites takes its tiles and its list (with the Recycle Bin) with
-        // it; hiding Home only removes the Home row. The Shelf stays.
+        // it; hiding Home only removes the Home row. The Shelf has its own switch.
         let list_hidden = settings.is_hidden(SidebarSection::Favorites);
         let favorites = if list_hidden {
             Vec::new()
@@ -1875,12 +1881,15 @@ impl Workspace {
                     )
                 }),
         );
-        out.extend(
-            self.render_shelf(cx)
-                .into_iter()
-                .enumerate()
-                .map(|(ix, row)| rows.item(PlaceRow::Shelf(ix), row)),
-        );
+        // Hidden (#323), the Shelf row and its items aren't built; what it holds stays.
+        if !shelf_hidden {
+            out.extend(
+                self.render_shelf(cx)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, row)| rows.item(PlaceRow::Shelf(ix), row)),
+            );
+        }
         self.drop_in(SidebarSection::Favorites, &mut out, start);
         out
     }

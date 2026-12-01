@@ -431,6 +431,7 @@ fn with_hide(hide: &str) -> Vec<String> {
         "-".to_owned(),
         t!("home.title").into_owned(),
         t!("sidebar.favorites").into_owned(),
+        t!("shelf.title").into_owned(),
         t!("sidebar.this_pc").into_owned(),
         t!("sidebar.network").into_owned(),
         "-".to_owned(),
@@ -496,20 +497,21 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
         Some(vec![
             t!("home.title").into_owned(),
             favorites.clone(),
+            t!("shelf.title").into_owned(),
             this_pc.clone(),
             network,
             "-".to_owned(),
             t!("sidebar.follow_folder").into_owned(),
         ])
     );
-    assert_eq!(checks(&ws, cx), Some(vec![true, false, false, true, false]));
+    assert_eq!(checks(&ws, cx), Some(vec![true, false, true, false, true, false]));
     pick(&ws, cx, &this_pc);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Favorites]);
     assert!(drawn(cx, "this-pc-header"), "back");
 
     let at = bounds(cx, "tab-list-end").center();
     right_click(cx, at);
-    assert_eq!(checks(&ws, cx), Some(vec![true, false, true, true, false]));
+    assert_eq!(checks(&ws, cx), Some(vec![true, false, true, true, true, false]));
     pick(&ws, cx, &favorites);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(
@@ -542,7 +544,7 @@ fn home_hides_only_its_row(cx: &mut TestAppContext) {
 
     let at = bounds(cx, "tab-list-end").center();
     right_click(cx, at);
-    assert_eq!(checks(&ws, cx), Some(vec![false, true, true, true, false]));
+    assert_eq!(checks(&ws, cx), Some(vec![false, true, true, true, true, false]));
     pick(&ws, cx, &home);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(drawn(cx, "open-home") && drawn(cx, "tile-slot-0"));
@@ -636,7 +638,7 @@ fn network_hides_and_comes_back(cx: &mut TestAppContext) {
 
     let at = bounds(cx, "tab-list-end").center();
     right_click(cx, at);
-    assert_eq!(checks(&ws, cx), Some(vec![true, true, true, false, false]));
+    assert_eq!(checks(&ws, cx), Some(vec![true, true, true, true, false, false]));
     pick(&ws, cx, &network);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(drawn(cx, "network-header"), "back");
@@ -657,7 +659,7 @@ fn heading_opens_the_sections_menu(cx: &mut TestAppContext, heading: &str) {
     );
     assert_eq!(
         checks(&ws, cx),
-        Some(vec![false, true, true, true, true, false])
+        Some(vec![false, true, true, true, true, true, false])
     );
     // Hidden from this heading's menu, shown again from another's.
     pick(&ws, cx, &this_pc);
@@ -816,4 +818,60 @@ fn section_headings_have_an_icon_and_follow_the_density(cx: &mut TestAppContext)
     assert!(drawn(cx, "pin-list-label"));
     assert!(!drawn(cx, "pin-list-label-rule"), "nothing is above it");
     assert!(drawn(cx, "this-pc-header-rule"));
+}
+
+/// The Shelf hides from its row's menu, and only the section: what it holds stays, and the empty
+/// space's menu shows it again.
+#[gpui::test]
+fn the_shelf_hides_and_comes_back(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    let held = vec![(p("a"), true), (p("b"), true)];
+    cx.update(|_, cx| {
+        crate::shelf::ShelfStore::global(cx).update(cx, |s, cx| s.add(held, cx));
+    });
+    refresh(cx);
+    let hide = t!("sidebar.hide_section").into_owned();
+    let shelf = t!("shelf.title").into_owned();
+    let held_count = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| crate::shelf::ShelfStore::global(cx).read(cx).shelf().len())
+    };
+    assert!(drawn(cx, "shelf-row"), "shown by default");
+    assert_eq!(held_count(cx), 2);
+
+    let at = bounds(cx, "shelf-row").center();
+    right_click(cx, at);
+    let rows = menu(&ws, cx).expect("the Shelf row has a menu");
+    assert!(rows.contains(&hide) && rows.contains(&shelf), "{rows:?}");
+    pick(&ws, cx, &hide);
+    assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Shelf]);
+    assert!(!drawn(cx, "shelf-row"), "gone");
+    assert!(drawn(cx, "this-pc-header"), "the other sections stay");
+    assert_eq!(held_count(cx), 2, "what it holds stays");
+
+    let at = bounds(cx, "tab-list-end").center();
+    right_click(cx, at);
+    assert_eq!(
+        checks(&ws, cx),
+        Some(vec![true, true, false, true, true, false])
+    );
+    pick(&ws, cx, &shelf);
+    assert!(current(cx).hidden_sections.is_empty());
+    assert!(drawn(cx, "shelf-row"), "back");
+    assert_eq!(held_count(cx), 2);
+}
+
+/// The Shelf is its own switch: hiding Favorites leaves it, and hiding it leaves Favorites.
+#[gpui::test]
+fn the_shelf_and_favorites_hide_apart(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    change(cx, |st| st.pinned = vec![p("c")]);
+    change(cx, |st| st.set_hidden(SidebarSection::Favorites, true));
+    refresh(cx);
+    assert!(drawn(cx, "shelf-row"));
+    change(cx, |st| {
+        st.set_hidden(SidebarSection::Favorites, false);
+        st.set_hidden(SidebarSection::Shelf, true);
+    });
+    refresh(cx);
+    assert!(!drawn(cx, "shelf-row") && drawn(cx, "pin-row-0"));
 }
