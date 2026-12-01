@@ -1344,7 +1344,7 @@ fn horizontal_tabs_stay_in_the_title_row_of_a_page(cx: &mut TestAppContext) {
         });
     });
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx)
+        ws.open_home_for_test(false, window, cx);
     });
     settle(cx);
     let title = bounds(cx, "title-row");
