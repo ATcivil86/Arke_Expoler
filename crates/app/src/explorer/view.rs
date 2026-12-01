@@ -4004,7 +4004,7 @@ impl Explorer {
             columns_view: self.columns_active(),
             search: self.search.mode,
             // A split tab's preview pane is drawn once for the tab, not by each side.
-            wants_preview: (self.display.preview_pane && !self.pane.split) || self.columns_active(),
+            wants_preview: self.display.preview_pane && (!self.pane.split || self.columns_active()),
             preview_user: crate::prefs::preview_width(),
             parent_w: Self::parent_column_width(),
             current_w: crate::prefs::view_column_width(crate::prefs::ViewColumn::Current),
