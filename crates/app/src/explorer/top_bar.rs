@@ -1,10 +1,14 @@
 //! The title row above the panes, and the first row of each pane.
 //!
-//! Title row: with tabs on top, back, forward and refresh on the left (with tabs on the side they
-//! sit in the sidebar's header, which lines up with this row); the search box in the middle; the
-//! progress ring and the window buttons on the right. It belongs to the window, not to a pane:
-//! the active pane draws it with its own search box, so each pane keeps its own query, switching
-//! panes swaps the query shown, and splitting the tab doesn't move anything.
+//! Title row: back, forward and refresh sit in the sidebar's header, which lines up with this row;
+//! the search box in the middle; the progress ring and the window buttons on the right. It belongs
+//! to the window, not to a pane: the active pane draws it with its own search box, so each pane
+//! keeps its own query, switching panes swaps the query shown, and splitting the tab doesn't move
+//! anything.
+//! - Tabs on top, the tabs take the row (`workspace/title_tabs.rs`) and the pane gives it only its
+//!   tools: the search box, resting as its magnifier at the row's end and opening while typed in
+//!   ([`layout::search_width_beside_tabs`]), and the progress ring
+//!   ([`Explorer::render_title_tools`]).
 //! - The search box rests at about [`SEARCH_SHARE`] of the row, centered on it. Long text grows it
 //!   sideways into the row's empty space, never over the buttons.
 //! - While it has focus, the pane it searches is outlined.
@@ -109,6 +113,13 @@ fn measure(cell: &Rc<Cell<Bounds<Pixels>>>) -> AnyElement {
     .into_any_element()
 }
 
+impl TitleLayout {
+    /// Records where the title row is, for a row the workspace draws (tabs on top).
+    pub(crate) fn measure_row(&self) -> AnyElement {
+        measure(&self.row)
+    }
+}
+
 impl Explorer {
     /// What the search box is doing now.
     pub(super) fn search_box_state(&self, window: &Window, cx: &gpui::App) -> SearchBox {
@@ -162,17 +173,23 @@ impl Explorer {
     }
 
     /// The search box's width for `state` (`content`: what its text needs) in the title row as
-    /// laid out last, easing toward it when the state changes.
+    /// laid out last, easing toward it when the state changes. `beside_tabs`: the tabs share the
+    /// row.
     fn search_box_width(
         &mut self,
         state: SearchBox,
         content: Pixels,
         title: &TitleLayout,
+        beside_tabs: bool,
         window: &Window,
     ) -> Pixels {
         let row = title.row.get().size.width;
-        let rest = (row * SEARCH_SHARE).clamp(search_rest_min(), search_rest_max());
-        let target = layout::search_width(title.middle.get().size.width, state, rest, content);
+        let target = if beside_tabs {
+            layout::search_width_beside_tabs(row, state, search_rest_min(), content)
+        } else {
+            let rest = (row * SEARCH_SHARE).clamp(search_rest_min(), search_rest_max());
+            layout::search_width(title.middle.get().size.width, state, rest, content)
+        };
         let now = Instant::now();
         if let Some((last, drawn)) = self.top_row.last
             && last != state
@@ -250,7 +267,7 @@ impl Explorer {
     ) -> AnyElement {
         let state = self.search_box_state(window, cx);
         let content = self.search_content_width(window, cx);
-        let width = self.search_box_width(state, content, title, window);
+        let width = self.search_box_width(state, content, title, false, window);
         self.sync_search_placeholder(width, window, cx);
         // Centered on the row, kept between the buttons on either side.
         let row = title.row.get();
@@ -310,6 +327,27 @@ impl Explorer {
         .child(super::view::caption_group(window))
         .child(Self::title_drag("title-end", cx).w(theme::s_8()))
         .into_any_element()
+    }
+
+    /// Tabs on top: what the pane puts in the title row the workspace draws around the tabs, in
+    /// order: the search box, resting as its magnifier (it opens while typed in, and holds a
+    /// query as a short field), and the progress ring while operations run.
+    pub(crate) fn render_title_tools(
+        &mut self,
+        title: &TitleLayout,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let state = self.search_box_state(window, cx);
+        let content = self.search_content_width(window, cx);
+        let width = self.search_box_width(state, content, title, true, window);
+        self.sync_search_placeholder(width, window, cx);
+        let mut tools = vec![self.render_search(state, width, window, cx)];
+        tools.extend(
+            self.render_op_center(window, cx)
+                .map(IntoElement::into_any_element),
+        );
+        tools
     }
 
     /// The search box with the pane's commands (it's drawn in the title row, outside the pane).

@@ -241,6 +241,17 @@ impl Workspace {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.recycle_pinned = pinned, cx));
     }
 
+    /// Unpinned from the sidebar, the page's title row offers to pin the Recycle Bin back.
+    fn recycle_pin_button() -> impl IntoElement {
+        crate::explorer::ghost_button(
+            "recycle-pin",
+            Icon::Pin,
+            true,
+            t!("sidebar.add_favorite"),
+            |_: &ClickEvent, _: &mut Window, cx: &mut App| Self::set_recycle_pinned(true, cx),
+        )
+    }
+
     /// Recycle Bin page for the content area, or `None` when closed.
     pub(super) fn render_recycle_page(
         &self,
@@ -255,7 +266,18 @@ impl Workspace {
         let pinned = SettingsStore::global(cx).read(cx).settings.recycle_pinned;
         // The search box, where a folder's is (#559).
         let search = page.view.read(cx).search_box();
-        let top_bar = div()
+        let top_bar = if Self::horizontal_tabs(cx) {
+            // The tab names the page: the row has the tabs, the search box and the pin button.
+            let mut tools: Vec<AnyElement> = search
+                .map(crate::page_filter::title_tool)
+                .into_iter()
+                .collect();
+            if !pinned {
+                tools.push(Self::recycle_pin_button().into_any_element());
+            }
+            self.tab_title_row(tools, window, cx)
+        } else {
+            div()
             .h(theme::h_bar())
             .flex_none()
             .flex()
@@ -285,16 +307,10 @@ impl Workspace {
             .children(search.map(crate::page_filter::title_slot))
             .child(super::drag_area("recycle-drag-end", cx).flex_1().h_full())
             // Unpinned from the sidebar: offer to pin it back.
-            .when(!pinned, |d| {
-                d.child(crate::explorer::ghost_button(
-                    "recycle-pin",
-                    Icon::Pin,
-                    true,
-                    t!("sidebar.add_favorite"),
-                    |_: &ClickEvent, _: &mut Window, cx: &mut App| Self::set_recycle_pinned(true, cx),
-                ))
-            })
-            .child(crate::explorer::caption_buttons(window));
+            .when(!pinned, |d| d.child(Self::recycle_pin_button()))
+            .child(crate::explorer::caption_buttons(window))
+            .into_any_element()
+        };
         Some(
             div()
                 .id("recycle-page")
@@ -304,7 +320,6 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .child(top_bar)
-                .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     // Same paper surface as the file list.
                     div()

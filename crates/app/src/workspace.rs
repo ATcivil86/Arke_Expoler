@@ -54,6 +54,7 @@ mod tabdrag;
 mod tabghost;
 mod tabmove;
 mod tabstrip;
+mod title_tabs;
 // The uninstaller is Windows-only (`crate::uninstall`).
 #[cfg(windows)]
 mod uninstall_page;
@@ -2668,11 +2669,17 @@ impl Workspace {
     // --- Pane area ---
 
     /// The title row (search box, window buttons) over the tab's panes. The active pane draws it,
-    /// with its own search box; it spans both panes of a split, so splitting doesn't move it.
+    /// with its own search box; it spans both panes of a split, so splitting doesn't move it. Tabs
+    /// on top, the tabs take the row and the pane gives its search box to put after them.
     fn render_panes(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let view = self.active_view().clone();
         let title = self.title_layout.clone();
-        let title_row = view.update(cx, |e, cx| e.render_title_row(&title, window, cx));
+        let title_row = if Self::horizontal_tabs(cx) {
+            let tools = view.update(cx, |e, cx| e.render_title_tools(&title, window, cx));
+            self.tab_title_row(tools, window, cx)
+        } else {
+            view.update(cx, |e, cx| e.render_title_row(&title, window, cx))
+        };
         div()
             .flex()
             .flex_col()
@@ -2680,7 +2687,6 @@ impl Workspace {
             .min_w_0()
             .h_full()
             .child(title_row)
-            .children(self.tab_strip_under_bar(window, cx))
             .child(self.render_pane_area(window, cx))
             .into_any_element()
     }
@@ -2805,11 +2811,8 @@ impl Workspace {
             div()
                 .id("split-drop-zone")
                 .absolute()
-                .top(if Self::horizontal_tabs(cx) {
-                    theme::h_bar() + theme::h_bar()
-                } else {
-                    theme::h_bar()
-                })
+                // Under the title row, which holds the tabs too when they are on top.
+                .top(theme::h_bar())
                 .bottom(theme::paper_gap())
                 .right(theme::paper_gap())
                 .w((self.panes_width_hint() - theme::paper_gap()) / 2.)
@@ -3246,12 +3249,12 @@ impl Render for Workspace {
             .when(horizontal, |d| {
                 d.children(self.pin_drop_zone(cx).map(|zone| {
                     // An opaque card under the accent wash, since it covers the panes (and keeps
-                    // the drop from reaching what is under it). The strip is under the title row,
+                    // the drop from reaching what is under it). The strip is in the title row,
                     // right of the sidebar.
                     div()
                         .occlude()
                         .absolute()
-                        .top(theme::h_bar() * 2. + theme::s_4())
+                        .top(theme::h_bar() + theme::s_4())
                         .left(theme::sidebar_width() + theme::s_8())
                         .w(theme::sidebar_full_width() - theme::s_16())
                         .rounded(theme::r_8())
@@ -3436,16 +3439,7 @@ impl Workspace {
             .child(div().pr(theme::s_8()).child(Self::sidebar_toggle(cx)))
     }
 
-    /// Horizontal tabs: tabs on the top row like a browser, caption buttons on the far right.
-    /// Tabs on top: the strip under the title row (of the panes, or of the page shown instead).
-    pub(super) fn tab_strip_under_bar(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        Self::horizontal_tabs(cx).then(|| self.render_tab_strip(window, cx).into_any_element())
-    }
-
+    /// Tabs on top: the strip, which takes what the title row leaves (`workspace/title_tabs.rs`).
     fn render_tab_strip(&self, _window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The active tab's highlight travels to the new one when it changes (#605).
         let active = self.tabs.get(self.active).map(|t| t.id);
@@ -3492,9 +3486,10 @@ impl Workspace {
             // Dropping a tab between tabs or on the empty space to the right moves it to the end.
             .on_drop(cx.listener(Self::drop_tab_at_end))
             .h(theme::h_bar())
-            .pl(theme::s_8())
-            .pr(theme::s_8())
-            .flex_none()
+            // In the title row: it gives way to the search box and the window buttons, its tabs
+            // shrinking and then scrolling.
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(theme::s_4())
@@ -3545,6 +3540,7 @@ impl Workspace {
             )
             .child(
                 drag_area("strip-drag", cx)
+                    .debug_selector(|| "strip-drag".to_owned())
                     .flex_1()
                     .min_w(theme::s_32())
                     .h_full(),

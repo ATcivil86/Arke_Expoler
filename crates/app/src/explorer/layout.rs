@@ -7,7 +7,8 @@
 //! - how wide a split tab's shared preview is ([`shared_preview`]),
 //! - how wide the column view's columns may be dragged ([`parent_room`], [`current_room`]),
 //! - which breadcrumb segments collapse into "…" ([`collapse_crumbs`]),
-//! - how wide the title row's search box is ([`search_width`]).
+//! - how wide the title row's search box is ([`search_width`]), and beside the tabs when they
+//!   share the row ([`search_width_beside_tabs`]).
 //!
 //! Details columns work like File Explorer's: laid out left to right from Name, each with its own
 //! width (Name too). What's right of the last column is blank list background; when the columns
@@ -409,9 +410,61 @@ pub(super) fn search_width(
     }
 }
 
+/// A search box holding a query beside the tabs, not in use: a short field showing the start of it.
+pub(super) fn search_short() -> Pixels {
+    crate::theme::scaled_px(200.)
+}
+
+/// Width of the search box when the tabs share the title row with it (horizontal layout). Empty
+/// and not in use it is only its magnifier, so the tabs keep the row; holding a query, a short
+/// field ([`search_short`]); typed in, it opens to `rest` and grows with `content` (as in
+/// [`search_width`]) up to half of `row`, the tabs giving way (they shrink, then scroll). Zero
+/// `row` (not measured yet): no more than `rest`.
+pub(super) fn search_width_beside_tabs(
+    row: Pixels,
+    state: SearchBox,
+    rest: Pixels,
+    content: Pixels,
+) -> Pixels {
+    let cap = if row > px(0.) {
+        (row * 0.5).max(search_min())
+    } else {
+        rest
+    };
+    match state {
+        SearchBox::Idle { text: false } => theme::h_ctl(),
+        SearchBox::Idle { text: true } => search_short().min(cap),
+        SearchBox::Typing => content.max(rest).min(cap),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_box_beside_the_tabs() {
+        let rest = px(280.);
+        let idle = SearchBox::Idle { text: false };
+        let with_text = SearchBox::Idle { text: true };
+        let typing = SearchBox::Typing;
+        let w = |row: f32, state: SearchBox, content: f32| {
+            search_width_beside_tabs(px(row), state, rest, px(content))
+        };
+        // Empty and not in use: only the magnifier, however wide the row.
+        assert_eq!(w(1400., idle, 0.), theme::h_ctl());
+        assert_eq!(w(0., idle, 0.), theme::h_ctl());
+        // Holding a query: a short field.
+        assert_eq!(w(1400., with_text, 900.), search_short());
+        // Typed in: the usual width, growing with the text up to half the row.
+        assert_eq!(w(1400., typing, 0.), rest);
+        assert_eq!(w(1400., typing, 500.), px(500.));
+        assert_eq!(w(1400., typing, 1200.), px(700.));
+        // A narrow row still leaves the field its minimum.
+        assert_eq!(w(200., typing, 0.), search_min());
+        // Not measured yet: no more than the usual width.
+        assert_eq!(w(0., typing, 900.), rest);
+    }
 
     #[test]
     fn search_box_width_per_state() {
