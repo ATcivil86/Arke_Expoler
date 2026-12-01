@@ -3353,8 +3353,10 @@ impl Workspace {
     /// column; no name, since the taskbar and Alt+Tab already show it.
     fn render_brand_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::assets::Icon;
-        use crate::explorer::{GoBack, GoForward, Refresh, ghost_button};
+        use crate::explorer::{GoBack, GoForward, Refresh, ghost_button, ghost_button_signal};
         let (can_back, can_forward, can_refresh) = self.active_view().read(cx).nav_state();
+        // With animations off, a refresh that just landed tints the button instead (#612).
+        let refreshed = self.active_view().read(cx).refresh_tinted();
         let view = self.active_view().clone();
         let nav = move |run: fn(&mut Explorer, &mut Window, &mut Context<Explorer>)| {
             let view = view.clone();
@@ -3422,9 +3424,10 @@ impl Workspace {
                         nav(|e, w, cx| e.go_forward(&GoForward, w, cx)),
                     )),
             )
-            .child(ghost_button(
+            .child(ghost_button_signal(
                 "refresh",
                 Icon::Refresh,
+                refreshed,
                 can_refresh,
                 t!("nav.refresh"),
                 nav(|e, w, cx| e.refresh(&Refresh, w, cx)),
