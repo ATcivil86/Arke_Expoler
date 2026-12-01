@@ -182,6 +182,9 @@ impl Explorer {
     /// (see [`Self::poll_conflict_ask`]), after any open before it.
     pub(super) fn handle_conflict_ask(&mut self, ask: Box<Ask>, cx: &mut Context<Self>) {
         self.confirm_dialog.conflicts.waiting.push_back(ask);
+        // Drawn only while this pane is: in a tab in the background the job would wait unseen
+        // (its turn on the drive can come long after the paste, #642).
+        cx.emit(super::ExplorerEvent::ConflictAsked);
         cx.notify();
     }
 

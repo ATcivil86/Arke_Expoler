@@ -483,6 +483,10 @@ pub(crate) enum ExplorerEvent {
         dir: PathBuf,
         names: Vec<Arc<str>>,
     },
+    /// A copy or move from this pane asks about the names taken where it goes. The question is
+    /// drawn over this pane and the job waits for it, so the workspace brings the pane's tab
+    /// forward if another one is shown (#642).
+    ConflictAsked,
     /// Needs a login for this network location (Workspace opens the dialog).
     NetLogin(PathBuf),
     /// Extracting an archive needs its password (Workspace asks, then calls `extract_archive`).
