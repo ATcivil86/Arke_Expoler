@@ -232,8 +232,8 @@ mod tests {
         assert!(rank_paths(&list, "zzz").is_empty());
     }
 
-    /// Names match fuzzily, locations by the words typed: "ure" finds the item from Pictures, not
-    /// the one from C:\Users\me\Documents that a fuzzy match would also take (u…r…e).
+    /// Names match fuzzily, locations by the words typed: "res" finds the item from Pictures, not
+    /// the one from C:\Users\me\Documents that a fuzzy match would also take (r…e…s).
     #[test]
     fn fields_match_by_name_or_by_location() {
         let rows = [
@@ -249,7 +249,7 @@ mod tests {
             "fuzzy name"
         );
         assert_eq!(filter_fields(&rows, &how, "pictures"), Some(vec![1]));
-        assert_eq!(filter_fields(&rows, &how, "ure"), Some(vec![1]));
+        assert_eq!(filter_fields(&rows, &how, "res"), Some(vec![1]));
         assert_eq!(
             filter_fields(&rows, &how, "D:"),
             Some(vec![2]),
@@ -257,7 +257,7 @@ mod tests {
         );
         assert_eq!(filter_fields(&rows, &how, "zzz"), Some(Vec::new()));
         // Fields past `how` match fuzzily.
-        assert_eq!(filter_fields(&rows, &[], "ure"), Some(vec![0, 1]));
+        assert_eq!(filter_fields(&rows, &[], "res"), Some(vec![0, 1]));
     }
 
     fn names(list: &[Entry]) -> Vec<&str> {

@@ -70,9 +70,10 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     // By name, fuzzily as in a folder.
     cx.simulate_input("rpt");
     assert_eq!(shown(cx), ["report.docx"]);
-    // By original location: the words typed, so "ure" isn't found in C:\Users (u…r…e).
+    // By original location: the words typed, so "res" isn't found in C:\Users\me\Documents
+    // (r…e…s).
     cx.simulate_keystrokes("ctrl-a");
-    cx.simulate_input("ure");
+    cx.simulate_input("res");
     assert_eq!(shown(cx), ["photo.jpg"]);
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("work");
