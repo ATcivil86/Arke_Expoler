@@ -53,7 +53,7 @@ use crate::types::{
     ClipboardFiles, FileOp, Found, ItemFailure, Landing, OpOutcome, Placed, PutBack, Seen,
     SettledOp, Undo,
 };
-use crate::windows::{fast_copy, fast_move, fast_recycle, purge};
+use crate::windows::{fast_copy, fast_move, fast_recycle, long_path, purge};
 
 pub mod lazy_clipboard;
 
@@ -127,8 +127,10 @@ pub fn run_on_sta<T: Send>(f: impl FnOnce() -> T + Send) -> std::io::Result<T> {
     })
 }
 
+/// The shell item for `path`. One past `MAX_PATH` is parsed in its short enough form
+/// ([`long_path::shell_form`]): on a share the shell can't parse it otherwise (#645).
 fn shell_item(path: &Path) -> Result<IShellItem, PlatformError> {
-    let w = wide(path.as_os_str());
+    let w = wide(long_path::shell_form(path).as_os_str());
     // SAFETY: w is a NUL-terminated wide string that outlives the call.
     unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) }.map_err(|source| {
         PlatformError::Path {
@@ -233,8 +235,21 @@ mod recorder {
             if guard.inside_made(source.as_deref(), folder.as_deref(), name.as_deref()) {
                 return Ok(());
             }
+            // Only the file the user chose to replace at this target, if any, matters.
+            let seen = folder
+                .as_deref()
+                .and_then(|folder| {
+                    super::Guard::target(source.as_deref(), folder, name.as_deref())
+                })
+                .and_then(|target| {
+                    // Taken as this target: found by its long name, it is the file here (#645).
+                    guard.replaced_at(&target).map(|seen| super::Seen {
+                        path: target,
+                        ..*seen
+                    })
+                });
             super::guard(
-                &guard.replaced,
+                seen.as_slice(),
                 source.as_deref(),
                 folder.as_deref(),
                 name.as_deref(),
@@ -1112,8 +1127,10 @@ pub fn perform_elevated(
 
 /// What the progress sink checks before each item it is about to write ([`guard`]).
 struct Guard {
-    /// The files the user chose to replace, as they saw them.
-    replaced: Vec<Seen>,
+    /// The files the user chose to replace, as they saw them, by
+    /// [`arke_core::path::compare_key`]: looked up once per item, so thousands of them cost no
+    /// more per item than one (#642).
+    replaced: std::collections::HashMap<String, Seen>,
     /// Targets found free so far ([`arke_core::path::compare_key`]). The operation makes them,
     /// so nothing but what it puts there can be inside one yet: items going into one need no
     /// look (one per file in a folder tree copied whole, a network round trip on a share).
@@ -1123,9 +1140,28 @@ struct Guard {
 impl Guard {
     fn new(replaced: Vec<Seen>) -> Self {
         Self {
-            replaced,
+            replaced: replaced
+                .into_iter()
+                .map(|seen| (arke_core::path::compare_key(&seen.path), seen))
+                .collect(),
             made: std::cell::RefCell::default(),
         }
+    }
+
+    /// The file the user chose to replace at `target`, if any. Past `MAX_PATH` the engine
+    /// reports folders by their 8.3 names (#645), which are read back to the long ones.
+    fn replaced_at(&self, target: &Path) -> Option<&Seen> {
+        use arke_core::path::compare_key;
+        if self.replaced.is_empty() {
+            return None;
+        }
+        self.replaced.get(&compare_key(target)).or_else(|| {
+            target
+                .to_string_lossy()
+                .contains('~')
+                .then(|| long_form(target))
+                .and_then(|long| self.replaced.get(&compare_key(&long)))
+        })
     }
 
     /// The target `name` (or the source's own name) in `folder`.
@@ -1241,7 +1277,15 @@ fn perform_recorded(
         } => Some(paths.as_slice()),
         _ => None,
     };
-    let shorts = recycled.map_or_default(short_forms);
+    // The engine reports items past `MAX_PATH` by their 8.3 names: recycled ones, and moved ones
+    // (#645), whose undo would otherwise put them back under those names.
+    let shorts = match (recycled, settled) {
+        (Some(paths), _) => short_forms(paths.iter().map(PathBuf::as_path)),
+        (None, Some(settled)) if settled.is_move() => {
+            short_forms(settled.items.iter().map(|item| item.source.as_path()))
+        }
+        _ => Vec::new(),
+    };
     let top = match op {
         // A permanent delete run as administrator goes through the engine too (Arke's own walk
         // can't), which also reports what is inside each item.
@@ -1268,22 +1312,33 @@ fn perform_recorded(
     .into();
     let mut failed = Vec::new();
     let mut unrecorded = false;
-    let result = run(
-        op,
-        owner,
-        silent,
-        Some(&recorder),
-        &mut failed,
-        &mut unrecorded,
-        settled,
-        elevate,
-    );
+    let mut direct = Vec::new();
+    // Run as administrator, everything goes through the engine: only it can ask for that.
+    let engine_part = if elevate {
+        Some(std::borrow::Cow::Borrowed(op))
+    } else {
+        direct_part(op, cancel.as_deref(), &mut direct, &mut failed)
+    };
+    let result = match engine_part {
+        Some(part) => run(
+            &part,
+            owner,
+            silent,
+            Some(&recorder),
+            &mut failed,
+            &mut unrecorded,
+            settled,
+            elevate,
+        ),
+        None => Ok(OpOutcome::Done),
+    };
     // SAFETY: recorder wraps the Recorder created above on this thread; as_impl returns it.
     let sink = unsafe { windows::core::AsImpl::<Recorder>::as_impl(&recorder) };
-    let mut done = sink.done.take();
+    let mut done = direct;
+    done.extend(sink.done.take());
     failed.extend(failures(sink.failed.take()));
+    long_names_back(&shorts, &mut done);
     if let Some(paths) = recycled {
-        long_names_back(&shorts, &mut done);
         let cancelled = cancel.is_some_and(|p| p.cancel.load(std::sync::atomic::Ordering::Relaxed));
         if matches!(result, Ok(OpOutcome::Cancelled)) && !cancelled {
             bad_names_inside(paths, &done, &mut failed);
@@ -1330,31 +1385,22 @@ fn long_form(path: &Path) -> PathBuf {
     arke_core::path::unverbatim(&PathBuf::from(String::from_utf16_lossy(&buf[..len])))
 }
 
-/// Short (8.3) names of items whose paths are over 260 characters, which the copy engine reports
-/// recycled items by. Mapped back with [`long_names_back`] so undo restores the real names.
-fn short_forms(paths: &[PathBuf]) -> Vec<((String, String), PathBuf)> {
-    use windows::Win32::Storage::FileSystem::GetShortPathNameW;
-    const MAX_PATH: usize = 260;
+/// Short (8.3) names of items whose paths are past `MAX_PATH`, which the copy engine reports
+/// recycled and moved items by. Mapped back with [`long_names_back`] so undo restores the real
+/// names. Costs nothing more than a length count for a path that fits.
+fn short_forms<'a>(paths: impl Iterator<Item = &'a Path>) -> Vec<((String, String), PathBuf)> {
     paths
-        .iter()
-        .filter(|p| p.as_os_str().len() >= MAX_PATH)
+        .filter(|p| arke_core::path::over_max_path(p))
         .filter_map(|path| {
             let folder = path.parent()?;
-            let long = windows::core::HSTRING::from(arke_core::path::verbatim(path).as_os_str());
-            let mut buf = vec![0u16; 32_768];
-            // SAFETY: `long` is NUL-terminated and buf is writable for its whole length.
-            let len = unsafe { GetShortPathNameW(&long, Some(&mut buf)) } as usize;
-            if len == 0 || len >= buf.len() {
-                return None;
-            }
-            let short = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
+            let short = long_path::short_form(path)?;
             let name = short.file_name()?.to_os_string();
-            Some((recycled_key(folder, &name), path.clone()))
+            Some((recycled_key(folder, &name), path.to_path_buf()))
         })
         .collect()
 }
 
-/// Replaces short (8.3) origins of recycled items with the paths that were asked for.
+/// Replaces short (8.3) origins of recycled or moved items with the paths that were asked for.
 fn long_names_back(shorts: &[((String, String), PathBuf)], done: &mut [Done]) {
     if shorts.is_empty() {
         return;
@@ -1370,6 +1416,93 @@ fn long_names_back(shorts: &[((String, String), PathBuf)], done: &mut [Done]) {
                 from.clone_from(long);
             }
         }
+    }
+}
+
+/// What of `op` is done here rather than by the engine: a rename, a new folder or a new file whose
+/// path is past `MAX_PATH` (#645). The shell can't take such a path on a share at all, and on a
+/// drive the engine works by 8.3 names and reports the item by them, so its undo would bring back
+/// the 8.3 name. Done here by the file system with `\\?\` paths ([`long_path`]), each as the
+/// engine would do it: nothing is replaced, and what fails is reported with the rest. Returns what
+/// is left for the engine, `None` when nothing is; for an operation with no such path, all of it.
+fn direct_part<'a>(
+    op: &'a FileOp,
+    progress: Option<&crate::types::OpProgress>,
+    done: &mut Vec<Done>,
+    failed: &mut Vec<ItemFailure>,
+) -> Option<std::borrow::Cow<'a, FileOp>> {
+    use arke_core::path::over_max_path;
+    use std::borrow::Cow;
+    let long = |path: &Path, name: &str| {
+        over_max_path(path) || path.parent().is_some_and(|p| over_max_path(&p.join(name)))
+    };
+    match op {
+        FileOp::Rename { path, new_name } if long(path, new_name) => {
+            direct_rename(path, new_name, progress, done, failed);
+            None
+        }
+        FileOp::RenameMany { items } if items.iter().any(|(p, n)| long(p, n)) => {
+            let mut rest = Vec::new();
+            for (path, new_name) in items {
+                if long(path, new_name) {
+                    direct_rename(path, new_name, progress, done, failed);
+                } else {
+                    rest.push((path.clone(), new_name.clone()));
+                }
+            }
+            (!rest.is_empty()).then(|| Cow::Owned(FileOp::RenameMany { items: rest }))
+        }
+        FileOp::NewFolder { parent, name } | FileOp::NewFile { parent, name }
+            if over_max_path(&parent.join(name)) =>
+        {
+            let path = parent.join(name);
+            let folder = matches!(op, FileOp::NewFolder { .. });
+            match long_path::create(&path, folder) {
+                Ok(()) => {
+                    done.push(Done::Created(path));
+                    if let Some(p) = progress {
+                        p.done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                Err(error) => failed.push(ItemFailure::new(
+                    path,
+                    arke_core::failure::from_io(&error),
+                    error.to_string(),
+                )),
+            }
+            None
+        }
+        _ => Some(Cow::Borrowed(op)),
+    }
+}
+
+/// Renames `path` to `new_name` in its folder with `\\?\` paths ([`direct_part`]).
+fn direct_rename(
+    path: &Path,
+    new_name: &str,
+    progress: Option<&crate::types::OpProgress>,
+    done: &mut Vec<Done>,
+    failed: &mut Vec<ItemFailure>,
+) {
+    let Some(folder) = path.parent() else {
+        return;
+    };
+    let target = folder.join(new_name);
+    match long_path::rename(path, &target) {
+        Ok(()) => {
+            done.push(Done::Relocated {
+                from: path.to_path_buf(),
+                now: target.to_string_lossy().into_owned(),
+            });
+            if let Some(p) = progress {
+                p.done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        Err(error) => failed.push(ItemFailure::new(
+            path.to_path_buf(),
+            arke_core::failure::from_hresult(error.code().0),
+            message(&error),
+        )),
     }
 }
 
@@ -1531,8 +1664,14 @@ fn undo_with(
             let _com = Com::init()?;
             // SAFETY: COM is initialized on this thread.
             let fo: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL) }?;
+            let mut queued = 0usize;
+            let mut refused = Vec::new();
             for item in items {
-                let w = wide(&item.now);
+                if put_back_directly(item, &mut refused) {
+                    continue;
+                }
+                queued += 1;
+                let w = wide(long_path::shell_form(Path::new(&item.now)).as_os_str());
                 // SAFETY: w is a NUL-terminated wide string that outlives the call.
                 let now = unsafe {
                     SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(w.as_ptr()), None)
@@ -1563,6 +1702,10 @@ fn undo_with(
                     )
                 }?;
             }
+            if queued == 0 {
+                forget_recycled(items.iter().map(|item| item.now.as_str()));
+                return with_failures(Ok(OpOutcome::Done), refused);
+            }
             let cookie = sink.and_then(|sink| {
                 // SAFETY: valid interfaces; the sink stays registered until Unadvise below.
                 unsafe { fo.Advise(sink) }
@@ -1570,9 +1713,11 @@ fn undo_with(
                     .ok()
             });
             // With Arke's sink, which refuses any old name that is taken now, a name taken in the
-            // moment after its look gets a new one instead of a question; without it, Windows
-            // asks as it always did.
-            let flags = if cookie.is_some() {
+            // moment after its look gets a new one instead of a question. Without it Windows asks
+            // as it always did, but only where its window is shown: with Arke's progress
+            // (`FOF_SILENT`) the engine would wait on a question nobody sees (#642), so the name
+            // is renamed then too.
+            let flags = if cookie.is_some() || HIDE_PROGRESS.get() {
                 FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR
             } else {
                 FILEOPERATION_FLAGS(0)
@@ -1586,7 +1731,49 @@ fn undo_with(
                 let _ = unsafe { fo.Unadvise(cookie) };
             }
             forget_recycled(items.iter().map(|item| item.now.as_str()));
-            result
+            with_failures(result, refused)
+        }
+    }
+}
+
+/// Puts `item` back by renaming it with `\\?\` paths when where it is, or where it goes back
+/// to, is past `MAX_PATH` (#645): the shell can't take such a path on a share, and on a drive the
+/// engine would work by 8.3 names. Returns whether it was handled here; one that goes back to
+/// another volume is left to the engine, which copies. A name taken now is refused, never
+/// replaced, as the sink refuses it for the engine ([`guard`]); that and any other failure go to
+/// `failed`.
+fn put_back_directly(item: &PutBack, failed: &mut Vec<ItemFailure>) -> bool {
+    use arke_core::failure::{FailReason, from_hresult};
+    use arke_core::path::over_max_path;
+    let now = Path::new(&item.now);
+    let target = item.parent.join(&item.name);
+    if !over_max_path(now) && !over_max_path(&target) {
+        return false;
+    }
+    // A move that merged a folder into one of the same name removed the folder its items were
+    // in: it comes back for them.
+    let parent = arke_core::path::verbatim(&item.parent);
+    if std::fs::symlink_metadata(&parent).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && let Err(error) = std::fs::create_dir_all(&parent)
+    {
+        log::warn!("undo: {} can't be made: {error}", item.parent.display());
+    }
+    match long_path::rename(now, &target) {
+        Ok(()) => true,
+        Err(error)
+            if error.code() == windows::Win32::Foundation::ERROR_NOT_SAME_DEVICE.to_hresult() =>
+        {
+            false
+        }
+        Err(error) => {
+            let reason = from_hresult(error.code().0);
+            let at = if reason == FailReason::NameTaken {
+                target
+            } else {
+                now.to_path_buf()
+            };
+            failed.push(ItemFailure::new(at, reason, message(&error)));
+            true
         }
     }
 }
@@ -1729,8 +1916,12 @@ fn run(
                     folder = Some((placed.folder.as_path(), into.clone()));
                     into
                 };
-                // "Keep both": the free name Arke picked.
-                let new_name = placed.new_name().map(wide);
+                // "Keep both": the free name Arke picked. An item past `MAX_PATH` may be handed
+                // over by its 8.3 name (`shell_item`): it keeps its own (#645).
+                let new_name = placed
+                    .new_name()
+                    .map(wide)
+                    .or_else(|| own_name_if_shortened(&placed.source).map(wide));
                 let name = new_name
                     .as_ref()
                     .map_or_else(PCWSTR::null, |n| PCWSTR(n.as_ptr()));
@@ -1842,6 +2033,13 @@ fn run(
     result
 }
 
+/// The item's own name when [`shell_item`] hands it to the engine by its 8.3 name, which the
+/// engine would otherwise give the copy; `None` for every path that fits `MAX_PATH`.
+fn own_name_if_shortened(path: &Path) -> Option<&std::ffi::OsStr> {
+    let name = path.file_name()?;
+    (long_path::shell_form(path).file_name() != Some(name)).then_some(name)
+}
+
 /// What a copy or move adds to the engine's flags, so that its conflict dialog never comes up.
 /// Arke has settled every name, and the sink refuses any target taken by anything else ([`guard`])
 /// before the engine gets to it; a folder of the same name never reaches the engine either (Arke
@@ -1896,7 +2094,12 @@ unsafe fn finish(
         flags
     };
     // With Arke's own progress: no progress window (FOF_SILENT) and no error UI
-    // (FOF_NOERRORUI; failures are skipped and reported at the end). Confirmations remain.
+    // (FOF_NOERRORUI; failures are skipped and reported at the end). Confirmations remain, but
+    // the engine asks some of them in its progress window: a name conflict it put off to the end
+    // of a long copy (COPYENGINE_S_PENDING) is asked there, hidden, and the operation waits for
+    // ever with neither progress nor a way to cancel (#642, in 0.10, when Windows still asked
+    // about a paste's names). So nothing that can meet a taken name runs here without
+    // FOF_NOCONFIRMATION or FOF_RENAMEONCOLLISION (`settled_flags`, `undo_with`).
     let flags = if HIDE_PROGRESS.get() {
         flags | windows::Win32::UI::Shell::FOF_SILENT | windows::Win32::UI::Shell::FOF_NOERRORUI
     } else {
@@ -2110,7 +2313,8 @@ fn drag_data_object(
         return plain();
     }
     let parse = |path: &Path| {
-        let name = wide(path.as_os_str());
+        // Past `MAX_PATH`, by a form the shell can parse (#645).
+        let name = wide(long_path::shell_form(path).as_os_str());
         let mut pidl = std::ptr::null_mut();
         // SAFETY: name is NUL-terminated; pidl is an out variable, owned by the caller on success.
         unsafe { SHParseDisplayName(PCWSTR(name.as_ptr()), None, &raw mut pidl, 0, None) }
@@ -2521,7 +2725,8 @@ pub(crate) fn shell_data_object(
     }
     let mut pidls = Pidls(Vec::with_capacity(paths.len()));
     for path in paths {
-        let name = wide(path.as_os_str());
+        // Past `MAX_PATH`, by a form the shell can parse (#645).
+        let name = wide(long_path::shell_form(path).as_os_str());
         let mut pidl = std::ptr::null_mut();
         // SAFETY: name is NUL-terminated; pidl is an out variable owned by Pidls on success.
         unsafe { SHParseDisplayName(PCWSTR(name.as_ptr()), None, &raw mut pidl, 0, None) }?;
@@ -3390,6 +3595,225 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&x).unwrap(), "x");
         assert!(!into.join("x.txt").exists());
+    }
+
+    /// A paste of a folder onto a copy of itself with hundreds of names taken (#642), settled as
+    /// the dialog's "for all" buttons settle it, runs through the engine without a question and
+    /// within the test's time: every file the user chose to replace is replaced, every one kept
+    /// as both lands under its new name, every free one lands, and each counts as done.
+    #[test]
+    fn a_large_settled_paste_never_waits_on_a_question() {
+        const FILES: usize = 400;
+        const TAKEN: usize = 200;
+        const KEPT: usize = 50;
+        let sb = Sandbox::new("many-conflicts");
+        let (pics, into) = (sb.0.join(r"src\Pics"), sb.0.join(r"dest\Pics"));
+        let mut items = Vec::new();
+        let mut replaced = Vec::new();
+        for i in 0..FILES {
+            let name = format!("pic{i:03}.txt");
+            let source = sb.file(&format!(r"src\Pics\{name}"), "new");
+            let landing = if i < TAKEN {
+                let old = sb.file(&format!(r"dest\Pics\{name}"), "old");
+                if i < TAKEN - KEPT {
+                    let meta = fs::metadata(&old).unwrap();
+                    replaced.push(Seen {
+                        path: old,
+                        size: meta.len(),
+                        modified: meta.modified().ok(),
+                    });
+                    Landing::Replaces
+                } else {
+                    Landing::Renamed(format!("pic{i:03} (2).txt"))
+                }
+            } else {
+                Landing::Free
+            };
+            items.push(placed(&source, &into, landing));
+        }
+        let op = SettledOp {
+            items,
+            replaced,
+            ..SettledOp::plain(FileOp::Copy {
+                sources: vec![pics],
+                dest: sb.0.join("dest"),
+            })
+        };
+        let progress = Arc::new(crate::types::OpProgress::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let running = Arc::clone(&progress);
+        std::thread::spawn(move || {
+            let _ = tx.send(perform_settled(&op, None, &running));
+        });
+        let (result, _) = rx
+            .recv_timeout(Duration::from_secs(120))
+            .expect("the paste did not finish: Windows may be waiting on a question");
+        assert_eq!(result.map_err(|e| e.to_string()), Ok(OpOutcome::Done));
+        assert_eq!(sb.names(r"dest\Pics").len(), FILES + KEPT);
+        for i in 0..FILES {
+            let at = into.join(format!("pic{i:03}.txt"));
+            let expected = if (TAKEN - KEPT..TAKEN).contains(&i) {
+                "old"
+            } else {
+                "new"
+            };
+            assert_eq!(fs::read_to_string(&at).unwrap(), expected, "{i}");
+        }
+        assert_eq!(
+            fs::read_to_string(into.join("pic199 (2).txt")).unwrap(),
+            "new"
+        );
+        assert_eq!(progress.done.load(Ordering::Relaxed), FILES as u64);
+    }
+
+    /// A folder whose path is past `MAX_PATH` (#645): `deep` under the sandbox, made by `\\?\`
+    /// path, with `abcdefg.zip` in it.
+    fn deep_folder(sb: &Sandbox) -> (PathBuf, PathBuf) {
+        let deep = sb
+            .0
+            .join("a".repeat(arke_core::path::NAME_MAX))
+            .join("b".repeat(100));
+        fs::create_dir_all(arke_core::path::verbatim(&deep)).unwrap();
+        let file = deep.join("abcdefg.zip");
+        fs::write(arke_core::path::verbatim(&file), "zip").unwrap();
+        assert!(arke_core::path::over_max_path(&file));
+        (deep, file)
+    }
+
+    /// The names in `folder`, read by its `\\?\` path.
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(arke_core::path::verbatim(folder))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Past `MAX_PATH` (#645): a rename and its undo bring back the real name, not an 8.3 one; a
+    /// folder of the longest name a folder can hold is made, and one a unit longer is refused
+    /// with the reason and nothing made; a file is copied out and into such a folder.
+    #[test]
+    fn long_paths_rename_undo_create_and_copy() {
+        let sb = Sandbox::new("long");
+        let (deep, file) = deep_folder(&sb);
+        let (result, undo_step) = tracked(FileOp::Rename {
+            path: file.clone(),
+            new_name: "a.zip".into(),
+        });
+        assert_eq!(result.map_err(|e| e.to_string()), Ok(OpOutcome::Done));
+        assert_eq!(names_in(&deep), ["a.zip"]);
+        let Some(Undo::PutBack(back)) = &undo_step else {
+            panic!("a rename is put back: {undo_step:?}");
+        };
+        assert_eq!(back[0].name, "abcdefg.zip");
+        let progress = Arc::new(crate::types::OpProgress::default());
+        assert_eq!(
+            undo_tracked(undo_step.as_ref().unwrap(), None, &progress).map_err(|e| e.to_string()),
+            Ok(OpOutcome::Done)
+        );
+        assert_eq!(names_in(&deep), ["abcdefg.zip"], "the real name, not an 8.3 one");
+
+        let longest = "c".repeat(arke_core::path::NAME_MAX);
+        let (result, _) = tracked(FileOp::NewFolder {
+            parent: deep.clone(),
+            name: longest.clone(),
+        });
+        assert_eq!(result.map_err(|e| e.to_string()), Ok(OpOutcome::Done));
+        assert!(names_in(&deep).contains(&longest));
+        let (result, _) = tracked(FileOp::NewFolder {
+            parent: deep.clone(),
+            name: "d".repeat(arke_core::path::NAME_MAX + 1),
+        });
+        assert!(
+            matches!(&result, Err(PlatformError::Items { failed }) if failed.len() == 1),
+            "{result:?}"
+        );
+        assert_eq!(names_in(&deep).len(), 2, "nothing more was made");
+
+        // The engine is handed the long folder by its 8.3 form, so only where the volume keeps
+        // 8.3 names: copied out under its own name, and a file copied into the long folder.
+        if long_path::short_form(&deep).is_none() {
+            return;
+        }
+        fs::create_dir_all(sb.0.join("out")).unwrap();
+        let (result, _) = settled(SettledOp::unchecked(FileOp::Copy {
+            sources: vec![file],
+            dest: sb.0.join("out"),
+        }));
+        assert_eq!(result.map_err(|e| e.to_string()), Ok(OpOutcome::Done));
+        assert_eq!(sb.names("out"), ["abcdefg.zip"]);
+        let short = sb.file(r"in\note.txt", "note");
+        let (result, _) = settled(SettledOp::unchecked(FileOp::Copy {
+            sources: vec![short],
+            dest: deep.clone(),
+        }));
+        assert_eq!(result.map_err(|e| e.to_string()), Ok(OpOutcome::Done));
+        assert!(names_in(&deep).contains(&"note.txt".to_owned()));
+    }
+
+    /// The same folder reached through a share (`\\localhost\C$`, #645), where the shell can't
+    /// parse a path past `MAX_PATH` at all: its items are still handed to the engine, and a
+    /// rename and its undo work. Skipped where the administrative share can't be reached or the
+    /// volume keeps no 8.3 names.
+    #[test]
+    fn long_paths_on_a_share_rename_and_reach_the_shell() {
+        let sb = Sandbox::new("long-share");
+        let (deep, file) = deep_folder(&sb);
+        let local = sb.0.to_string_lossy().into_owned();
+        let Some((drive, rest)) = local.split_once(":\\") else {
+            return;
+        };
+        let share = |p: &Path| {
+            let tail = p.strip_prefix(&sb.0).unwrap();
+            PathBuf::from(format!(r"\\localhost\{drive}$\{rest}")).join(tail)
+        };
+        let (deep_unc, file_unc) = (share(&deep), share(&file));
+        if fs::metadata(arke_core::path::verbatim(&file_unc)).is_err() {
+            return;
+        }
+        let _com = Com::init().unwrap();
+        if long_path::short_form(&deep_unc).is_some() {
+            assert!(shell_item(&file_unc).is_ok(), "{}", file_unc.display());
+        }
+        let (result, undo_step) = tracked(FileOp::Rename {
+            path: file_unc,
+            new_name: "a.zip".into(),
+        });
+        assert_eq!(result.map_err(|e| e.to_string()), Ok(OpOutcome::Done));
+        assert_eq!(names_in(&deep_unc), ["a.zip"]);
+        assert_eq!(
+            undo(&undo_step.unwrap(), None, true).map_err(|e| e.to_string()),
+            Ok(OpOutcome::Done)
+        );
+        assert_eq!(names_in(&deep), ["abcdefg.zip"]);
+    }
+
+    /// The sink finds a file the user chose to replace among thousands by its path, and the
+    /// engine's 8.3 form of its folder still finds it (#642, #645).
+    #[test]
+    fn the_guard_finds_files_to_replace_by_path() {
+        let sb = Sandbox::new("guard-index");
+        let seen = |path: PathBuf| Seen {
+            path,
+            size: 1,
+            modified: None,
+        };
+        let guard = Guard::new(
+            (0..5_000)
+                .map(|i| seen(sb.0.join(format!("f{i}.txt"))))
+                .collect(),
+        );
+        assert!(guard.replaced_at(&sb.0.join("F4999.TXT")).is_some());
+        assert!(guard.replaced_at(&sb.0.join("other.txt")).is_none());
+        let (deep, file) = deep_folder(&sb);
+        let guard = Guard::new(vec![seen(file.clone())]);
+        if let Some(short) = long_path::short_form(&deep) {
+            assert_eq!(
+                guard.replaced_at(&short.join("abcdefg.zip")).map(|s| &s.path),
+                Some(&file)
+            );
+        }
     }
 
     /// A same-volume move done by `perform_tracked` renames directly and records the same undo the

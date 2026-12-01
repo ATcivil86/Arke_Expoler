@@ -1318,6 +1318,11 @@ impl Workspace {
                 }
             }
             ExplorerEvent::Activated => self.activate_pane(tab_ix, pane_ix, window, cx),
+            // The question is drawn over the pane that asks: its tab comes forward (#642).
+            ExplorerEvent::ConflictAsked if tab_ix != self.active => {
+                self.activate_pane(tab_ix, pane_ix, window, cx);
+            }
+            ExplorerEvent::ConflictAsked => {}
             ExplorerEvent::NetLogin(path) if arke_core::remote::is_remote(path) => {
                 self.remote_login(path, source, window, cx);
             }

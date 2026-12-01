@@ -45,8 +45,8 @@ pub(crate) use arke_platform::windows::{
 };
 pub(crate) use arke_platform::windows::{
     app_id, cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy,
-    fast_recycle, fileops, folder_visit, hotkey, http, icons, jumplist, menu, menu_parts, net,
-    openinfolder, optical, packaged, pdf, picker, process, quick_access, recycle,
+    fast_recycle, fileops, folder_visit, hotkey, http, icons, jumplist, long_path, menu,
+    menu_parts, net, openinfolder, optical, packaged, pdf, picker, process, quick_access, recycle,
     redirection_guard, registry, shell_drop, takeover, text, tray, viewsite, virtual_drop,
 };
 #[cfg(test)]
@@ -713,8 +713,11 @@ impl Shell for WinShell {
             !arke_core::fs::is_ui_thread(),
             "open must not run on the UI thread"
         );
-        let file = wide(path.as_os_str());
-        let dir = path.parent().map(|p| wide(p.as_os_str()));
+        // Past `MAX_PATH` ShellExecuteEx cuts the path, and `…\abcdefg.zip` was opened as `…\ab`
+        // (#645): it gets a form short enough that keeps the file's own name.
+        let shown = long_path::shell_form(path);
+        let file = wide(shown.as_os_str());
+        let dir = shown.parent().map(|p| wide(p.as_os_str()));
         // SAFETY: initializes STA on this dedicated background thread; ShellExecuteEx needs COM.
         let com =
             unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
@@ -2248,7 +2251,8 @@ fn open_as(
     use windows::Win32::UI::Shell::{SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI};
     let verb = wide("openas");
     let class = wide("Unknown");
-    let file = wide(path.as_os_str());
+    // Past `MAX_PATH`, by a form short enough (#645).
+    let file = wide(long_path::shell_form(path).as_os_str());
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         // CLASSNAME: use the Unknown class's verb whatever app the file type has.
@@ -2272,7 +2276,8 @@ fn open_with_dialog(
     owner: Option<windows::Win32::Foundation::HWND>,
 ) -> windows::core::Result<()> {
     use windows::Win32::UI::Shell::{OAIF_EXEC, OPENASINFO, SHOpenWithDialog};
-    let file = wide(path.as_os_str());
+    // Past `MAX_PATH`, by a form short enough (#645).
+    let file = wide(long_path::shell_form(path).as_os_str());
     let info = OPENASINFO {
         pcszFile: PCWSTR(file.as_ptr()),
         pcszClass: PCWSTR::null(),

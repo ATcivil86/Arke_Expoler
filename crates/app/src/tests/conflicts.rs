@@ -346,3 +346,123 @@ fn cancelling_the_job_closes_its_question(cx: &mut TestAppContext) {
     });
     assert!(settled(&shell).is_empty());
 }
+
+/// A folder pasted onto a copy of itself with 1,500 files, half of them there already (#642):
+/// one question lists every taken name, "Replace all" covers every one of them, and the paste
+/// runs with each item landing as chosen and its job finishing. Pasted again, Skip all leaves
+/// only the free ones. Nothing waits past the test's time.
+#[gpui::test]
+fn a_large_conflicting_paste_asks_once_and_applies_to_all(cx: &mut TestAppContext) {
+    const FILES: usize = 1_500;
+    const TAKEN: usize = 750;
+    let fs = FakeFs::new();
+    let names: Vec<String> = (0..FILES).map(|i| format!("IMG_{i:04}.jpg")).collect();
+    let pics = || Entry::new("Pics", EntryKind::Dir, 0, None, 0);
+    fs.insert_dir(r"C:\src", vec![pics()]);
+    fs.insert_dir(
+        r"C:\src\Pics",
+        names.iter().map(|n| dated(n, 2, 2_000)).collect::<Vec<_>>(),
+    );
+    fs.insert_dir(r"C:\dst", vec![pics()]);
+    fs.insert_dir(
+        r"C:\dst\Pics",
+        names[..TAKEN]
+            .iter()
+            .map(|n| dated(n, 1, 1_000))
+            .collect::<Vec<_>>(),
+    );
+    let shell = Arc::new(FakeShell::default());
+    *shell.clipboard.lock() = Some((
+        ClipboardFiles {
+            paths: vec![PathBuf::from(r"C:\src\Pics")],
+            cut: false,
+        },
+        1,
+    ));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\dst");
+    wait_until(cx, &view, "load", loaded(r"C:\dst"));
+    let choices = |view: &Entity<Explorer>, cx: &mut VisualTestContext| -> Vec<Choice> {
+        rows(view, cx).into_iter().map(|(_, _, c)| c).collect()
+    };
+
+    cx.simulate_keystrokes("ctrl-v");
+    wait_until(cx, &view, "asks", |v| v.conflict_rows().is_some());
+    let asked = rows(&view, cx);
+    assert_eq!(asked.len(), TAKEN, "every taken name, in one question");
+    assert_eq!(asked[0].0, r"Pics\IMG_0000.jpg");
+    assert!(asked.iter().all(|(_, replaceable, _)| *replaceable));
+    let replace_all = cx
+        .debug_bounds("conflict-all-replace")
+        .expect("Replace all is drawn");
+    cx.simulate_click(replace_all.center(), gpui::Modifiers::none());
+    assert_eq!(choices(&view, cx), [Choice::Replace; TAKEN]);
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "pasted", |v| v.running.count() == 0);
+    assert!(!asking(&view, cx));
+    let [op] = settled(&shell).try_into().unwrap();
+    assert_eq!(op.items.len(), FILES);
+    assert!(
+        op.items
+            .iter()
+            .all(|p| p.folder == Path::new(r"C:\dst\Pics")),
+        "each file goes into the folder it merges with"
+    );
+    let replacing = op
+        .items
+        .iter()
+        .filter(|p| p.landing == Landing::Replaces)
+        .count();
+    assert_eq!(replacing, TAKEN);
+    assert_eq!(op.replaced.len(), TAKEN, "every file the user saw");
+    assert!(
+        finished_jobs(cx).last().is_some_and(|(_, done)| *done),
+        "the paste's job finished"
+    );
+
+    // Again, with Skip for all: only the free half goes.
+    cx.simulate_keystrokes("ctrl-v");
+    wait_until(cx, &view, "asks again", |v| v.conflict_rows().is_some());
+    cx.simulate_keystrokes("ctrl-3");
+    assert_eq!(choices(&view, cx), [Choice::Skip; TAKEN]);
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "pasted again", |v| v.running.count() == 0);
+    let ops = settled(&shell);
+    let skipped = ops.last().unwrap();
+    assert_eq!(skipped.items.len(), FILES - TAKEN);
+    assert!(skipped.items.iter().all(|p| p.landing == Landing::Free));
+    assert!(skipped.replaced.is_empty());
+    assert!(shell.unsettled.lock().is_empty(), "Windows is never asked");
+}
+
+/// A question that comes while its tab is in the background brings the tab forward: the
+/// question is drawn over the pane that asks, and the job would otherwise wait unseen (#642).
+#[gpui::test]
+fn a_question_from_a_tab_in_the_background_brings_it_forward(cx: &mut TestAppContext) {
+    let fs = two_folders();
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\src");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\src"));
+    ws.update_in(cx, |ws, window, cx| {
+        let at = ws.tab_views().count();
+        ws.open_tab(PathBuf::from(r"C:\dst"), at, true, window, cx);
+    });
+    let second = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &second, "load", loaded(r"C:\dst"));
+    assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
+
+    first.update(cx, |v, cx| {
+        v.run_transfer(everything(), PathBuf::from(r"C:\dst"), false, cx);
+    });
+    wait_until(cx, &first, "asks", |v| v.conflict_rows().is_some());
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active),
+        0,
+        "the tab that asks comes forward"
+    );
+    cx.simulate_keystrokes("escape");
+    wait_until(cx, &first, "cancelled", |v| {
+        v.conflict_rows().is_none() && v.running.count() == 0
+    });
+    assert!(settled(&shell).is_empty());
+}
