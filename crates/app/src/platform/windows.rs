@@ -1360,7 +1360,10 @@ impl Shell for WinShell {
             !arke_core::fs::is_ui_thread(),
             "eject_drive must not run on the UI thread"
         );
-        Ok(crate::platform::windows::eject::eject_drive(root)?)
+        Ok(crate::platform::windows::eject::eject_drive(
+            root,
+            &crate::shell_host::eject_with_verb,
+        )?)
     }
 
     fn choose_app(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {

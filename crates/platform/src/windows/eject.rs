@@ -7,9 +7,11 @@
 //!
 //! Optical drives (`DRIVE_CDROM`) are different, as in File Explorer: Eject opens the tray or
 //! releases the image (lock, dismount, allow removal, eject the media), it doesn't remove the
-//! device. Asking Plug and Play to remove a virtual drive's SCSI adapter is vetoed (#637). Only
-//! when the media can't be ejected that way (in use, no media) does it fall back to the
-//! device request, which also names whoever holds the drive.
+//! device. Asking Plug and Play to remove a virtual drive's SCSI adapter is vetoed (#637). When
+//! the media can't be ejected that way (a standard user can't open a mounted image's volume),
+//! the shell's own `eject` verb runs on the drive, as in File Explorer; it runs in the menu host
+//! (`eject_with_shell_verb`), since the drive's context menu loads third-party extensions. Only
+//! when the host isn't there does it fall back to the device request.
 
 use crate::error::EjectError;
 use std::path::Path;
@@ -21,7 +23,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA, SetupDiEnumDeviceInterfaces,
     SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
 };
-use windows::Win32::Foundation::{GENERIC_READ, HANDLE};
+use windows::Win32::Foundation::{GENERIC_READ, HANDLE, HWND};
 use windows::Win32::Storage::FileSystem::{
     BusType1394, BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES,
     FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, OPEN_EXISTING,
@@ -34,7 +36,13 @@ use windows::Win32::System::Ioctl::{
     PREVENT_MEDIA_REMOVAL, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER,
     STORAGE_PROPERTY_QUERY, StorageDeviceProperty, StorageDeviceSeekPenaltyProperty,
 };
-use windows::core::{Owned, PCWSTR};
+use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::UI::Shell::{CMF_NORMAL, CMINVOKECOMMANDINFO, IContextMenu};
+use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu, SW_SHOWNORMAL};
+use windows::core::{Owned, PCSTR, PCWSTR};
+
+use crate::error::PlatformError;
+use crate::windows::shell_drop::{pump_forever, ui_object_of};
 
 const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
@@ -375,16 +383,106 @@ fn eject_media(c: char) -> bool {
     eject_media_steps(&mut volume)
 }
 
+/// What ejecting a drive does next, after the plan and the media attempt.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    /// The drive is ejected.
+    Done,
+    /// The shell's eject verb failed, with its reason.
+    Failed(String),
+    /// Ask Plug and Play to remove the device.
+    Device,
+}
+
+/// Decides how a drive of `plan` is ejected. Optical: the media first, then the shell's `eject`
+/// verb (`None`: no menu host to run it, so the device request); the rest: the device, with
+/// neither tried.
+fn decide(
+    plan: EjectPlan,
+    media: impl FnOnce() -> bool,
+    verb: impl FnOnce() -> Option<Result<(), String>>,
+) -> Step {
+    if plan == EjectPlan::Device {
+        return Step::Device;
+    }
+    if media() {
+        return Step::Done;
+    }
+    match verb() {
+        Some(Ok(())) => Step::Done,
+        Some(Err(reason)) => Step::Failed(reason),
+        None => Step::Device,
+    }
+}
+
+/// Runs the shell's canonical `eject` verb on drive root `root`, as File Explorer's context menu
+/// does: it releases a mounted image for a standard user, who can't open its volume. Loads the
+/// drive's context menu extensions, so run it in the menu host, not in Arke. Runs on a thread of
+/// its own that keeps pumping messages afterwards, as `drop_on_folder` does.
+pub fn eject_with_shell_verb(root: std::path::PathBuf) -> Result<(), PlatformError> {
+    let (done, result) = flume::bounded(1);
+    std::thread::Builder::new()
+        .name("shell-eject".into())
+        .spawn(move || {
+            // SAFETY: first OLE call on this new thread; it is never uninitialized, since the
+            // thread pumps messages until the process exits.
+            if let Err(err) = unsafe { OleInitialize(None) } {
+                let _ = done.send(Err(err.into()));
+                return;
+            }
+            let _ = done.send(invoke_eject(&root));
+            pump_forever();
+        })?;
+    result
+        .recv()
+        .map_err(|_hung_up| PlatformError::MenuThreadNoReply)?
+}
+
+fn invoke_eject(root: &Path) -> Result<(), PlatformError> {
+    let menu: IContextMenu = ui_object_of(root, HWND::default())?;
+    // SAFETY: creates an empty popup menu; destroyed below.
+    let hmenu = unsafe { CreatePopupMenu() }?;
+    // The drive's handlers set themselves up in QueryContextMenu; the verb is only known to
+    // them after it.
+    // SAFETY: hmenu is valid; command IDs range over 1..=0x7FFF.
+    let queried = unsafe { menu.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL) }.ok();
+    let result = queried.and_then(|()| {
+        let info = CMINVOKECOMMANDINFO {
+            cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
+            // The canonical verb as an ANSI string (no CMIC_MASK_UNICODE).
+            lpVerb: PCSTR(c"eject".as_ptr().cast()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        // SAFETY: info is fully initialized with its cbSize; the verb string is static.
+        unsafe { menu.InvokeCommand(&raw const info) }
+    });
+    // Ignored: it fails only for a menu that is already gone.
+    // SAFETY: hmenu was created above and not yet destroyed.
+    let _ = unsafe { DestroyMenu(hmenu) };
+    result.map_err(PlatformError::from)
+}
+
 /// Asks Windows to eject the device holding `root`. When vetoed, returns the program or
-/// device Windows names. Call from a background thread: Windows first asks every program
-/// that has it open.
-pub fn eject_drive(root: &Path) -> Result<(), EjectError> {
+/// device Windows names. `shell_verb` runs the shell's `eject` verb on the drive (in the menu
+/// host) for an optical drive whose media couldn't be ejected directly; `None` when it can't.
+/// Call from a background thread: Windows first asks every program that has it open.
+pub fn eject_drive(
+    root: &Path,
+    shell_verb: &dyn Fn(&Path) -> Option<Result<(), String>>,
+) -> Result<(), EjectError> {
     let c = letter(root).ok_or(EjectError::NotDrive)?;
     let path = wide(format!("{c}:\\"));
     // SAFETY: path is NUL-terminated; only queries the drive type.
     let drive_type = unsafe { GetDriveTypeW(PCWSTR(path.as_ptr())) };
-    if eject_plan(drive_type) == EjectPlan::Media && eject_media(c) {
-        return Ok(());
+    match decide(
+        eject_plan(drive_type),
+        || eject_media(c),
+        || shell_verb(Path::new(&format!("{c}:\\"))),
+    ) {
+        Step::Done => return Ok(()),
+        Step::Failed(reason) => return Err(EjectError::Shell(reason)),
+        Step::Device => {}
     }
     let number = open(&format!(r"\\.\{c}:"))
         .and_then(|h| device_number(&h))
@@ -432,6 +530,36 @@ mod tests {
         assert_eq!(eject_plan(DRIVE_REMOVABLE), EjectPlan::Device);
         assert_eq!(eject_plan(DRIVE_FIXED), EjectPlan::Device);
         assert_eq!(eject_plan(0), EjectPlan::Device);
+    }
+
+    #[test]
+    fn optical_tries_media_then_the_shell_verb_and_the_device_only_without_a_host() {
+        let optical = EjectPlan::Media;
+        // Media ejected: the verb isn't run.
+        assert_eq!(
+            decide(optical, || true, || panic!("verb must not run")),
+            Step::Done
+        );
+        // Media refused (standard user, mounted image): the verb decides.
+        assert_eq!(decide(optical, || false, || Some(Ok(()))), Step::Done);
+        assert_eq!(
+            decide(optical, || false, || Some(Err("busy".into()))),
+            Step::Failed("busy".into())
+        );
+        // No menu host: today's device request.
+        assert_eq!(decide(optical, || false, || None), Step::Device);
+    }
+
+    #[test]
+    fn other_drives_go_straight_to_the_device() {
+        assert_eq!(
+            decide(
+                EjectPlan::Device,
+                || panic!("media must not be tried"),
+                || panic!("verb must not run")
+            ),
+            Step::Device
+        );
     }
 
     /// Records the steps; fails at `fail_at` (1-based) when set.

@@ -93,6 +93,9 @@ pub(crate) use super::windows::{drop_for_shell, is_shell_drop};
 // The menu host's side of a drop for the shell: dropping the marshaled data object on the folder
 #[cfg(windows)]
 pub(crate) use super::windows::shell_drop::drop_on_folder as drop_marshaled_on_folder;
+// The menu host's side of ejecting an optical drive: the shell's `eject` verb on the drive
+#[cfg(windows)]
+pub(crate) use super::windows::eject::eject_with_shell_verb;
 // The virtual files of the drop being handled (`None`: nothing to read), and setting a thread up
 // to read and write them, or the clipboard's
 #[cfg(windows)]

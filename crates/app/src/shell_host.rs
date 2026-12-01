@@ -117,6 +117,10 @@ enum HostRequest {
         keys: u32,
         allowed: u32,
     },
+    /// Ejecting an optical drive with the shell's `eject` verb on its root (a mounted image can't
+    /// be released from a standard user's process otherwise). The host retires after it, as
+    /// after a command.
+    Eject { id: u64, root: PathBuf },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -133,6 +137,8 @@ enum Reply {
     Submenu(Vec<ShellMenuEntry>),
     /// A drop for the shell was taken.
     Dropped,
+    /// The drive was ejected.
+    Ejected,
 }
 
 /// One reply on the wire. Errors cross the process boundary as their display text and come
@@ -238,6 +244,15 @@ where
                         )
                         .map(|()| Reply::Dropped)
                         .map_err(|e| ShellError::from(e).to_string()),
+                    }
+                }
+                HostRequest::Eject { id, root } => {
+                    invoked = true;
+                    HostReply {
+                        id,
+                        result: crate::platform::sys::eject_with_shell_verb(root)
+                            .map(|()| Reply::Ejected)
+                            .map_err(|e| ShellError::from(e).to_string()),
                     }
                 }
                 HostRequest::Handlers { .. }
@@ -1228,6 +1243,47 @@ pub(crate) fn drop_on_folder(
             ensure_spare();
         });
     result
+}
+
+/// Runs the shell's `eject` verb on optical drive `root` in the host, as File Explorer does for
+/// a mounted image (`platform/src/windows/eject.rs`). `None` when there is no host to run it in
+/// (the caller ejects the device instead); otherwise the outcome, with the reason on failure.
+/// The host then retires, as after a command, and the spare takes its place. Background thread.
+pub(crate) fn eject_with_verb(root: &std::path::Path) -> Option<Result<(), String>> {
+    if !isolated() {
+        return None;
+    }
+    let started = with_host(|h| {
+        // The verb may show a window of its own; let it come to the front.
+        crate::platform::sys::allow_foreground(h.child.id());
+        let wait = submit(h, |id| HostRequest::Eject {
+            id,
+            root: root.to_path_buf(),
+        })?;
+        Ok((h.generation, wait))
+    });
+    let (generation, wait) = match started {
+        Ok(started) => started,
+        Err(e) => {
+            log::warn!("menu host unavailable for eject: {e}");
+            return None;
+        }
+    };
+    let result = match wait.recv_timeout(QUERY_TIMEOUT) {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(flume::RecvTimeoutError::Timeout) => Err(ShellError::HostTimeout.to_string()),
+        Err(flume::RecvTimeoutError::Disconnected) => Err(ShellError::HostGone.to_string()),
+    };
+    // Closing its stdin retires the host; it exits once its windows are gone.
+    drop(HOST.lock().take_if(|h| h.generation == generation));
+    let _ = std::thread::Builder::new()
+        .name("shell-host-next".into())
+        .spawn(|| {
+            prewarm();
+            ensure_spare();
+        });
+    Some(result)
 }
 
 /// Releases a menu that was closed without a choice. Non-blocking; safe on the UI thread.
