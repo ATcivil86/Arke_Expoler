@@ -4,6 +4,12 @@
 //! devices SetupAPI lists) -> its parent (the USB mass storage device) ->
 //! `CM_Request_Device_EjectW`. If a program still has files open, Windows vetoes and names
 //! it; Arke reports that and never forces the eject.
+//!
+//! Optical drives (`DRIVE_CDROM`) are different, as in File Explorer: Eject opens the tray or
+//! releases the image (lock, dismount, allow removal, eject the media), it doesn't remove the
+//! device. Asking Plug and Play to remove a virtual drive's SCSI adapter is vetoed (#637). Only
+//! when the media can't be ejected that way (in use, no media) does it fall back to the
+//! device request, which also names whoever holds the drive.
 
 use crate::error::EjectError;
 use std::path::Path;
@@ -15,16 +21,17 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA, SetupDiEnumDeviceInterfaces,
     SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
 };
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{GENERIC_READ, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     BusType1394, BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES,
     FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, OPEN_EXISTING,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
-    DEVICE_SEEK_PENALTY_DESCRIPTOR, GUID_DEVINTERFACE_CDROM, GUID_DEVINTERFACE_DISK,
-    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery,
-    STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
+    DEVICE_SEEK_PENALTY_DESCRIPTOR, FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME,
+    GUID_DEVINTERFACE_CDROM, GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_EJECT_MEDIA,
+    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_MEDIA_REMOVAL, IOCTL_STORAGE_QUERY_PROPERTY,
+    PREVENT_MEDIA_REMOVAL, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
     StorageDeviceProperty, StorageDeviceSeekPenaltyProperty,
 };
 use windows::core::{Owned, PCWSTR};
@@ -256,11 +263,125 @@ fn disk_devinst(number: &STORAGE_DEVICE_NUMBER) -> Option<u32> {
     found
 }
 
+/// How a drive of this `GetDriveType` kind is ejected.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum EjectPlan {
+    /// Optical: eject the media, as Explorer does; the device stays.
+    Media,
+    /// Everything else: ask Plug and Play to remove the device.
+    Device,
+}
+
+fn eject_plan(drive_type: u32) -> EjectPlan {
+    if drive_type == DRIVE_CDROM {
+        EjectPlan::Media
+    } else {
+        EjectPlan::Device
+    }
+}
+
+/// The steps of ejecting media from a volume, in the order Windows documents ("Ejecting
+/// Removable Media"). Each returns whether it worked.
+trait MediaVolume {
+    fn lock(&mut self) -> bool;
+    fn dismount(&mut self) -> bool;
+    fn allow_removal(&mut self) -> bool;
+    fn eject(&mut self) -> bool;
+}
+
+/// Runs the steps and stops at the first that fails. A failed lock means a program has files
+/// open on the drive.
+fn eject_media_steps(volume: &mut impl MediaVolume) -> bool {
+    volume.lock() && volume.dismount() && volume.allow_removal() && volume.eject()
+}
+
+/// An open optical volume; the lock ends when the handle closes.
+struct OpenVolume(Handle);
+
+impl OpenVolume {
+    fn control<T>(&self, code: u32, input: Option<&T>) -> bool {
+        let mut returned = 0u32;
+        // SAFETY: the input, if any, is valid for its size for the call; no output; synchronous.
+        unsafe {
+            DeviceIoControl(
+                *self.0.0,
+                code,
+                input.map(|i| std::ptr::from_ref(i).cast()),
+                if input.is_some() { size_of::<T>() as u32 } else { 0 },
+                None,
+                0,
+                Some(&raw mut returned),
+                None,
+            )
+        }
+        .is_ok()
+    }
+}
+
+impl MediaVolume for OpenVolume {
+    fn lock(&mut self) -> bool {
+        // Files closed a moment ago may not be released yet; only the failing case waits.
+        for attempt in 0..3 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            if self.control::<()>(FSCTL_LOCK_VOLUME, None) {
+                return true;
+            }
+        }
+        false
+    }
+    fn dismount(&mut self) -> bool {
+        self.control::<()>(FSCTL_DISMOUNT_VOLUME, None)
+    }
+    fn allow_removal(&mut self) -> bool {
+        self.control(
+            IOCTL_STORAGE_MEDIA_REMOVAL,
+            Some(&PREVENT_MEDIA_REMOVAL {
+                PreventMediaRemoval: false,
+            }),
+        )
+    }
+    fn eject(&mut self) -> bool {
+        self.control::<()>(IOCTL_STORAGE_EJECT_MEDIA, None)
+    }
+}
+
+/// Ejects the disc (or releases the image) in optical drive `c`. Read access is enough on an
+/// optical volume.
+fn eject_media(c: char) -> bool {
+    let name = wide(format!(r"\\.\{c}:"));
+    // SAFETY: name is NUL-terminated and outlives the call.
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(name.as_ptr()),
+            GENERIC_READ.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )
+    };
+    let Ok(handle) = handle else {
+        return false;
+    };
+    // SAFETY: CreateFileW returned a new handle that only the volume holds.
+    let mut volume = OpenVolume(Handle(unsafe { Owned::new(handle) }));
+    eject_media_steps(&mut volume)
+}
+
 /// Asks Windows to eject the device holding `root`. When vetoed, returns the program or
 /// device Windows names. Call from a background thread: Windows first asks every program
 /// that has it open.
 pub fn eject_drive(root: &Path) -> Result<(), EjectError> {
     let c = letter(root).ok_or(EjectError::NotDrive)?;
+    let path = wide(format!("{c}:\\"));
+    // SAFETY: path is NUL-terminated; only queries the drive type.
+    let drive_type = unsafe { GetDriveTypeW(PCWSTR(path.as_ptr())) };
+    if eject_plan(drive_type) == EjectPlan::Media && eject_media(c) {
+        return Ok(());
+    }
     let number = open(&format!(r"\\.\{c}:"))
         .and_then(|h| device_number(&h))
         .ok_or(EjectError::NotFound)?;
@@ -300,6 +421,62 @@ pub fn eject_drive(root: &Path) -> Result<(), EjectError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optical_drives_eject_media_and_the_rest_the_device() {
+        assert_eq!(eject_plan(DRIVE_CDROM), EjectPlan::Media);
+        assert_eq!(eject_plan(DRIVE_REMOVABLE), EjectPlan::Device);
+        assert_eq!(eject_plan(DRIVE_FIXED), EjectPlan::Device);
+        assert_eq!(eject_plan(0), EjectPlan::Device);
+    }
+
+    /// Records the steps; fails at `fail_at` (1-based) when set.
+    struct Fake {
+        steps: Vec<&'static str>,
+        fail_at: Option<usize>,
+    }
+
+    impl Fake {
+        fn step(&mut self, name: &'static str) -> bool {
+            self.steps.push(name);
+            self.fail_at != Some(self.steps.len())
+        }
+    }
+
+    impl MediaVolume for Fake {
+        fn lock(&mut self) -> bool {
+            self.step("lock")
+        }
+        fn dismount(&mut self) -> bool {
+            self.step("dismount")
+        }
+        fn allow_removal(&mut self) -> bool {
+            self.step("allow")
+        }
+        fn eject(&mut self) -> bool {
+            self.step("eject")
+        }
+    }
+
+    #[test]
+    fn media_is_ejected_in_the_documented_order() {
+        let mut fake = Fake {
+            steps: vec![],
+            fail_at: None,
+        };
+        assert!(eject_media_steps(&mut fake));
+        assert_eq!(fake.steps, ["lock", "dismount", "allow", "eject"]);
+    }
+
+    #[test]
+    fn a_failed_lock_stops_before_anything_is_dismounted() {
+        let mut fake = Fake {
+            steps: vec![],
+            fail_at: Some(1),
+        };
+        assert!(!eject_media_steps(&mut fake));
+        assert_eq!(fake.steps, ["lock"]);
+    }
 
     #[test]
     fn only_drive_roots_and_never_the_system_drive() {

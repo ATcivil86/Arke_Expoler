@@ -142,7 +142,7 @@ impl Explorer {
     pub(super) fn compute_columns(&self, held_name: Option<Pixels>) -> Option<layout::Columns> {
         let others: Vec<Pixels> = if self.search.mode {
             vec![
-                theme::col_location(),
+                crate::prefs::width(Col::Location),
                 crate::prefs::modified_width(),
                 crate::prefs::size_width(),
             ]
@@ -222,13 +222,17 @@ impl Explorer {
                 ),
             )
             .child(
-                self.search_header_cell(
-                    SearchColumn::Location,
-                    t!("col.location").into_owned(),
+                self.resizable(
+                    self.search_header_cell(
+                        SearchColumn::Location,
+                        t!("col.location").into_owned(),
+                        cx,
+                    )
+                    .w(crate::prefs::width(Col::Location))
+                    .flex_none(),
+                    Col::Location,
                     cx,
-                )
-                .w(theme::col_location())
-                .flex_none(),
+                ),
             )
             .child(
                 self.resizable(
@@ -600,6 +604,8 @@ impl Explorer {
                     Some(LinkState::Known(target)) => text_w(target, theme::fs_12()),
                     _ => px(0.),
                 },
+                // Only search results have it.
+                Col::Location => px(0.),
             });
         }
         Some(widths)
@@ -613,6 +619,7 @@ impl Explorer {
     ) -> Option<Vec<Pixels>> {
         let results = self.search.results.as_ref()?;
         let mut widths = Vec::new();
+        let base = self.search_in_name().map(std::path::PathBuf::from);
         // "Similar results" is a row of its own (`explorer/similar.rs`), not a hit.
         let similar = self.similar_row().map(|(at, _)| at);
         for row in self.rows_on_screen(&self.search.scroll) {
@@ -626,6 +633,10 @@ impl Explorer {
             widths.push(match col {
                 Col::Name => self.name_lead(None) + text_w(&entry.name, theme::fs_14()),
                 Col::Modified => text_w(&self.date_text(entry.modified, true), theme::fs_12()),
+                Col::Location => text_w(
+                    &super::view::hit_location(base.as_deref(), hit),
+                    theme::fs_12(),
+                ),
                 Col::Size if !entry.is_dir_like() => {
                     text_w(&arke_core::format::format_size(entry.size), theme::fs_14())
                 }
@@ -669,8 +680,8 @@ impl Explorer {
                 Col::Extension => text_cell(col, shown_extension(entry)),
                 Col::Attributes => text_cell(col, entry.attribute_letters()),
                 Col::LinkTarget => self.link_target_cell(entry),
-                // Never listed after Name.
-                Col::Name => div().into_any_element(),
+                // Never listed after Name (Location only exists in search results).
+                Col::Name | Col::Location => div().into_any_element(),
             })
             .collect()
     }
