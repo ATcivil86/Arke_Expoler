@@ -130,6 +130,18 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!("new_tab", WORKSPACE, [], crate::workspace::NewTab),
     command!(
+        "duplicate_tab",
+        WORKSPACE,
+        [],
+        crate::workspace::DuplicateTab
+    ),
+    command!(
+        "open_terminal",
+        WORKSPACE,
+        [],
+        crate::workspace::OpenTerminal
+    ),
+    command!(
         "new_window",
         WORKSPACE,
         ["ctrl-n"],

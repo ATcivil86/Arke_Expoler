@@ -10431,6 +10431,22 @@ cmd.new_tab:
   es: Nueva pestaña
   pt-BR: Nova guia
   ja: 新しいタブ
+cmd.duplicate_tab:
+  en: Duplicate tab
+  zh-TW: 複製分頁
+  zh-CN: 复制标签页
+  de: Registerkarte duplizieren
+  es: Duplicar pestaña
+  pt-BR: Duplicar guia
+  ja: タブを複製
+cmd.open_terminal:
+  en: Open in Terminal
+  zh-TW: 在終端機開啟
+  zh-CN: 在终端中打开
+  de: In Terminal öffnen
+  es: Abrir en Terminal
+  pt-BR: Abrir no Terminal
+  ja: ターミナルで開く
 cmd.new_window:
   en: New window
   zh-TW: 新增視窗

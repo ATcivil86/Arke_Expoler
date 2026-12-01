@@ -342,6 +342,8 @@ struct FakeShell {
     dragged_images: Mutex<Vec<Option<(PathBuf, usize)>>>,
     /// Commands run from the path bar (command line, folder).
     ran: Mutex<Vec<(String, PathBuf)>>,
+    /// Folders a terminal was opened in.
+    terminals: Mutex<Vec<PathBuf>>,
     /// When dragging out to another app, simulate dragging back into Arke.
     drag_returns: std::sync::atomic::AtomicBool,
     /// Another program's window is on top of Arke at the cursor.
@@ -1159,6 +1161,15 @@ impl Shell for FakeShell {
             },
             Duration::from_millis(5),
         ))
+    }
+
+    fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "open_terminal called on the UI thread"
+        );
+        self.terminals.lock().push(dir.to_path_buf());
+        Ok(())
     }
 
     fn run_in(&self, command_line: &str, dir: &Path) -> Result<(), ShellError> {

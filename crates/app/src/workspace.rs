@@ -78,6 +78,11 @@ actions!(
     workspace,
     [
         NewTab,
+        /// Another tab on this tab's folder, next to it (the tab menu's "Duplicate", #632).
+        DuplicateTab,
+        /// A terminal in the current folder, as the menu's "Open in Terminal" with nothing
+        /// selected (#632).
+        OpenTerminal,
         /// Ctrl+N: another Arke window, on the folder of this tab.
         NewWindow,
         OpenPalette,
@@ -3122,6 +3127,13 @@ impl Render for Workspace {
             )
             .when(self.dividers.places.is_some(), gpui::Styled::cursor_row_resize)
             .on_action(cx.listener(Self::new_tab))
+            .on_action(cx.listener(|this, _: &DuplicateTab, window, cx| {
+                this.duplicate_tab(this.active, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenTerminal, _, cx| {
+                let view = this.active_view().clone();
+                view.update(cx, |e, _| e.open_terminal(&[]));
+            }))
             .on_action(cx.listener(Self::new_window))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::focus_next_region))

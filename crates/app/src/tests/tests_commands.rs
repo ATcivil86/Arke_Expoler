@@ -636,3 +636,98 @@ fn ctrl_n_opens_a_new_window_on_the_folder_and_without_one_on_a_page(cx: &mut Te
     cx.run_until_parked();
     assert_eq!(crate::instance::take_new_windows(), [None]);
 }
+
+/// A window on `C:\a\sub` whose fake shell the test can read back.
+fn start_with_shell(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, Arc<FakeShell>, &mut VisualTestContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![dir("sub")]);
+    fs.insert_many(r"C:\a\sub", 1);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\a\sub");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\a\sub"));
+    (ws, shell, cx)
+}
+
+/// #632: Open in Terminal and Duplicate tab are commands with no key by default, so the palette
+/// finds them, and Settings > Keyboard shortcuts lists them for a key of the user's choice.
+#[gpui::test]
+fn open_in_terminal_and_duplicate_tab_are_commands_without_a_key(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    for id in ["open_terminal", "duplicate_tab"] {
+        let command = COMMANDS
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap_or_else(|| panic!("{id} should be a command"));
+        assert!(command.default_keys().is_empty(), "{id} has a default key");
+        assert!(!command.changes_files, "{id}");
+    }
+    // Ctrl+D stays Delete: neither command took it.
+    assert!(
+        COMMANDS
+            .iter()
+            .all(|c| !c.default_keys().contains(&"ctrl-d") || c.id == "delete")
+    );
+
+    for (query, id) in [
+        ("terminal", "open_terminal"),
+        ("duplicate", "duplicate_tab"),
+    ] {
+        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.run_until_parked();
+        cx.simulate_input(query);
+        cx.run_until_parked();
+        assert_eq!(
+            labels(&ws, cx).first(),
+            Some(&t!(&format!("cmd.{id}")).into_owned()),
+            "{query} in the palette"
+        );
+        let shown = palette(&ws, cx).update(cx, |p, _| p.row_shortcuts());
+        assert_eq!(shown.first(), Some(&None), "{id} shows no key");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn open_in_terminal_is_in_the_shortcuts_list(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    open_shortcuts(&ws, cx, "terminal");
+    assert!(cx.debug_bounds("shortcut-key-open_terminal").is_some());
+}
+
+#[gpui::test]
+fn duplicate_tab_is_in_the_shortcuts_list(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    open_shortcuts(&ws, cx, "duplicate");
+    assert!(cx.debug_bounds("shortcut-key-duplicate_tab").is_some());
+}
+
+#[gpui::test]
+fn the_terminal_command_opens_a_terminal_in_the_current_folder(cx: &mut TestAppContext) {
+    let (ws, shell, cx) = start_with_shell(cx);
+    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.run_until_parked();
+    cx.simulate_input("open in terminal");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    wait_shell("terminal", || !shell.terminals.lock().is_empty());
+    assert_eq!(*shell.terminals.lock(), [PathBuf::from(r"C:\a\sub")]);
+    // A terminal is not a tab.
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 1);
+}
+
+#[gpui::test]
+fn the_duplicate_tab_command_opens_this_folder_beside_the_tab(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.run_until_parked();
+    cx.simulate_input("duplicate tab");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
+    assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a\sub"));
+}
