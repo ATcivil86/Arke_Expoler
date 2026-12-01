@@ -2148,6 +2148,117 @@ mod tests {
         Ok(())
     }
 
+    // zed-industries/zed#67197 in gpui-pre, with Arke's ellipsis direction (#277): a long
+    // name in a medium icon's tile, two lines at most with an ellipsis, as the text element
+    // lays out `line_clamp(2)` and `text_ellipsis()`.
+    #[test]
+    fn wrapped_rtl_names_fill_their_lines_and_end_with_the_ellipsis() -> Result<()> {
+        let platform_text_system = Arc::new(DirectWriteTextSystem::new()?);
+        let font = Font {
+            family: "Segoe UI".into(),
+            ..Default::default()
+        };
+        platform_text_system.font_id(&font)?;
+        let text_system = Arc::new(TextSystem::new(platform_text_system));
+        let window_text_system = WindowTextSystem::new(text_system.clone());
+        let font_size = px(12.0);
+        // The tile is 96 px wide, with 4 px of padding on each side.
+        let wrap_width = px(88.0);
+        let affix = "…\u{200F}";
+        let is_blank =
+            |text: &str| text.starts_with(char::is_whitespace) || text.starts_with('\u{200F}');
+        for name in [
+            "تقرير المبيعات السنوي النهائي للفرع الرئيسي مع الملاحق والجداول.docx",
+            "דוח המכירות השנתי הסופי של הסניף הראשי כולל נספחים וטבלאות.docx",
+        ] {
+            let runs = [TextRun {
+                len: name.len(),
+                font: font.clone(),
+                ..Default::default()
+            }];
+            let (text, runs) = text_system
+                .line_wrapper(font.clone(), font_size)
+                .truncate_wrapped_line(
+                    name.into(),
+                    wrap_width,
+                    2,
+                    "…",
+                    &runs,
+                    gpui::TruncateFrom::End,
+                );
+            assert!(text.ends_with(affix), "{name:?} was cut to {text:?}");
+            let ellipsis_ix = text.len() - affix.len();
+
+            let lines = window_text_system.shape_text(
+                text.clone(),
+                font_size,
+                &runs,
+                Some(wrap_width),
+                Some(2),
+            )?;
+            assert_eq!(lines.len(), 1, "{text:?}");
+            let line = &lines[0];
+            assert_eq!(line.wrap_boundaries.len(), 1, "{text:?} is not on two lines");
+            let layout = &line.unwrapped_layout;
+            let glyphs: Vec<_> = layout
+                .runs
+                .iter()
+                .enumerate()
+                .flat_map(|(run_ix, run)| {
+                    run.glyphs.iter().enumerate().map(move |(glyph_ix, glyph)| {
+                        (gpui::WrapBoundary { run_ix, glyph_ix }, glyph)
+                    })
+                })
+                .collect();
+            let split = glyphs
+                .iter()
+                .position(|(at, _)| *at == line.wrap_boundaries[0])
+                .unwrap();
+            let boundary_x = glyphs[split].1.position.x;
+            let rows = [
+                (&glyphs[..split], px(0.0), boundary_x),
+                (&glyphs[split..], boundary_x, layout.width),
+            ];
+
+            for (row, (row_glyphs, left, right)) in rows.iter().enumerate() {
+                assert!(
+                    *right - *left <= wrap_width + px(0.01),
+                    "{text:?}: row {row} is {:?} wide",
+                    *right - *left
+                );
+                let visible: Vec<_> = row_glyphs
+                    .iter()
+                    .map(|(_, glyph)| *glyph)
+                    .filter(|glyph| !is_blank(&text[glyph.index..]))
+                    .collect();
+                assert!(!visible.is_empty(), "{text:?}: row {row} is empty");
+                for glyph in &visible {
+                    assert!(
+                        glyph.position.x >= *left - px(0.01) && glyph.position.x < *right,
+                        "{text:?}: a glyph of row {row} is at {:?}, outside {left:?}..{right:?}",
+                        glyph.position.x
+                    );
+                }
+                let leftmost = visible
+                    .iter()
+                    .min_by(|a, b| f32::from(a.position.x).total_cmp(&f32::from(b.position.x)))
+                    .unwrap();
+                let rightmost = visible
+                    .iter()
+                    .max_by(|a, b| f32::from(a.position.x).total_cmp(&f32::from(b.position.x)))
+                    .unwrap();
+                if row == 0 {
+                    // The name reads from the right, starting on the first row.
+                    assert_eq!(rightmost.index, 0, "{text:?}: row 0 doesn't start the name");
+                } else {
+                    // The ellipsis ends the second row, at its left.
+                    assert_eq!(leftmost.index, ellipsis_ix, "{text:?}: the ellipsis isn't last");
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn test_cluster_map_handles_rtl_clusters() {
         assert_eq!(
