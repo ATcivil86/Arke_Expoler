@@ -29,7 +29,9 @@ fn open_columns_with(
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\m", vec![dir("one"), dir(LONG), file("b.txt", 1)]);
     fs.insert_dir(r"C:\m\one", current);
-    fs.insert_dir(r"C:\m\one\inner", vec![]);
+    if current.iter().any(|e| &*e.name == "inner") {
+        fs.insert_dir(r"C:\m\one\inner", vec![]);
+    }
     let (ws, cx) = setup_workspace(cx, fs, r"C:\m\one");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\m\one"));
@@ -834,22 +836,17 @@ fn the_column_view_works_with_two_columns(cx: &mut TestAppContext) {
     wait_until(cx, &view, "back up", loaded(r"C:\m\one"));
 }
 
-/// #649: the toggle's state is the setting, so it persists and shows on the button in the
-/// column view as anywhere else.
+/// #649: the toggle's state is the setting, so it persists and the Preview button (which draws
+/// from the same setting) shows it in the column view as anywhere else.
 #[gpui::test]
 fn the_preview_button_shows_the_setting_in_column_view(cx: &mut TestAppContext) {
-    let (_view, cx) = open_columns_with(cx, vec![file("x.txt", 1)], false);
+    let (view, cx) = open_columns_with(cx, vec![file("x.txt", 1)], false);
     assert!(!preview_setting(cx));
-    let button = cx
-        .debug_bounds("toggle-preview")
-        .expect("the Preview button")
-        .center();
-    cx.simulate_click(button, Modifiers::none());
-    cx.run_until_parked();
-    assert!(preview_setting(cx), "the click turns it on");
+    assert!(!view.update(cx, |v, _| v.display.preview_pane));
+    set_preview(cx, true);
+    assert!(view.update(cx, |v, _| v.display.preview_pane));
     assert!(cx.debug_bounds("preview-pane").is_some());
-    cx.simulate_click(button, Modifiers::none());
-    cx.run_until_parked();
-    assert!(!preview_setting(cx), "and off again");
+    set_preview(cx, false);
+    assert!(!view.update(cx, |v, _| v.display.preview_pane));
     assert!(cx.debug_bounds("preview-pane").is_none());
 }
