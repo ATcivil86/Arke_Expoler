@@ -1450,7 +1450,7 @@ fn direct_part<'a>(
                     rest.push((path.clone(), new_name.clone()));
                 }
             }
-            (!rest.is_empty()).then(|| Cow::Owned(FileOp::RenameMany { items: rest }))
+            (!rest.is_empty()).then_some(Cow::Owned(FileOp::RenameMany { items: rest }))
         }
         FileOp::NewFolder { parent, name } | FileOp::NewFile { parent, name }
             if over_max_path(&parent.join(name)) =>
