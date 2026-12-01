@@ -449,6 +449,51 @@ fn the_active_pane_has_a_thin_outline_not_a_tint(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("active-pane-outline").is_none());
 }
 
+/// #646: the path bar is a field at rest in each pane of a split tab, with the search box's
+/// resting fill and no line. Editing it gives the search box's focused fill and line at the same
+/// place and height, and leaves the other pane's at rest.
+#[gpui::test]
+fn the_path_bar_is_a_field_in_each_pane(cx: &mut TestAppContext) {
+    let (ws, left, cx) = open_deep(cx, 1600.);
+    let right = split(&ws, &left, cx);
+    let resting = crate::controls::search_field(false, false);
+    assert!(resting.0.a > 0., "the resting field has a fill");
+    let field = |cx: &mut VisualTestContext, view: &Entity<Explorer>| {
+        view.update(cx, |v, _| (v.path_bar_bounds_for_test(), v.path_field_for_test()))
+    };
+    let (left_bar, left_field) = field(cx, &left);
+    let (right_bar, right_field) = field(cx, &right);
+    assert!(
+        left_bar.size.width > px(0.) && right_bar.size.width > px(0.),
+        "each pane draws its bar: {left_bar:?}, {right_bar:?}"
+    );
+    assert!(
+        left_bar.right() <= right_bar.left(),
+        "two bars, side by side: {left_bar:?}, {right_bar:?}"
+    );
+    assert_eq!(left_field, resting, "left pane at rest");
+    assert_eq!(right_field, resting, "right pane at rest");
+
+    right.update_in(cx, |v, window, cx| {
+        v.focus_path_bar(&crate::explorer::FocusPathBar, window, cx);
+    });
+    settle(cx);
+    assert!(right.update(cx, |v, _| v.editing_path_for_test()));
+    let (editing_bar, editing_field) = field(cx, &right);
+    assert_eq!(
+        editing_field,
+        crate::controls::search_field(true, false),
+        "editing: the search box's focused look"
+    );
+    assert_ne!(editing_field, resting, "editing reads apart from rest");
+    assert_eq!(
+        (editing_bar.origin, editing_bar.size.height),
+        (right_bar.origin, right_bar.size.height),
+        "the bar doesn't move or change height while edited"
+    );
+    assert_eq!(field(cx, &left).1, resting, "the other pane stays at rest");
+}
+
 /// A search box too narrow for "Search <folder> (Ctrl+F)" shows the short placeholder.
 #[gpui::test]
 fn a_narrow_search_box_shows_the_short_placeholder(cx: &mut TestAppContext) {

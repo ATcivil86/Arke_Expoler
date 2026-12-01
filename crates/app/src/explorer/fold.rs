@@ -759,9 +759,9 @@ mod tests {
         }
     }
 
-    /// The path bar's room outside its crumbs, at 100 %: its padding, the leading and trailing ›
-    /// and the blank end (`Explorer::path_chrome`).
-    const CHROME: f32 = 88.;
+    /// The path bar's room outside its crumbs, at 100 %: its line and padding, the leading and
+    /// trailing › and the blank end (`Explorer::path_chrome`).
+    const CHROME: f32 = 90.;
     /// The collapsed "…" with its ›.
     const MORE: f32 = 42.;
 
