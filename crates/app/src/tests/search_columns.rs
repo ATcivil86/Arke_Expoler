@@ -17,8 +17,8 @@ const LONG_C: &str = "a_rather_long_folder_name_three";
 const LOCATION_CELL: &str = r"location:a_rather_long_folder_name_one\a_rather_long_folder_name_two\a_rather_long_folder_name_three\plan.txt";
 const DATE_CELL: &str = r"date:a_rather_long_folder_name_one\a_rather_long_folder_name_two\a_rather_long_folder_name_three\plan.txt";
 
-fn modified() -> Option<SystemTime> {
-    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+fn modified() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
 }
 
 /// Opens `C:\s` on `fs`, searches its subfolders for `query` and waits for `count` hits.
@@ -53,7 +53,7 @@ fn deep_fs() -> Arc<FakeFs> {
     fs.insert_dir(&b, vec![dir(LONG_C)]);
     fs.insert_dir(
         &c,
-        vec![Entry::new("plan.txt", EntryKind::File, 1, modified(), 0)],
+        vec![Entry::new("plan.txt", EntryKind::File, 1, Some(modified()), 0)],
     );
     fs
 }

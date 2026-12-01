@@ -193,6 +193,10 @@ impl Explorer {
 
     // ───────────────────────── Header ─────────────────────────
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one header row: every column's label, sort arrow and resize handle"
+    )]
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // The columns, laid out like the rows below (same padding and gaps). What's right of them
         // is blank, like the list.
