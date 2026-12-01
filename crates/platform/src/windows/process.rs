@@ -59,6 +59,21 @@ pub fn trim_working_set() -> bool {
     unsafe { K32EmptyWorkingSet(process) }.as_bool()
 }
 
+/// Gives the free memory of the process heap (Rust's allocator on Windows) back to Windows where
+/// it can: `HeapCompact` merges neighboring free blocks and decommits the large free ones. It
+/// holds the heap's lock while it walks the heap (about a millisecond for tens of megabytes), so
+/// allocating threads wait meanwhile: call it once, off the UI thread, when nothing is going on.
+/// Returns the largest free block left, in bytes (0 when it failed or nothing is free).
+pub fn compact_heap() -> usize {
+    use windows::Win32::System::Memory::{GetProcessHeap, HEAP_NONE, HeapCompact};
+    // SAFETY: no arguments; the default heap's handle needs no closing.
+    let Ok(heap) = (unsafe { GetProcessHeap() }) else {
+        return 0;
+    };
+    // SAFETY: `heap` is this process's default heap, which lives as long as the process.
+    unsafe { HeapCompact(heap, HEAP_NONE) }
+}
+
 /// Puts a hard limit of `cap` bytes on this process's working set; the limits it had before.
 pub fn cap_working_set(cap: usize) -> Option<(usize, usize)> {
     let (mut min, mut max, mut flags) = (0usize, 0usize, 0u32);
