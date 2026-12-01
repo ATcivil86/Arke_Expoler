@@ -54,6 +54,9 @@ mod op_view;
 pub(crate) mod ops;
 mod path_bar;
 mod preview;
+mod refresh_flash;
+#[cfg(test)]
+pub(crate) use refresh_flash::TINT as REFRESH_TINT;
 pub(crate) mod scope;
 mod search;
 pub(crate) mod search_select;
@@ -89,6 +92,7 @@ pub(crate) use preview::VideoShown;
 #[cfg(test)]
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
 pub(crate) use top_bar::TitleLayout;
+pub(crate) use view::caption_group;
 
 #[cfg(test)]
 pub(crate) use conflicts::Choice;
@@ -99,7 +103,9 @@ pub(crate) use ops::{
 };
 #[cfg(test)]
 pub(crate) use ops::{changes_share_list, typing_problem};
-pub(crate) use view::{caption_buttons, error_toast, ghost_button, kind_icon, tooltip};
+pub(crate) use view::{
+    caption_buttons, error_toast, ghost_button, ghost_button_signal, kind_icon, tooltip,
+};
 #[cfg(test)]
 pub(crate) use view::{date_cell, location_box};
 
@@ -917,6 +923,9 @@ pub(crate) struct Explorer {
     /// The window, pane, preview and column sizes the last render worked out (`view.rs` keeps
     /// them).
     pub(crate) measured: view::Measured,
+    /// A refresh the user asked for, and the list's fade (or the button's tint) once it lands
+    /// (#612).
+    refresh_flash: refresh_flash::RefreshFlash,
     pub(crate) show_loading: bool,
     pub(crate) error: Option<String>,
     /// Failed on first open: the list shows an error page instead of a toast.
@@ -1211,6 +1220,7 @@ impl Explorer {
             previewer: preview::Previewer::new(),
             cloud: cloud::CloudStates::default(),
             measured: view::Measured::new(),
+            refresh_flash: refresh_flash::RefreshFlash::default(),
             show_loading: false,
             error: None,
             failed: None,
@@ -1945,6 +1955,8 @@ impl Explorer {
         self.folder_sizes.invalidate();
         self.revisit_cloud_folder();
         self.reload(cx);
+        // Once the listing lands, the list shows it was refreshed (#612).
+        self.await_refresh_flash();
         self.parent_relist();
         if self.search.mode {
             // Refresh also rewalks subfolders.
@@ -2201,6 +2213,7 @@ impl Explorer {
                 self.hidden_count = hidden_count;
                 self.showing_cached = cached;
                 if complete {
+                    self.refresh_landed(generation, cx);
                     self.last_timing = Some(timing);
                     if self.metrics.first_listing.is_none() {
                         if self.metrics.first_frame.is_some()
@@ -2397,6 +2410,7 @@ impl Explorer {
         kind: FailKind,
         cx: &mut Context<Self>,
     ) {
+        self.refresh_failed();
         let failed_nav = self.pending.take();
         let restore = failed_nav
             .as_ref()

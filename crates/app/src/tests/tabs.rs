@@ -3988,7 +3988,7 @@ fn the_active_tab_highlight_travels_to_the_new_tab(cx: &mut TestAppContext) {
 }
 
 /// #574: the sidebar's Home row lines up with the first row beside it, under the title row they
-/// share: the pane's row of buttons with tabs in the sidebar, the tabs with tabs on top.
+/// share: the pane's row of buttons, with tabs in the sidebar or in the title row on top.
 #[gpui::test]
 fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -4018,9 +4018,11 @@ fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
         });
     });
     settle(cx);
-    let (home, tab) = (middle(cx, "open-home"), middle(cx, "tab-0"));
+    // The tabs are in the title row (beside the sidebar's header): Home lines up with the
+    // pane's row as with tabs in the sidebar.
+    let (home, row) = (middle(cx, "open-home"), middle(cx, "pane-row"));
     assert!(
-        (home - tab).abs() < gpui::px(0.5),
-        "tabs on top: Home at {home:?}, the tab at {tab:?}"
+        (home - row).abs() < gpui::px(0.5),
+        "tabs on top: Home at {home:?}, the pane's row at {row:?}"
     );
 }

@@ -1986,7 +1986,9 @@ impl Explorer {
         } else {
             self.view().map_or(0, |v| v.len())
         };
-        div()
+        // A refresh just landed: the list fades back in from blank (#612), styled in place.
+        self.refresh_flash
+            .list(div(), window)
             .id("file-list")
             .debug_selector(|| "file-list".to_owned())
             .a11y_list(|| self.list_a11y_label(), count)
@@ -2961,6 +2963,33 @@ pub(crate) fn ghost_button_turned(
     tip: impl std::fmt::Display,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    ghost_button_inked(id, icon, turn, None, enabled, tip, on_click)
+}
+
+/// [`ghost_button`] with its icon in the accent color while `signal` (the refresh button just
+/// after a refresh landed, with animations off: #612).
+pub(crate) fn ghost_button_signal(
+    id: &'static str,
+    icon: Icon,
+    signal: bool,
+    enabled: bool,
+    tip: impl std::fmt::Display,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let ink = (signal && enabled).then(theme::signal);
+    ghost_button_inked(id, icon, 0., ink, enabled, tip, on_click)
+}
+
+/// [`ghost_button_turned`], its icon drawn in `ink` instead of the muted text color.
+fn ghost_button_inked(
+    id: &'static str,
+    icon: Icon,
+    turn: f32,
+    ink: Option<gpui::Rgba>,
+    enabled: bool,
+    tip: impl std::fmt::Display,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let tip = SharedString::from(tip.to_string());
     div()
         .id(id)
@@ -2983,10 +3012,10 @@ pub(crate) fn ghost_button_turned(
                 .path(icon.path())
                 .size(theme::icon())
                 .with_transformation(gpui::Transformation::rotate(gpui::radians(turn)))
-                .text_color(if enabled {
-                    theme::text_muted()
-                } else {
-                    theme::text_disabled()
+                .text_color(match ink {
+                    Some(ink) => ink,
+                    None if enabled => theme::text_muted(),
+                    None => theme::text_disabled(),
                 }),
         )
         .a11y_button(tip.clone())
@@ -3219,7 +3248,7 @@ pub(crate) fn caption_buttons(window: &Window) -> impl IntoElement {
 
 /// [`caption_buttons`] without the space before them (the title row makes that space a drag
 /// area).
-pub(super) fn caption_group(window: &Window) -> gpui::Div {
+pub(crate) fn caption_group(window: &Window) -> gpui::Div {
     let maximized = window.is_maximized();
     let gap = theme::s_2();
     let button = |id: &'static str, icon: Icon, area: WindowControlArea, close: bool| {

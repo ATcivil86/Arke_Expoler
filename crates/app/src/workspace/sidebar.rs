@@ -3,10 +3,11 @@
 //! Tree children are listed on a background thread (`Fs::read_dir`); the UI thread only renders results.
 //! The tree under This PC follows the active pane's folder (#241): the folders down to it expand
 //! by themselves and close again once it moves elsewhere.
-//! Favorites, This PC, Network and Tabs each collapse to their heading (remembered); Home and its
-//! tiles don't. Home, Favorites and This PC can be hidden from their heading's menu (Home's from
-//! its row's) and shown again from the menu of the sidebar's empty space (#323). The tiles belong
-//! to Favorites: hiding Home leaves them, hiding Favorites takes them too (#463). Tiles drag like
+//! Favorites, This PC, Network and Tabs each collapse to their heading (remembered); Home doesn't.
+//! Home, Favorites and This PC can be hidden from their heading's menu (Home's from its row's) and
+//! shown again from the menu of the sidebar's empty space (#323). The tiles belong to Favorites,
+//! under its heading (#648): hiding Home leaves them, hiding or collapsing Favorites takes them
+//! too (#463). Tiles drag like
 //! app icons on a phone (`workspace/tabdrag.rs`). A favorite (tile or list entry) dragged out of
 //! the sidebar and let go there leaves the favorites, like an app dragged off the macOS Dock, with
 //! Undo on a toast.
@@ -1644,16 +1645,19 @@ impl Workspace {
         )
     }
 
-    /// Pins section: draggable tiles, the "Favorites" header, and the list below: favorites whose
-    /// name doesn't fit on a tile (#174), then the pinned folders.
+    /// Pins section: the "Favorites" heading, then what it owns (#648): the draggable tiles, and
+    /// the list below them: favorites whose name doesn't fit on a tile (#174), then the pinned
+    /// folders.
     #[expect(
         clippy::too_many_lines,
-        reason = "the tiles, the heading and the list, each with its drops, read top to bottom"
+        reason = "the heading, the tiles and the list, each with its drops, read top to bottom"
     )]
     fn render_pins(&self, current: Option<&Path>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let settings = &SettingsStore::global(cx).read(cx).settings;
         let pinned = settings.pinned.clone();
         let recycle_pinned = settings.recycle_pinned;
+        let home_hidden = settings.is_hidden(SidebarSection::Home);
+        // Collapsed, Favorites keeps only its heading: the tiles go with the list (#648).
         let collapsed = settings.is_collapsed(SidebarSection::Favorites);
         // Hidden (#323, #463): Favorites takes its tiles and its list (with the Recycle Bin) with
         // it; hiding Home only removes the Home row. The Shelf stays.
@@ -1663,26 +1667,47 @@ impl Workspace {
         } else {
             self.favorites(cx)
         };
+        // A tile being dragged: the list shows it can go down there (a block under the tiles,
+        // the heading shown for it even with nothing listed). Over the list it becomes a row, its
+        // gap drawn like the block. A list entry dragged up onto the tiles shows nothing here:
+        // the list only closes its gap.
+        let tile_dragged = !list_hidden
+            && self.tab_drag.pin_dragging
+            && cx.has_active_drag()
+            && self.tab_drag.is_tile_now()
+            && self.tab_drag.started_on_tile();
+        // Nothing to head (no tile, no row, nothing dragged to the list): no heading, and no
+        // placeholder text. "Add to favorites" makes it appear.
+        let heading = !list_hidden
+            && (!favorites.is_empty() || !pinned.is_empty() || recycle_pinned || tile_dragged);
+        // Collapsed to its heading: the tiles, the list and the Shelf under it are not drawn.
+        let folded = heading && collapsed;
         // The current folder is a favorite on show: its own row or tile is the selected one (#424).
-        let at_favorite = current.is_some_and(|here| {
-            (!list_hidden && favorites.iter().any(|(p, ..)| p.as_path() == here))
-                || (!list_hidden && !collapsed && pinned.iter().any(|p| p.as_path() == here))
-        });
+        let at_favorite = !list_hidden
+            && !folded
+            && current.is_some_and(|here| {
+                favorites.iter().any(|(p, ..)| p.as_path() == here)
+                    || pinned.iter().any(|p| p.as_path() == here)
+            });
         self.sidebar_ui.fav_here.set(at_favorite);
         // Slots count every favorite, tiles or rows: drops and the saved order use them.
         let tile_count = favorites.len();
         let layout = self.tile_layout(tile_count);
-        let custom = self.favorite_icons(&favorites, tile_icon_size(layout.large()), cx);
         let mut tiles: Vec<AnyElement> = Vec::new();
-        for (ix, ((path, label, icon), custom)) in favorites.into_iter().zip(custom).enumerate() {
-            let here = current == Some(path.as_path());
-            let tile = self.render_tile(ix, &path, label, (icon, custom), here, layout, cx);
-            let cell = tiles.len();
-            tiles.push(self.tile_drag_shell(ix, cell, &path, tile, cx));
+        // Folded away, the tiles aren't drawn, nor their custom icons asked for.
+        if !folded {
+            let custom = self.favorite_icons(&favorites, tile_icon_size(layout.large()), cx);
+            for (ix, ((path, label, icon), custom)) in favorites.into_iter().zip(custom).enumerate()
+            {
+                let here = current == Some(path.as_path());
+                let tile = self.render_tile(ix, &path, label, (icon, custom), here, layout, cx);
+                let cell = tiles.len();
+                tiles.push(self.tile_drag_shell(ix, cell, &path, tile, cx));
+            }
         }
         let mut pinned_rows = Vec::new();
         let mut pinned_keys: Vec<PlaceRow> = Vec::new();
-        let listed: &[PathBuf] = if list_hidden { &[] } else { &pinned };
+        let listed: &[PathBuf] = if list_hidden || folded { &[] } else { &pinned };
         // Named and drawn as on a tile: a drive is "Local Disk (C:)" with its icon, not "C:\"
         // with a folder's (#371). Named first, with the places and the names borrowed rather than
         // copied on every frame: drawing the rows needs `cx` to itself.
@@ -1725,27 +1750,10 @@ impl Workspace {
             pinned_keys
                 .extend((0..pinned_rows.len() - row_at).map(|n| PlaceRow::Pinned(path.clone(), n)));
         }
-        // A tile being dragged: the list shows it can go down there (a block under the heading,
-        // the heading shown for it even with nothing listed). Over the list it becomes a row, its
-        // gap drawn like the block. A list entry dragged up onto the tiles shows nothing here:
-        // the list only closes its gap.
-        let tile_dragged = !list_hidden
-            && self.tab_drag.pin_dragging
-            && cx.has_active_drag()
-            && self.tab_drag.is_tile_now()
-            && self.tab_drag.started_on_tile();
-        let wants_list_drop = tile_dragged;
         let mut out = Vec::new();
-        if list_hidden {
-            // No grid to keep still or snap to; drawn again, it starts afresh.
-            self.sidebar_ui.tile_rows.set(0);
-            self.sidebar_ui.grid_height.set(None);
-        } else {
-            out.push(self.render_tile_grid(tiles, tile_count, layout, cx));
-        }
         // The Recycle Bin is pinned by default and always sits last; it cannot be dragged. A
         // favorite or folder dragged over it goes in last in the list, just above it.
-        if recycle_pinned && !list_hidden {
+        if recycle_pinned && !list_hidden && !folded {
             let end = pinned.len();
             let marked = self.pin_target.slot() == Some(PinSlot::List(end))
                 && self.pin_target.mark().is_none();
@@ -1783,11 +1791,10 @@ impl Workspace {
             );
             pinned_keys.push(PlaceRow::Recycle);
         }
-        // No pins, no section. "Pin to sidebar" makes it appear; no placeholder text.
-        let heading = !pinned_rows.is_empty() || wants_list_drop;
         if heading {
-            // Under the tiles (with Favorites hidden there is no heading; with no tiles, nothing is above it): a rule sets it apart.
-            if !out.is_empty() {
+            // Under the Home row a rule sets Favorites apart from it, as above the other sections;
+            // with Home hidden nothing is above the heading, so no rule.
+            if !home_hidden {
                 out.push(section_rule(section_id(SidebarSection::Favorites).0));
             }
             out.push(
@@ -1820,15 +1827,28 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        // Collapsed to its heading: the list goes, the Shelf under it too (the tiles stay, they
-        // belong to Home). The block stays, under the heading.
-        if heading && collapsed {
+        // Collapsed to its heading: the tiles, the list and the Shelf under it go. The block
+        // stays, under the heading, for a tile taken before it folded.
+        if folded {
+            // No grid to keep still or snap to; drawn again, it starts afresh.
+            self.sidebar_ui.tile_rows.set(0);
+            self.sidebar_ui.grid_height.set(None);
             if tile_dragged {
                 out.push(Self::list_drop_block(cx));
             }
             return out;
         }
+        // What the heading owns from here on: expanded, it drops in under it.
         let start = out.len();
+        if list_hidden {
+            // No grid to keep still or snap to; drawn again, it starts afresh.
+            self.sidebar_ui.tile_rows.set(0);
+            self.sidebar_ui.grid_height.set(None);
+        } else {
+            // Set before drawing the grid, which keeps the rows under it still by its index.
+            self.sidebar_ui.tiles_item.set(start);
+            out.push(self.render_tile_grid(tiles, tile_count, layout, cx));
+        }
         let rows = &self.tab_drag.rows;
         // Where a tile dropped into the list lands (first of the pinned folders), so the block
         // turns into its gap in place when it gets there.
@@ -1865,8 +1885,8 @@ impl Workspace {
         out
     }
 
-    /// The favorite tiles' grid, Home's. A folder or tab over it washes it over, and an "Add to
-    /// favorites" slot follows the last tile (`workspace/pindrop.rs`).
+    /// The favorite tiles' grid, under the Favorites heading. A folder or tab over it washes it
+    /// over, and an "Add to favorites" slot follows the last tile (`workspace/pindrop.rs`).
     fn render_tile_grid(
         &self,
         tiles: Vec<AnyElement>,
@@ -1951,7 +1971,7 @@ impl Workspace {
         // Laid out unscrolled: the top of the view in those terms follows the scroll.
         let view_top = scroll.bounds().top() - scroll.offset().y;
         if scroll
-            .bounds_for_item(0)
+            .bounds_for_item(self.sidebar_ui.tiles_item.get())
             .is_none_or(|grid| grid.bottom() > view_top + px(0.5))
         {
             return;
@@ -2497,9 +2517,10 @@ impl Workspace {
             return;
         }
         let scroll = &self.sidebar_ui.places_scroll;
-        // The tiles are the first item; rows are laid out unscrolled, as in `scrolling`.
+        // The tiles' item (under the Favorites heading); rows are laid out unscrolled, as in
+        // `scrolling`.
         let (Some(tiles), Some(here)) = (
-            scroll.bounds_for_item(0),
+            scroll.bounds_for_item(self.sidebar_ui.tiles_item.get()),
             self.sidebar_ui
                 .here_row
                 .get()

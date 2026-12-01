@@ -111,6 +111,9 @@ pub(super) struct SidebarUi {
     pub(super) snap_tiles: std::cell::Cell<bool>,
     /// Rows of favorite tiles drawn last frame.
     pub(super) tile_rows: std::cell::Cell<usize>,
+    /// Index among the places of the tiles' grid drawn last frame: under the Favorites heading
+    /// (and the rule above it), not first (#648).
+    pub(super) tiles_item: std::cell::Cell<usize>,
     /// Height of the tile grid drawn last frame, with the "Move to the tiles" slot
     /// (`Workspace::keep_rows_under_tiles_still`).
     pub(super) grid_height: std::cell::Cell<Option<f32>>,
