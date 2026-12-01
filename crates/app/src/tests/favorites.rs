@@ -703,10 +703,11 @@ fn a_row_picked_up_under_tiles_scrolled_away_stays_put(cx: &mut TestAppContext) 
     cx.simulate_resize(gpui::size(px(1200.), px(360.)));
     refresh(cx);
     let grid = bounds(cx, "pin-tiles");
-    let over = bounds(cx, "sidebar-places-frame").center();
+    let places = bounds(cx, "sidebar-places-frame");
+    // The Favorites heading sits above the tiles, so scroll past both.
     cx.simulate_event(ScrollEvent {
-        position: over,
-        delta: ScrollDelta::Pixels(point(px(0.), -(grid.size.height + px(12.)))),
+        position: places.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), -(grid.bottom() - places.top() + px(12.)))),
         ..ScrollEvent::default()
     });
     cx.run_until_parked();

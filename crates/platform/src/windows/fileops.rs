@@ -238,9 +238,7 @@ mod recorder {
             // Only the file the user chose to replace at this target, if any, matters.
             let seen = folder
                 .as_deref()
-                .and_then(|folder| {
-                    super::Guard::target(source.as_deref(), folder, name.as_deref())
-                })
+                .and_then(|folder| super::Guard::target(source.as_deref(), folder, name.as_deref()))
                 .and_then(|target| {
                     // Taken as this target: found by its long name, it is the file here (#645).
                     guard.replaced_at(&target).map(|seen| super::Seen {
@@ -3669,10 +3667,9 @@ mod tests {
     /// A folder whose path is past `MAX_PATH` (#645): `deep` under the sandbox, made by `\\?\`
     /// path, with `abcdefg.zip` in it.
     fn deep_folder(sb: &Sandbox) -> (PathBuf, PathBuf) {
-        let deep = sb
-            .0
-            .join("a".repeat(arke_core::path::NAME_MAX))
-            .join("b".repeat(100));
+        let deep =
+            sb.0.join("a".repeat(arke_core::path::NAME_MAX))
+                .join("b".repeat(100));
         fs::create_dir_all(arke_core::path::verbatim(&deep)).unwrap();
         let file = deep.join("abcdefg.zip");
         fs::write(arke_core::path::verbatim(&file), "zip").unwrap();
@@ -3712,7 +3709,11 @@ mod tests {
             undo_tracked(undo_step.as_ref().unwrap(), None, &progress).map_err(|e| e.to_string()),
             Ok(OpOutcome::Done)
         );
-        assert_eq!(names_in(&deep), ["abcdefg.zip"], "the real name, not an 8.3 one");
+        assert_eq!(
+            names_in(&deep),
+            ["abcdefg.zip"],
+            "the real name, not an 8.3 one"
+        );
 
         let longest = "c".repeat(arke_core::path::NAME_MAX);
         let (result, _) = tracked(FileOp::NewFolder {
@@ -3810,7 +3811,9 @@ mod tests {
         let guard = Guard::new(vec![seen(file.clone())]);
         if let Some(short) = long_path::short_form(&deep) {
             assert_eq!(
-                guard.replaced_at(&short.join("abcdefg.zip")).map(|s| &s.path),
+                guard
+                    .replaced_at(&short.join("abcdefg.zip"))
+                    .map(|s| &s.path),
                 Some(&file)
             );
         }

@@ -751,13 +751,19 @@ mod tests {
             );
         }
         let fits = |units: usize| PathBuf::from(format!(r"C:\{}", "b".repeat(units - 3)));
-        assert!(!over_max_path(&fits(MAX_PATH - 1)), "259 units and the NUL fit");
+        assert!(
+            !over_max_path(&fits(MAX_PATH - 1)),
+            "259 units and the NUL fit"
+        );
         assert!(over_max_path(&fits(MAX_PATH)));
         // Counted in UTF-16 units, not bytes: 200 CJK characters are 600 bytes but fit.
         let cjk = PathBuf::from(format!(r"C:\{}", "報".repeat(200)));
         assert!(!over_max_path(&cjk));
         let emoji = PathBuf::from(format!(r"C:\{}", "😀".repeat(129)));
-        assert!(over_max_path(&emoji), "129 emoji are 258 units, past the limit with C:\\");
+        assert!(
+            over_max_path(&emoji),
+            "129 emoji are 258 units, past the limit with C:\\"
+        );
     }
 
     #[test]

@@ -31,8 +31,8 @@ use windows::Win32::System::Ioctl::{
     DEVICE_SEEK_PENALTY_DESCRIPTOR, FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME,
     GUID_DEVINTERFACE_CDROM, GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_EJECT_MEDIA,
     IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_MEDIA_REMOVAL, IOCTL_STORAGE_QUERY_PROPERTY,
-    PREVENT_MEDIA_REMOVAL, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
-    StorageDeviceProperty, StorageDeviceSeekPenaltyProperty,
+    PREVENT_MEDIA_REMOVAL, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER,
+    STORAGE_PROPERTY_QUERY, StorageDeviceProperty, StorageDeviceSeekPenaltyProperty,
 };
 use windows::core::{Owned, PCWSTR};
 
@@ -307,7 +307,11 @@ impl OpenVolume {
                 *self.0.0,
                 code,
                 input.map(|i| std::ptr::from_ref(i).cast()),
-                if input.is_some() { size_of::<T>() as u32 } else { 0 },
+                if input.is_some() {
+                    size_of::<T>() as u32
+                } else {
+                    0
+                },
                 None,
                 0,
                 Some(&raw mut returned),

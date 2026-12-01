@@ -382,7 +382,11 @@ fn the_search_panel_and_the_pane_row_are_one_tab_stop_each(cx: &mut TestAppConte
     let inside = stop(cx);
     assert!(inside.starts_with("toolbar:") && inside != row, "{inside}");
     cx.simulate_keystrokes("tab");
-    assert_eq!(stop(cx), "search", "Tab from the middle of the row leaves it");
+    assert_eq!(
+        stop(cx),
+        "search",
+        "Tab from the middle of the row leaves it"
+    );
 }
 
 /// What a screen reader presses works: a toggle button by Click, a menu button by Expand (it
@@ -917,9 +921,17 @@ fn arrows_change_a_closed_dropdown(cx: &mut TestAppContext) {
     );
     let at_end = combo(&t);
     cx.simulate_keystrokes("down");
-    assert_eq!(settings_now(cx).default_view, last, "Down stops at the last");
+    assert_eq!(
+        settings_now(cx).default_view,
+        last,
+        "Down stops at the last"
+    );
     cx.simulate_keystrokes("up");
-    assert_ne!(settings_now(cx).default_view, last, "Up picks the one before");
+    assert_ne!(
+        settings_now(cx).default_view,
+        last,
+        "Up picks the one before"
+    );
     assert_ne!(combo(&tree(cx)), at_end, "and the value is read as it");
     cx.simulate_keystrokes("home");
     assert_eq!(settings_now(cx).default_view, first, "Home picks the first");

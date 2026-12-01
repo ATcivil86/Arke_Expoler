@@ -4113,7 +4113,12 @@ fn column_toggles(s: &Settings) -> AnyElement {
         .flex_wrap()
         .justify_end()
         .gap(theme::s_6())
-        .children(Col::ALL.into_iter().filter(|c| Col::MOVABLE.contains(c)).map(chip))
+        .children(
+            Col::ALL
+                .into_iter()
+                .filter(|c| Col::MOVABLE.contains(c))
+                .map(chip),
+        )
         .into_any_element()
 }
 

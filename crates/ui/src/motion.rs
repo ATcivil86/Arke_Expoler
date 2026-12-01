@@ -597,13 +597,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static> Flip<K> {
         {
             let from = settle_offset(settle.mouse, settle.grab, bounds, settle.scale);
             if from.0.abs() > 0.5 || from.1.abs() > 0.5 {
-                st.slides.insert(
-                    key.clone(),
-                    Slide {
-                        from,
-                        started: now,
-                    },
-                );
+                st.slides.insert(key.clone(), Slide { from, started: now });
             }
         }
         let (dx, dy) = st
@@ -831,10 +825,7 @@ impl<K: PartialEq + Clone + 'static> Glide<K> {
                         lerp(from.size.height, bounds.size.height),
                     ),
                 );
-                let clear = Rgba {
-                    a: 0.,
-                    ..look.fill
-                };
+                let clear = Rgba { a: 0., ..look.fill };
                 let line_from = from_look.line.unwrap_or(clear);
                 let line_to = look.line.unwrap_or(clear);
                 let fill = crate::theme::blend(from_look.fill, look.fill, k);
