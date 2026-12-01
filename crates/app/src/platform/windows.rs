@@ -1307,6 +1307,8 @@ impl Shell for WinShell {
             let Some((target, is_dir)) = self.shortcut_target(&link) else {
                 continue;
             };
+            // A file opened by its long-path form is recorded that way: show its usual form.
+            let target = arke_core::path::unverbatim(&target);
             if is_dir || out.iter().any(|r| r.path == target) {
                 continue;
             }
