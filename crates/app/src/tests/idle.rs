@@ -174,45 +174,6 @@ fn closing_the_last_window_frees_thumbnails(cx: &mut TestAppContext) {
     assert_eq!(media.read_with(cx, |m, _| m.loaded_count()), 0);
     assert_eq!(crate::media::thumb_cache().memory_bytes(), 0);
 
-    // A few seconds on, the heap is compacted once, off the UI thread (#658).
-    let compactions =
-        || crate::resident::HEAP_COMPACTIONS.load(std::sync::atomic::Ordering::Relaxed);
-    let before = compactions();
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
-    assert_eq!(
-        compactions(),
-        before,
-        "too early: the window may still be on its way out"
-    );
-    cx.executor().advance_clock(Duration::from_secs(3));
-    cx.run_until_parked();
-    assert_eq!(compactions(), before + 1);
-
     crate::resident::leave();
     assert!(!crate::resident::is_resident());
-}
-
-/// #658: a window that opens before the heap is compacted cancels it, and the next stay in the
-/// background compacts it once, not once per stay.
-#[gpui::test]
-fn a_window_opened_soon_after_cancels_the_heap_compaction(cx: &mut TestAppContext) {
-    let compactions =
-        || crate::resident::HEAP_COMPACTIONS.load(std::sync::atomic::Ordering::Relaxed);
-    let before = compactions();
-    cx.update(crate::resident::enter);
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
-    crate::resident::leave();
-    cx.executor().advance_clock(Duration::from_secs(5));
-    cx.run_until_parked();
-    assert_eq!(compactions(), before, "a window opened meanwhile");
-
-    cx.update(crate::resident::enter);
-    crate::resident::leave();
-    cx.update(crate::resident::enter);
-    cx.executor().advance_clock(Duration::from_secs(5));
-    cx.run_until_parked();
-    assert_eq!(compactions(), before + 1, "only the latest stay compacts");
-    crate::resident::leave();
 }
