@@ -77,6 +77,32 @@ fn known_sections<'de, D: serde::Deserializer<'de>>(
     Ok(out)
 }
 
+/// Reads the material, falling back to the default for a name this version doesn't know: one
+/// unknown value must not fail the whole file, which would fall back to every default.
+fn known_material<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Material, D::Error> {
+    let raw = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(raw).unwrap_or_default())
+}
+
+/// 0.10 fails to parse a settings file whose `material` it doesn't know and then uses every
+/// default. So the file never holds `acrylic` there: it is written as `"material": "mica"` plus
+/// `"backdrop": "acrylic"`, which 0.10 ignores.
+const BACKDROP_KEY: &str = "backdrop";
+const BACKDROP_ACRYLIC: &str = "acrylic";
+
+/// Rewrites a serialized settings object so 0.10 can read it (see [`BACKDROP_KEY`]).
+fn downgrade_material(value: &mut serde_json::Value) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    if object.get("material").and_then(serde_json::Value::as_str) == Some("acrylic") {
+        object.insert("material".into(), "mica".into());
+        object.insert(BACKDROP_KEY.into(), BACKDROP_ACRYLIC.into());
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TabLayout {
@@ -630,6 +656,8 @@ pub(crate) struct Settings {
     pub(crate) hidden_sections: Vec<SidebarSection>,
     pub(crate) accent: Accent,
     pub(crate) tint: Tint,
+    /// Stored as `mica` plus `backdrop: "acrylic"` for Acrylic, see [`downgrade_material`].
+    #[serde(deserialize_with = "known_material")]
     pub(crate) material: Material,
     /// UI font name; empty means default.
     pub(crate) font: String,
@@ -1472,6 +1500,7 @@ fn parse_settings(bytes: &[u8], path: &Path) -> Option<Settings> {
             settings.migrate_single_window(bytes);
             settings.migrate_this_pc_collapsed(bytes);
             settings.migrate_pin_owners(bytes);
+            settings.migrate_backdrop(bytes);
             // The TeraCopy and QuickLook switches of 0.9, which ran only on Windows.
             #[cfg(windows)]
             crate::legacy_tools::migrate(&mut settings, bytes);
@@ -1492,7 +1521,9 @@ fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let json = serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?;
+    let mut value = serde_json::to_value(settings).map_err(std::io::Error::other)?;
+    downgrade_material(&mut value);
+    let json = serde_json::to_vec_pretty(&value).map_err(std::io::Error::other)?;
     let tmp = path.with_extension("json.tmp");
     arke_core::fs::replace_file(path, &tmp, json)
 }
@@ -1531,6 +1562,17 @@ impl Settings {
     /// Before 0.8 only This PC could collapse (`this_pc_collapsed`): a file that has only the old
     /// switch keeps This PC collapsed. Read here like [`Self::migrate_single_window`]; the key is
     /// dropped on the next save.
+    /// `backdrop: "acrylic"` wins over `material` (written as `mica` for 0.10's sake).
+    fn migrate_backdrop(&mut self, bytes: &[u8]) {
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_slice::<serde_json::Value>(bytes)
+        else {
+            return;
+        };
+        if map.get(BACKDROP_KEY).and_then(serde_json::Value::as_str) == Some(BACKDROP_ACRYLIC) {
+            self.material = Material::Acrylic;
+        }
+    }
+
     fn migrate_this_pc_collapsed(&mut self, bytes: &[u8]) {
         const OLD: &str = "this_pc_collapsed";
         if !bytes.windows(OLD.len()).any(|w| w == OLD.as_bytes()) {
@@ -1731,6 +1773,7 @@ pub(crate) fn export_json(settings: &Settings) -> Result<Vec<u8>, BackupError> {
     if let Some(object) = value.as_object_mut() {
         object.insert(EXPORT_MARK.into(), serde_json::Value::from(1));
     }
+    downgrade_material(&mut value);
     serde_json::to_vec_pretty(&value).map_err(BackupError::Serialize)
 }
 
@@ -2348,18 +2391,66 @@ mod tests {
             (look.tint, look.material),
             (Tint::Accent, Material::MicaAlt)
         );
+        // Acrylic is stored where 0.10 can read it: `mica` plus a `backdrop`.
         let acrylic = Settings {
             material: Material::Acrylic,
             ..Settings::default()
         };
         save(&path, &acrylic).unwrap();
-        assert!(
-            std::fs::read_to_string(&path)
-                .unwrap()
-                .contains(r#""material": "acrylic""#),
-            "saved under its snake_case name"
-        );
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["material"], "mica");
+        assert_eq!(json["backdrop"], "acrylic");
         assert_eq!(load(&path).unwrap().material, Material::Acrylic);
+        // 0.10's enum: three variants, same rename rule. It must read what 0.11 saved.
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Material010 {
+            Mica,
+            MicaAlt,
+            Solid,
+        }
+        #[derive(Deserialize)]
+        struct Look010 {
+            material: Material010,
+            #[allow(dead_code)]
+            tint: Tint,
+        }
+        for material in [
+            Material::Mica,
+            Material::MicaAlt,
+            Material::Acrylic,
+            Material::Solid,
+        ] {
+            let saved = Settings {
+                material,
+                ..Settings::default()
+            };
+            save(&path, &saved).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            let old: Look010 = serde_json::from_slice(&bytes).unwrap();
+            let read_as_expected = match material {
+                Material::Mica | Material::Acrylic => matches!(old.material, Material010::Mica),
+                Material::MicaAlt => matches!(old.material, Material010::MicaAlt),
+                Material::Solid => matches!(old.material, Material010::Solid),
+            };
+            assert!(read_as_expected, "0.10 reads {material:?}");
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                json.get("backdrop").is_some(),
+                material == Material::Acrylic,
+                "backdrop only for Acrylic"
+            );
+            assert_eq!(load(&path).unwrap().material, material);
+        }
+        // A pre-release that wrote `acrylic` into `material`, and a name nobody knows.
+        std::fs::write(&path, br#"{"material":"acrylic"}"#).unwrap();
+        assert_eq!(load(&path).unwrap().material, Material::Acrylic);
+        std::fs::write(&path, br#"{"material":"glass","tint":"accent"}"#).unwrap();
+        let odd = load(&path).unwrap();
+        assert_eq!((odd.material, odd.tint), (Material::default(), Tint::Accent));
+        std::fs::write(&path, br#"{"material":"solid","backdrop":"vibrant"}"#).unwrap();
+        assert_eq!(load(&path).unwrap().material, Material::Solid);
         std::fs::write(&path, br##"{"tint":"#102030"}"##).unwrap();
         assert_eq!(load(&path).unwrap().tint, Tint::Color(0x10_2030));
         // The file list's color for the frame (#576) is read back as it was chosen.
