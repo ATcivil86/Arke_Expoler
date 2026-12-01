@@ -264,8 +264,7 @@ impl Workspace {
     ) {
         // Middle or Ctrl+click: a new tab, in the background (Home stays) or in front.
         if let HomeEvent::OpenInNewTab { path, activate } = event {
-            let at = self.active + 1;
-            self.open_folder_tab(path.clone(), at, *activate, window, cx);
+            self.open_child_tab(self.active, path.clone(), *activate, window, cx);
             return;
         }
         if self.home_opens_elsewhere(event, window, cx) {
@@ -346,8 +345,7 @@ impl Workspace {
             }
         };
         if self.active_pinned_elsewhere(&folder, cx) {
-            let at = self.active + 1;
-            self.open_folder_tab(folder.clone(), at, true, window, cx);
+            self.open_child_tab(self.active, folder.clone(), true, window, cx);
         } else {
             let own_tab = self.home_here().is_some_and(|p| p.owner.own_tab());
             let Some(view) = self
