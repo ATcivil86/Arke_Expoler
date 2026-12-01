@@ -4185,7 +4185,7 @@ impl Workspace {
                 });
             }
             SidebarAction::OpenInNewTab(path) => {
-                let at = self.active + 1;
+                let at = self.tabs.len();
                 self.open_folder_tab(path, at, true, window, cx);
             }
             SidebarAction::TogglePin(path) => {

@@ -4024,3 +4024,89 @@ fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
         "tabs on top: Home at {home:?}, the tab at {tab:?}"
     );
 }
+
+/// #656: tabs opened fresh (Ctrl+T, the sidebar) go to the end; tabs opened from a tab's content
+/// go right after it, in the order they were opened, until another tab is shown.
+#[gpui::test]
+fn new_tabs_go_to_the_end_and_tabs_from_content_follow_their_opener(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b", r"C:\c", r"C:\d"] {
+        fs.insert_many(dir, 1);
+    }
+    for dir in ["x1", "x2", "x3", "y1", "y2"] {
+        fs.insert_many(format!(r"C:\{dir}"), 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    open_tabs(&ws, cx, &[r"C:\b", r"C:\c"]);
+    let paths = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| -> Vec<String> {
+        ws.update(cx, |ws, cx| {
+            tab_paths(ws, cx)
+                .into_iter()
+                .map(|p| p.map_or_else(String::new, |p| p.display().to_string()))
+                .collect()
+        })
+    };
+    let show = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, ix: usize| {
+        ws.update_in(cx, |ws, window, cx| ws.activate(ix, window, cx));
+        cx.run_until_parked();
+    };
+    let middle_click = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str| {
+        let view = ws.update(cx, |ws, _| ws.active_view().clone());
+        view.update(cx, |_, cx| {
+            cx.emit(ExplorerEvent::OpenInNewTab {
+                path: p(path),
+                activate: false,
+            });
+        });
+        cx.run_until_parked();
+    };
+
+    // Ctrl+T with B shown: the new tab is last.
+    show(&ws, cx, 1);
+    cx.dispatch_action(NewTab);
+    cx.run_until_parked();
+    assert_eq!(
+        paths(&ws, cx),
+        [r"C:\a", r"C:\b", r"C:\c", r"C:\b"],
+        "Ctrl+T appends"
+    );
+    ws.update_in(cx, |ws, window, cx| ws.close_tab(3, window, cx));
+    cx.run_until_parked();
+
+    // Three folders opened from B in the background: right after B, in click order.
+    show(&ws, cx, 1);
+    for dir in [r"C:\x1", r"C:\x2", r"C:\x3"] {
+        middle_click(&ws, cx, dir);
+    }
+    assert_eq!(
+        paths(&ws, cx),
+        [r"C:\a", r"C:\b", r"C:\x1", r"C:\x2", r"C:\x3", r"C:\c"]
+    );
+    assert_eq!(active(&ws, cx), 1, "background tabs leave B shown");
+
+    // From C (now at 5): right after C.
+    show(&ws, cx, 5);
+    middle_click(&ws, cx, r"C:\y1");
+    middle_click(&ws, cx, r"C:\y2");
+    assert_eq!(
+        paths(&ws, cx),
+        [
+            r"C:\a", r"C:\b", r"C:\x1", r"C:\x2", r"C:\x3", r"C:\c", r"C:\y1", r"C:\y2"
+        ]
+    );
+
+    // Back on B, a new run starts right after B.
+    show(&ws, cx, 1);
+    middle_click(&ws, cx, r"C:\d");
+    assert_eq!(paths(&ws, cx)[2], r"C:\d", "switching tabs resets the run");
+
+    // A page opened from the sidebar goes last.
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_settings_in_background_for_test(window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 10);
+    assert_eq!(active(&ws, cx), 1);
+}

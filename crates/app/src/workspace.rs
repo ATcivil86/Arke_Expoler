@@ -443,6 +443,10 @@ pub(crate) struct Workspace {
     /// A tab that flashes once (its id, and a serial so each flash animates anew): the folder a
     /// middle click asked for is already open there.
     tab_flash: Option<(u64, u32)>,
+    /// Tabs opened in the background from the active tab's content, as a browser's "opener" run:
+    /// the tab they were opened from and the last of them, so the next goes right after it. Cleared
+    /// when another tab is shown.
+    opener_run: Option<(u64, u64)>,
     /// The Ctrl+T palette, open or fading out.
     pub(crate) palette: PaletteOverlay,
     /// The network sign-in dialog and the archive password dialog (`dialogs.rs` keeps them).
@@ -732,6 +736,7 @@ impl Workspace {
             sidebar_menu: None,
             dropdown_window: None,
             tab_flash: None,
+            opener_run: None,
             palette: PaletteOverlay::default(),
             dialogs: dialogs::Dialogs::default(),
             saved: saved::Saved::new(saved_workspaces),
@@ -1296,17 +1301,17 @@ impl Workspace {
         };
         match event {
             ExplorerEvent::OpenInNewTab { path, activate } => {
-                self.open_folder_tab(path.clone(), tab_ix + 1, *activate, window, cx);
+                self.open_child_tab(tab_ix, path.clone(), *activate, window, cx);
             }
             ExplorerEvent::LockedNav { path, select } => {
-                self.open_folder_tab(path.clone(), tab_ix + 1, true, window, cx);
+                self.open_child_tab(tab_ix, path.clone(), true, window, cx);
                 if !select.is_empty() {
                     self.active_view()
                         .update(cx, |e, cx| e.select_in_folder(path, select.clone(), cx));
                 }
             }
             ExplorerEvent::LockedNewItem { dir, kind } => {
-                self.open_folder_tab(dir.clone(), tab_ix + 1, true, window, cx);
+                self.open_child_tab(tab_ix, dir.clone(), true, window, cx);
                 let (dir, kind) = (dir.clone(), *kind);
                 self.active_view()
                     .update(cx, |e, cx| e.create_on_arrival(kind, dir, cx));
@@ -1450,6 +1455,47 @@ impl Workspace {
             return;
         }
         self.open_tab(path, at, activate, window, cx);
+    }
+
+    /// Opens `path` in a new tab from the content of tab `opener`: it goes right after that tab,
+    /// and later ones opened in the background from it go after the earlier ones, in the order
+    /// they were opened. Anything not opened from a tab's content goes at the end instead.
+    pub(crate) fn open_child_tab(
+        &mut self,
+        opener: usize,
+        path: PathBuf,
+        activate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(opener_id) = self.tabs.get(opener).map(|t| t.id) else {
+            return;
+        };
+        let at = self.child_slot(opener, opener_id);
+        let before = self.tabs.len();
+        self.open_folder_tab(path, at, activate, window, cx);
+        if self.tabs.len() > before {
+            self.opener_run = if activate {
+                None
+            } else {
+                self.tabs
+                    .get(at.clamp(self.pinned_count(), self.tabs.len() - 1))
+                    .map(|t| (opener_id, t.id))
+            };
+        }
+    }
+
+    /// Where the next tab opened from tab `opener` goes: after the last one of its run.
+    fn child_slot(&self, opener: usize, opener_id: u64) -> usize {
+        if opener == self.active
+            && let Some((run_opener, last)) = self.opener_run
+            && run_opener == opener_id
+            && let Some(last_ix) = self.tabs.iter().position(|t| t.id == last)
+            && last_ix > opener
+        {
+            return last_ix + 1;
+        }
+        opener + 1
     }
 
     fn flash_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -1672,6 +1718,9 @@ impl Workspace {
 
     pub(crate) fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix < self.tabs.len() {
+            if ix != self.active {
+                self.opener_run = None;
+            }
             self.active = ix;
             self.focus_active(window, cx);
             cx.notify();
@@ -1915,7 +1964,7 @@ impl Workspace {
     /// Opens a new tab on the current folder without going through Ctrl+T.
     fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.current_dir(cx);
-        let at = self.active + 1;
+        let at = self.tabs.len();
         self.open_tab(path, at, true, window, cx);
     }
 
@@ -2030,8 +2079,7 @@ impl Workspace {
     fn navigate_active(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         // A pinned tab keeps what it shows, a page over it included: another folder opens beside it.
         if self.active_pinned_elsewhere(&path, cx) {
-            let at = self.active + 1;
-            self.open_folder_tab(path, at, true, window, cx);
+            self.open_child_tab(self.active, path, true, window, cx);
             return;
         }
         // A page over the tab gives way, even when the folder clicked is the one under it (#98);
@@ -2105,7 +2153,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if new_tab || self.active_pinned_elsewhere(&path, cx) {
-            let at = self.active + 1;
+            let at = self.tabs.len();
             if new_tab {
                 self.open_tab(path.clone(), at, true, window, cx);
             } else {
@@ -2197,7 +2245,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = self.active + 1;
+        let at = self.tabs.len();
         self.open_folder_tab(path, at, modifiers.control, window, cx);
     }
 
@@ -2211,7 +2259,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if modifiers.control {
-            let at = self.active + 1;
+            let at = self.tabs.len();
             self.open_folder_tab(path, at, modifiers.shift, window, cx);
         } else {
             self.navigate_active(path, window, cx);
@@ -2660,7 +2708,7 @@ impl Workspace {
                 self.split(tab_ix, path, window, cx);
             }
         } else {
-            let at = self.active + 1;
+            let at = self.tabs.len();
             if crate::explorer::same_folder(&path, &self.current_dir(cx)) {
                 // "New tab here" asks for a second tab on this folder.
                 self.open_tab(path, at, true, window, cx);
