@@ -903,3 +903,55 @@ fn keys_held_while_dragging_from_another_program_decide_the_drop(cx: &mut TestAp
         "no copy or move for shortcuts"
     );
 }
+
+/// Alt pressed (and never released) in the window before a drag from another program (#639,
+/// #609): the window's own modifiers stay at Alt, since the program the files come from has the
+/// keyboard while it drags. The drop follows the keys Windows reports with the drag, so with no
+/// Alt there it moves or copies at once and the copy/move menu doesn't open; a drag that does
+/// have Alt held still asks.
+#[gpui::test]
+fn a_stale_alt_does_not_open_the_menu_for_a_drop_from_another_program(cx: &mut TestAppContext) {
+    use crate::platform::DropEffect;
+    use gpui::Modifiers;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![]);
+    fs.insert_dir(r"C:\src", vec![file("near.txt", 1)]);
+    fs.insert_dir(r"D:\src", vec![file("far.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\a");
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+    cx.run_until_parked();
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+
+    // Alt+A in the other program, or Alt+Tab: this window saw Alt go down and never up.
+    cx.simulate_modifiers_change(alt);
+    assert!(cx.update(|window, _| window.modifiers().alt));
+
+    // The drag's own key state says no Alt.
+    let shown = drop_from_another_program(cx, &view, &[r"C:\src\near.txt"], Modifiers::default());
+    assert_eq!(shown, Some(Some(DropEffect::Move)), "the cursor");
+    wait_shell_in(cx, "the move", || !shell.ops().is_empty());
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Move {
+            sources: vec![PathBuf::from(r"C:\src\near.txt")],
+            dest: PathBuf::from(r"C:\a"),
+        }]
+    );
+    assert_eq!(menu_labels(&view, cx), None, "no copy/move menu");
+
+    // From another drive it copies, the same way.
+    cx.simulate_modifiers_change(alt);
+    let shown = drop_from_another_program(cx, &view, &[r"D:\src\far.txt"], Modifiers::default());
+    assert_eq!(shown, Some(Some(DropEffect::Copy)), "the cursor");
+    wait_shell_in(cx, "the copy", || shell.ops().len() > 1);
+    assert_eq!(menu_labels(&view, cx), None, "no copy/move menu");
+
+    // Alt really held with the drag: it asks, and does nothing until answered.
+    let _ = drop_from_another_program(cx, &view, &[r"D:\src\far.txt"], alt);
+    assert_eq!(menu_labels(&view, cx).map(|l| l.len()), Some(5));
+    assert_eq!(shell.ops().len(), 2, "nothing was done yet");
+}
