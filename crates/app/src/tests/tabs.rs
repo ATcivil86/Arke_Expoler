@@ -1878,9 +1878,9 @@ fn closing_a_page_tab_returns_to_the_tab_it_came_from(cx: &mut TestAppContext) {
     open_tabs(&ws, cx, &[r"C:\b"]);
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
 
-    // Settings opens right after a, before b.
+    // Settings opens at the end, after b.
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_settings_for_test(window, cx)));
-    assert_eq!(active(&ws, cx), 1);
+    assert_eq!(active(&ws, cx), 2);
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_settings_for_test(window, cx)));
     assert_eq!(active(&ws, cx), 0, "back on a, not b");
     assert_eq!(ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx)).len(), 2);
@@ -3118,7 +3118,7 @@ fn ctrl_t_opens_home_again_and_again(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert_eq!((ws.tab_views().count(), ws.active), (4, 1));
+        assert_eq!((ws.tab_views().count(), ws.active), (4, 3));
         assert_eq!(ws.shown_page_for_test(), Some(home.clone()));
         assert_eq!(
             ws.tab_titles_for_test(cx)
@@ -3372,7 +3372,7 @@ fn a_page_over_a_pinned_tab_opens_folders_beside_it(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| {
         assert_eq!(
             tab_paths(ws, cx),
-            [Some(p(r"C:\p")), Some(p(r"C:\third")), Some(p(r"C:\other"))]
+            [Some(p(r"C:\p")), Some(p(r"C:\other")), Some(p(r"C:\third"))]
         );
     });
 }
@@ -3850,8 +3850,8 @@ fn middle_click_opens_pages_in_background_tabs(cx: &mut TestAppContext) {
             ws.tab_titles_for_test(cx),
             [
                 "a".to_owned(),
-                t!("recycle.title").into_owned(),
-                t!("settings.title").into_owned()
+                t!("settings.title").into_owned(),
+                t!("recycle.title").into_owned()
             ],
             "Settings, already open, isn't opened twice"
         );
