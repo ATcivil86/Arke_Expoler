@@ -520,7 +520,7 @@ fn fixed_drive(root: &Path) -> bool {
 }
 
 /// This user's SID as text, the name of their bin folder.
-fn user_sid() -> Option<String> {
+pub(crate) fn user_sid() -> Option<String> {
     use windows::Win32::Foundation::{HANDLE, HLOCAL};
     use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};

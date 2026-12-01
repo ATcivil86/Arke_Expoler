@@ -1015,9 +1015,12 @@ impl Shell for WinShell {
         fileops::undo_tracked(undo, owner, progress).map_err(ShellError::from)
     }
 
-    fn recycle_bin(&self) -> Result<Vec<crate::shell::RecycledItem>, ShellError> {
+    fn recycle_bin(
+        &self,
+        found: &mut dyn FnMut(Vec<crate::shell::RecycledItem>) -> bool,
+    ) -> Result<(), ShellError> {
         debug_assert!(!arke_core::fs::is_ui_thread());
-        crate::platform::windows::recycle::list().map_err(ShellError::from)
+        crate::platform::windows::recycle::list_each(found).map_err(ShellError::from)
     }
 
     fn recycle_restore(

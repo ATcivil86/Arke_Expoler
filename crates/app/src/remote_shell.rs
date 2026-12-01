@@ -1158,8 +1158,11 @@ impl Shell for RemoteShell {
     ) -> Result<OpOutcome, ShellError> {
         self.inner.undo_tracked(undo, owner, progress)
     }
-    fn recycle_bin(&self) -> Result<Vec<RecycledItem>, ShellError> {
-        self.inner.recycle_bin()
+    fn recycle_bin(
+        &self,
+        found: &mut dyn FnMut(Vec<RecycledItem>) -> bool,
+    ) -> Result<(), ShellError> {
+        self.inner.recycle_bin(found)
     }
     fn recycle_restore(
         &self,
