@@ -81,7 +81,8 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   `test_string_index_converter_handles_descending_utf16_indices`) and
   `rtl_runs_are_laid_out_in_visual_order` (DirectWrite with Segoe UI); as in the PR, the Hebrew
   strings leave `tabs_preserve_native_advances_and_cursor`. Drop this once upstream has it; see
-  `LineLayout::split_at` under gpui-pre for the other half. (#277)
+  `LineLayout::split_at` under gpui-pre for the other half, and the wrapped right-to-left text
+  there for `wrapped_rtl_names_fill_their_lines_and_end_with_the_ellipsis`. (#277)
 - `src/platform.rs` `Platform::drag_threshold`: reports `SM_CXDRAG` and `SM_CYDRAG` (at 96 DPI, so
   logical pixels) for the drag threshold of gpui-pre (see there). Usually 4 px; GPUI's own was 2 px,
   twice as sensitive as File Explorer.
@@ -371,6 +372,38 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   zed-industries/zed#67281, with the right-to-left glyph runs in gpui-pre-windows. It assumed
   glyph byte indices ascend, but a right-to-left run is in visual order, so splitting such a
   line could overflow; it now tests each glyph's index. (#277)
+- Wrapped right-to-left text (`src/text_system/line_layout.rs`
+  `LineLayout::is_visually_reordered`, `wrap_reordered`, and
+  `LineLayoutCache::layout_wrapped_line`): zed-industries/zed#67197, still
+  open upstream. With the glyph runs above in visual order, `compute_wrap_boundaries` cut a
+  right-to-left paragraph where its glyphs crossed the wrap width from the left, so a two-line
+  name in the icons view had its end on the first line, fragments on the second and text out
+  of its tile. A line whose glyphs shaping reordered is now broken in reading order (the same
+  break opportunities, measured from the glyph advances), each line keeps the visual order its
+  glyphs have in the whole line, and the lines are laid end to end so `paint_line` draws them
+  unchanged; it doesn't shape again. Left-to-right text keeps the old path. Chosen over
+  zed-industries/zed#67098, which does the same for every wrapped line (left-to-right too, with
+  a sort and a new layout each time) and conflicts with upstream; #67197 applies on top of
+  #67281 as is. Arke's additions: a line that fits is left alone before its glyphs are looked
+  at, so text that doesn't wrap costs nothing more, and the whitespace a wrapped line ends with
+  takes no room, since the fitting doesn't count it (otherwise a centered first line could
+  overflow its tile by a space); the PR's tests, which come along, expect that. Hit testing of
+  wrapped right-to-left rows (`index_for_position`, `position_for_index`) is unchanged, as in
+  the PR; #67098 also covers it. Drop this once upstream has a fix. (#277)
+- `src/text_system/line_wrapper.rs` `directional_affix` (used by `truncate_line` and
+  `truncate_wrapped_line`): the truncation affix gets a right-to-left mark (U+200F, no width)
+  on its far side when it cuts right-to-left text, so the `…` of a long Arabic, Hebrew or
+  Persian name sits at the name's reading end (its left) instead of next to its first word
+  (a neutral character at the end of a left-to-right line goes right). Only when the letter
+  it follows (precedes, truncating from the start) is right to left and the removed text has
+  no left-to-right letter next to it; left-to-right text gets the affix unchanged, and the
+  check only runs on text that is being truncated. Right-to-left letters are found by their
+  Unicode blocks (`letter_is_right_to_left`), close to the bidi classes R and AL. Tests:
+  `the_affix_takes_the_direction_of_the_text_it_cuts`, and gpui-pre-windows
+  `wrapped_rtl_names_fill_their_lines_and_end_with_the_ellipsis` (DirectWrite with Segoe UI: a
+  long Arabic and a long Hebrew name in a medium icon's tile fill both lines, stay inside it,
+  start on the first line and end with the ellipsis at the left). Worth offering upstream.
+  (#277)
 - `Cargo.toml` `image` features: only `bmp`, `gif`, `jpeg`, `png`, `rayon`, `tiff` and `webp`.
   Upstream also enables `dds`, `exr`, `ff`, `hdr`, `ico`, `pnm`, `qoi` and `tga`, which compiled
   decoders (`exr` and `qoi` with their own crates) that Arke never reaches: its thumbnails,
