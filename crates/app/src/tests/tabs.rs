@@ -4073,7 +4073,7 @@ fn middle_click_on_home_and_settings_opens_a_background_tab(cx: &mut TestAppCont
         );
         assert!(titles.contains(&home), "collapsed: {collapsed}: {titles:?}");
         // Back to one folder tab for the next round.
-        ws.update_in(cx, |ws, window, cx| ws.close_all_tabs(window, cx));
+        ws.update_in(cx, Workspace::close_all_tabs);
         cx.run_until_parked();
     }
 }
@@ -4107,7 +4107,7 @@ fn reopening_a_closed_tab_brings_its_page_back(cx: &mut TestAppContext) {
     for ix in (1..=3).rev() {
         ws.update_in(cx, |ws, window, cx| ws.close_tab(ix, window, cx));
         cx.run_until_parked();
-        assert_eq!(titles(&ws, cx).len(), ix);
+        assert_eq!(titles(&ws, cx).len(), expected.len() - 1);
         cx.simulate_keystrokes("ctrl-shift-t");
         cx.run_until_parked();
         assert_eq!(titles(&ws, cx), expected, "tab {ix} came back as its page");
