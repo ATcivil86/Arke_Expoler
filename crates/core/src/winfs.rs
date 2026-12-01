@@ -187,7 +187,7 @@ fn read_records(records: Records, raw: &[u8], root: &Path) -> (Read, Records) {
 /// Opens `path` for watching.
 fn open_dir(path: &Path) -> io::Result<Handle> {
     // The `\\?\` form: a folder deeper than 260 characters can be watched too (#645).
-    let name = wide(&crate::path::verbatim(path));
+    let name = wide(crate::path::verbatim(path));
     // SAFETY: `name` is NUL-terminated and outlives the call.
     let dir = unsafe {
         CreateFileW(
