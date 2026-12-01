@@ -4024,3 +4024,103 @@ fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
         "tabs on top: Home at {home:?}, the tab at {tab:?}"
     );
 }
+
+/// #599, #657: a middle click on Home or Settings opens the page in a new tab behind the active
+/// one, on the sidebar's rows and on the collapsed sidebar's buttons alike.
+#[gpui::test]
+fn middle_click_on_home_and_settings_opens_a_background_tab(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    let set_collapsed = |cx: &mut VisualTestContext, collapsed: bool| {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(|st| st.sidebar_collapsed = collapsed, cx);
+            });
+        });
+        settle(cx);
+    };
+    let middle_click = |cx: &mut VisualTestContext, selector: &'static str| {
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} drawn"))
+            .center();
+        cx.simulate_mouse_down(at, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Middle, Modifiers::none());
+        cx.run_until_parked();
+    };
+    let home = t!("home.title").into_owned();
+    let settings = t!("settings.title").into_owned();
+    for (collapsed, home_at, settings_at) in [
+        (false, "open-home".to_owned(), "open-settings".to_owned()),
+        (true, format!("rail {home}"), format!("rail {settings}")),
+    ] {
+        set_collapsed(cx, collapsed);
+        // The selectors are leaked: a test's few strings, and `debug_bounds` wants 'static.
+        let home_at: &'static str = Box::leak(home_at.into_boxed_str());
+        let settings_at: &'static str = Box::leak(settings_at.into_boxed_str());
+        let before = ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx)).len();
+        middle_click(cx, home_at);
+        middle_click(cx, settings_at);
+        assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
+        let titles = ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx));
+        assert!(
+            titles.len() > before && titles.contains(&settings),
+            "collapsed: {collapsed}: {titles:?}"
+        );
+        assert!(titles.contains(&home), "collapsed: {collapsed}: {titles:?}");
+        // Back to one folder tab for the next round.
+        ws.update_in(cx, |ws, window, cx| ws.close_all_tabs(window, cx));
+        cx.run_until_parked();
+    }
+}
+
+/// #660: closing a Home, Settings or Recycle Bin tab and pressing Ctrl+Shift+T brings that page
+/// back in a tab at its old place; a closed folder tab still comes back as a folder.
+#[gpui::test]
+fn reopening_a_closed_tab_brings_its_page_back(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_home_in_background_for_test(window, cx);
+        ws.open_recycle_in_background_for_test(window, cx);
+        ws.open_settings_in_background_for_test(window, cx);
+    });
+    cx.run_until_parked();
+    let titles = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx))
+    };
+    let expected = [
+        "a".to_owned(),
+        t!("settings.title").into_owned(),
+        t!("recycle.title").into_owned(),
+        t!("home.title").into_owned(),
+    ];
+    assert_eq!(titles(&ws, cx), expected);
+    // Each page's tab, closed from the end, comes back in the same place showing its page.
+    for ix in (1..=3).rev() {
+        ws.update_in(cx, |ws, window, cx| ws.close_tab(ix, window, cx));
+        cx.run_until_parked();
+        assert_eq!(titles(&ws, cx).len(), ix);
+        cx.simulate_keystrokes("ctrl-shift-t");
+        cx.run_until_parked();
+        assert_eq!(titles(&ws, cx), expected, "tab {ix} came back as its page");
+        assert_eq!(active(&ws, cx), ix);
+        ws.update(cx, |ws, _| {
+            assert_eq!(ws.shown_page_for_test(), Some(expected[ix].clone()));
+        });
+    }
+    // A folder tab is still a folder.
+    ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    assert_eq!(titles(&ws, cx), expected);
+    ws.update(cx, |ws, _| assert_eq!(ws.shown_page_for_test(), None));
+}

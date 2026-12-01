@@ -541,6 +541,15 @@ impl Workspace {
         self.close_home(window, cx);
     }
 
+    /// A middle click on Home (the rail's button or the sidebar's row, #657).
+    pub(crate) fn open_home_in_background_for_test(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_page_in_background(PageKind::Home, window, cx);
+    }
+
     /// A middle click on the Settings button.
     pub(crate) fn open_settings_in_background_for_test(
         &mut self,

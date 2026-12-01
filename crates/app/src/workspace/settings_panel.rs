@@ -1041,6 +1041,7 @@ impl Workspace {
         let open = self.settings_open();
         div()
             .id("open-settings")
+            .debug_selector(|| "open-settings".to_owned())
             .a11y(gpui::Role::Link, t!("settings.title"))
             .relative()
             .flex_none()
