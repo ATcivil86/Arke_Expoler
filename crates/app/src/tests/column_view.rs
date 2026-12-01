@@ -808,7 +808,10 @@ fn the_preview_toggle_controls_the_column_views_last_column(cx: &mut TestAppCont
     assert!(cx.debug_bounds("preview-pane").is_none());
     assert!(cx.debug_bounds("parent-column").is_some(), "parent stays");
     let wide = view.update(cx, |v, _| v.list_bounds_for_test()).size.width;
-    assert!(wide > narrow, "the current column takes the room: {wide:?} vs {narrow:?}");
+    assert!(
+        wide > narrow,
+        "the current column takes the room: {wide:?} vs {narrow:?}"
+    );
 
     set_preview(cx, true);
     assert!(preview_setting(cx));
@@ -837,7 +840,10 @@ fn the_column_view_works_with_two_columns(cx: &mut TestAppContext) {
 fn the_preview_button_shows_the_setting_in_column_view(cx: &mut TestAppContext) {
     let (_view, cx) = open_columns_with(cx, vec![file("x.txt", 1)], false);
     assert!(!preview_setting(cx));
-    let button = cx.debug_bounds("toggle-preview").expect("the Preview button").center();
+    let button = cx
+        .debug_bounds("toggle-preview")
+        .expect("the Preview button")
+        .center();
     cx.simulate_click(button, Modifiers::none());
     cx.run_until_parked();
     assert!(preview_setting(cx), "the click turns it on");

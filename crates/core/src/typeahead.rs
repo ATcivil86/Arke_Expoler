@@ -79,12 +79,15 @@ impl TypeAhead {
             if !crate::pinyin::has_han(name) {
                 continue;
             }
-            let spelled = self.spelled.entry(Arc::clone(&entry.name)).or_insert_with(|| {
-                crate::pinyin::spellings(name)
-                    .into_iter()
-                    .map(|s| s.to_lowercase())
-                    .collect()
-            });
+            let spelled = self
+                .spelled
+                .entry(Arc::clone(&entry.name))
+                .or_insert_with(|| {
+                    crate::pinyin::spellings(name)
+                        .into_iter()
+                        .map(|s| s.to_lowercase())
+                        .collect()
+                });
             if spelled.iter().any(|s| s.starts_with(typed)) {
                 return Some(i);
             }
@@ -149,7 +152,12 @@ mod tests {
         assert_eq!(t.input("C", later, &e, Some(1)), Some(3));
     }
 
-    fn type_all(t: &mut TypeAhead, e: &[Entry], text: &str, mut at: Option<usize>) -> Option<usize> {
+    fn type_all(
+        t: &mut TypeAhead,
+        e: &[Entry],
+        text: &str,
+        mut at: Option<usize>,
+    ) -> Option<usize> {
         let now = Instant::now();
         for c in text.chars() {
             at = t.input(&c.to_string(), now, e, at);

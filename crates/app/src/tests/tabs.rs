@@ -4204,7 +4204,7 @@ fn new_tabs_go_to_the_end_and_tabs_from_content_follow_their_opener(cx: &mut Tes
 
     // A page opened from the sidebar goes last.
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_settings_in_background_for_test(window, cx)
+        ws.open_settings_in_background_for_test(window, cx);
     });
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 10);

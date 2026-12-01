@@ -441,7 +441,12 @@ mod tests {
         let item = item_from_record(&v1, r"D:\$Recycle.Bin\S-1-5\$RXY.txt".into(), false)
             .expect("a version 1 record");
         assert_eq!(
-            (item.name.as_str(), item.from.as_path(), item.size, item.deleted),
+            (
+                item.name.as_str(),
+                item.from.as_path(),
+                item.size,
+                item.deleted
+            ),
             ("notes.txt", Path::new(r"D:\old"), 7, when)
         );
         // Cut short, another version, or no name: left out.
@@ -489,7 +494,11 @@ mod tests {
         assert!(batches.iter().all(|b| !b.is_empty() && b.len() <= CHUNK));
         let mut items: Vec<RecycledItem> = batches.into_iter().flatten().collect();
         items.sort_by_key(|item| item.size);
-        assert_eq!(items.len(), total, "neither the orphan nor the item without record");
+        assert_eq!(
+            items.len(),
+            total,
+            "neither the orphan nor the item without record"
+        );
         for (ix, item) in items.iter().enumerate() {
             assert_eq!(item.name, format!("item {ix}"));
             assert_eq!(item.from, Path::new(r"C:\from"));

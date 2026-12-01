@@ -1706,7 +1706,11 @@ mod tests {
         let sent = |batch: Option<Vec<RecycledItem>>| batch.map(|b| b.len());
         let every = BATCH_EVERY.as_millis() as u64;
         let mut batcher = Batcher::default();
-        assert_eq!(sent(batcher.add(vec![item("a")], start)), Some(1), "at once");
+        assert_eq!(
+            sent(batcher.add(vec![item("a")], start)),
+            Some(1),
+            "at once"
+        );
         assert_eq!(sent(batcher.add(vec![item("b")], at(10))), None);
         assert_eq!(sent(batcher.add(vec![item("c")], at(20))), None);
         assert_eq!(sent(batcher.add(vec![item("d")], at(every))), Some(3));
@@ -1715,7 +1719,10 @@ mod tests {
             None,
             "nothing held"
         );
-        assert_eq!(sent(batcher.add(vec![item("e")], at(3 * every + 1))), Some(1));
+        assert_eq!(
+            sent(batcher.add(vec![item("e")], at(3 * every + 1))),
+            Some(1)
+        );
         assert_eq!(sent(batcher.add(vec![item("f")], at(3 * every + 2))), None);
         assert_eq!(sent(batcher.rest()), Some(1), "the rest at the end");
         assert!(Batcher::default().rest().is_none());

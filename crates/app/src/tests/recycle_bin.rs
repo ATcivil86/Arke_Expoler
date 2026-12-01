@@ -521,13 +521,24 @@ fn a_bin_that_cant_be_listed_says_why_instead_of_loading(cx: &mut TestAppContext
         assert_eq!(p.items_for_test(), ["b.txt", "a.txt"]);
         assert!(!p.loading_for_test());
         assert_eq!(p.error_for_test(), None, "the items show");
-        assert_eq!(p.failure_for_test().as_deref(), Some("The bin can't be read"));
+        assert_eq!(
+            p.failure_for_test().as_deref(),
+            Some("The bin can't be read")
+        );
         assert!(!p.whole_bin_for_test(cx), "only part of the bin is listed");
     });
 
     // Readable again: the whole bin.
     *shell.recycle_error.lock() = None;
     page.update(cx, crate::recycle_bin::RecycleBin::reload);
-    wait_page(cx, &page, "listed whole", crate::recycle_bin::RecycleBin::whole_bin_for_test);
-    assert_eq!(page.update(cx, |p, _| p.items_for_test()), ["b.txt", "a.txt"]);
+    wait_page(
+        cx,
+        &page,
+        "listed whole",
+        crate::recycle_bin::RecycleBin::whole_bin_for_test,
+    );
+    assert_eq!(
+        page.update(cx, |p, _| p.items_for_test()),
+        ["b.txt", "a.txt"]
+    );
 }
