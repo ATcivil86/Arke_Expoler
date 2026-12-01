@@ -329,6 +329,15 @@ struct FakeShell {
     undone: Mutex<Vec<crate::shell::Undo>>,
     /// Fake recycle bin, plus names that were permanently deleted.
     recycled: Mutex<Vec<crate::shell::RecycledItem>>,
+    /// The fake bin is listed this many items at a time (0: all at once).
+    recycle_chunk: std::sync::atomic::AtomicUsize,
+    /// While set, listing the bin waits for a message on it before each batch after the first (a
+    /// slow bin: big folders, a busy disk).
+    recycle_gate: Mutex<Option<flume::Receiver<()>>>,
+    /// Listing the bin fails with this after the items (an unreadable bin).
+    recycle_error: Mutex<Option<String>>,
+    /// Bin listings started.
+    recycle_listings: std::sync::atomic::AtomicUsize,
     purged: Mutex<Vec<String>>,
     /// While set, permanently deleting each Recycle Bin item waits for a message on it.
     purge_gate: Mutex<Option<flume::Receiver<()>>>,
@@ -804,12 +813,37 @@ impl Shell for FakeShell {
         Ok(OpOutcome::Done)
     }
 
-    fn recycle_bin(&self) -> Result<Vec<crate::shell::RecycledItem>, ShellError> {
+    fn recycle_bin(
+        &self,
+        found: &mut dyn FnMut(Vec<crate::shell::RecycledItem>) -> bool,
+    ) -> Result<(), ShellError> {
         assert!(
             !arke_core::fs::is_ui_thread(),
             "recycle bin read on the UI thread"
         );
-        Ok(self.recycled.lock().clone())
+        self.recycle_listings.fetch_add(1, Ordering::Relaxed);
+        let items = self.recycled.lock().clone();
+        let chunk = match self.recycle_chunk.load(Ordering::Relaxed) {
+            0 => items.len().max(1),
+            n => n,
+        };
+        let gate = self.recycle_gate.lock().clone();
+        for (ix, batch) in items.chunks(chunk).enumerate() {
+            if ix > 0
+                && let Some(gate) = &gate
+                && gate.recv_timeout(Duration::from_secs(20)).is_err()
+            {
+                break;
+            }
+            if !found(batch.to_vec()) {
+                return Ok(());
+            }
+        }
+        let error = self.recycle_error.lock().clone();
+        match error {
+            Some(why) => Err(ShellError::Io(std::io::Error::other(why))),
+            None => Ok(()),
+        }
     }
 
     fn recycle_restore(

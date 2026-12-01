@@ -844,9 +844,14 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = progress;
         self.undo(undo, owner)
     }
-    /// Recycle Bin contents across all drives. Read only. Background thread.
-    fn recycle_bin(&self) -> Result<Vec<RecycledItem>, ShellError> {
-        Ok(Vec::new())
+    /// Recycle Bin contents across all drives, handed to `found` a few items at a time as they are
+    /// read (#660); `found` returns `false` to stop there. Read only. Background thread.
+    fn recycle_bin(
+        &self,
+        found: &mut dyn FnMut(Vec<RecycledItem>) -> bool,
+    ) -> Result<(), ShellError> {
+        let _ = found;
+        Ok(())
     }
     /// Restores Recycle Bin items to their original location, recreating missing folders.
     /// Windows asks if a file with the same name already exists. Background thread.

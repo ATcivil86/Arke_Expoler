@@ -7,6 +7,11 @@
 //! the rest go. Name conflicts on restore are left to Windows. Listing, restore and delete run in
 //! the background.
 //!
+//! A big bin (tens of thousands of items) is listed a batch at a time (#660): the first items show
+//! as soon as they are read, and the rest are sorted in as they come, a few times a second. Only
+//! Restore all and Empty wait for the whole list, since they act on all of it. A listing that
+//! fails or dies ends the loading with what went wrong, never leaving "Loading" up.
+//!
 //! The search box in the page's title row filters the list by name and by original location
 //! (#559), through the interface every page's box goes through (`page_filter.rs`). Restore all and
 //! Empty still act on the whole bin, as their confirmations say.
@@ -16,6 +21,8 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
@@ -143,8 +150,13 @@ pub(crate) struct RecycleBin {
     focus: FocusHandle,
     owner: Option<WindowRef>,
     items: Vec<RecycledItem>,
-    /// First load done (don't say "empty" before that)
+    /// A listing has finished (don't say "empty" before that)
     loaded: bool,
+    /// `items` is a whole listing, not the first part of one still coming in or cut short.
+    complete: bool,
+    /// The listing running now, if any.
+    listing: Option<Listing>,
+    /// Why the bin couldn't be listed, shown in place of the list while it has no items.
     error: Option<SharedString>,
     selected: BTreeSet<usize>,
     /// Last clicked row: anchor for Shift ranges and arrow keys
@@ -156,9 +168,10 @@ pub(crate) struct RecycleBin {
     /// The open context menu: where it was opened, and the window it is drawn in (`popup.rs`).
     menu: Option<(Point<Pixels>, crate::popup::Single)>,
     notice: Option<SharedString>,
-    /// Why the last restore or permanent delete failed (some items or all), until closed
+    /// Why the last restore or permanent delete failed (some items or all), or why a listing
+    /// stopped partway, until closed
     failure: Option<SharedString>,
-    /// Listing request counter; older results are dropped
+    /// Listing request counter; what an older listing still sends is dropped
     serial: u32,
     /// The search box in the page's title row, and the filter it drives (#559).
     search: Entity<SearchBox>,
@@ -180,7 +193,90 @@ struct Running(Option<(Job, Arc<OpProgress>)>);
 
 impl gpui::Global for Running {}
 
+/// A listing of the bin running in the background.
+struct Listing {
+    serial: u32,
+    /// Tells the listing thread to stop reading (a newer listing replaced it, or the page closed).
+    stop: Arc<AtomicBool>,
+    /// `None`: the items go into the list as they come, since it showed none. Otherwise they are
+    /// gathered here and replace the list once all are in, so a reload never shows half a list.
+    pending: Option<Vec<RecycledItem>>,
+}
+
+/// What the listing thread sends the page.
+enum Listed {
+    Items(Vec<RecycledItem>),
+    /// The listing ended: whole, or with why not.
+    Done(Result<(), String>),
+}
+
+/// The batches a listing sends the page are at least this far apart (but the first), so a big
+/// bin is sorted into the list a few times a second rather than for every few items read.
+const BATCH_EVERY: Duration = Duration::from_millis(150);
+
+/// Gathers what the listing thread reads into the batches it sends: the first at once, then at
+/// most one per [`BATCH_EVERY`], and what is left at the end.
+#[derive(Default)]
+struct Batcher {
+    held: Vec<RecycledItem>,
+    /// When the last batch went.
+    sent: Option<Instant>,
+}
+
+impl Batcher {
+    /// Adds what was just read; returns the batch to send now, if one is due.
+    fn add(&mut self, items: Vec<RecycledItem>, now: Instant) -> Option<Vec<RecycledItem>> {
+        self.held.extend(items);
+        let due = self
+            .sent
+            .is_none_or(|at| now.saturating_duration_since(at) >= BATCH_EVERY);
+        if !due || self.held.is_empty() {
+            return None;
+        }
+        self.sent = Some(now);
+        Some(std::mem::take(&mut self.held))
+    }
+
+    /// What is left to send once the listing ended.
+    fn rest(self) -> Option<Vec<RecycledItem>> {
+        (!self.held.is_empty()).then_some(self.held)
+    }
+}
+
+/// What the listing sent since the page last looked: the items, and its end if that came too. A
+/// listing thread that went away without saying how it ended (it died) ended with an empty
+/// error.
+fn gather(
+    first: Result<Listed, flume::RecvError>,
+    rx: &flume::Receiver<Listed>,
+) -> (Vec<RecycledItem>, Option<Result<(), String>>) {
+    let mut items = Vec::new();
+    let mut next = first.ok();
+    loop {
+        match next {
+            Some(Listed::Items(more)) if items.is_empty() => items = more,
+            Some(Listed::Items(more)) => items.extend(more),
+            Some(Listed::Done(result)) => return (items, Some(result)),
+            None => return (items, Some(Err(String::new()))),
+        }
+        next = match rx.try_recv() {
+            Ok(listed) => Some(listed),
+            Err(flume::TryRecvError::Empty) => return (items, None),
+            Err(flume::TryRecvError::Disconnected) => None,
+        };
+    }
+}
+
 impl EventEmitter<RecycleEvent> for RecycleBin {}
+
+impl Drop for RecycleBin {
+    /// A listing still running stops reading once the page is gone.
+    fn drop(&mut self) {
+        if let Some(listing) = &self.listing {
+            listing.stop.store(true, Ordering::Relaxed);
+        }
+    }
+}
 
 impl Focusable for RecycleBin {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -213,6 +309,8 @@ impl RecycleBin {
             owner: Explorer::owner_from(window),
             items: Vec::new(),
             loaded: false,
+            complete: false,
+            listing: None,
             error: None,
             selected: BTreeSet::new(),
             cursor: None,
@@ -248,43 +346,146 @@ impl RecycleBin {
         }
     }
 
-    /// Reload the listing in the background. Selection is kept by item.
+    /// Lists the bin again unless a listing is running already (window activation: another
+    /// program may have changed the bin). The running one is recent enough; starting over on every
+    /// activation kept a big bin from ever being shown (#660).
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.listing.is_none() {
+            self.reload(cx);
+        }
+    }
+
+    /// Lists the bin in the background, in place of a listing still running (F5, after a restore
+    /// or permanent delete). The items come a batch at a time: into the list at once while it
+    /// shows none, otherwise gathered and swapped in whole. Selection is kept by item.
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.listing.take() {
+            old.stop.store(true, Ordering::Relaxed);
+        }
         self.serial = self.serial.wrapping_add(1);
         let serial = self.serial;
+        let stop = Arc::new(AtomicBool::new(false));
+        let into_view = self.items.is_empty();
+        if into_view {
+            self.complete = false;
+        }
+        self.listing = Some(Listing {
+            serial,
+            stop: Arc::clone(&stop),
+            pending: (!into_view).then(Vec::new),
+        });
         let shell = Arc::clone(&self.shell);
-        let (tx, rx) = flume::bounded(1);
+        let (tx, rx) = flume::unbounded();
         spawn_thread("recycle-list", move || {
-            let _ = tx.send(shell.recycle_bin());
+            let mut batcher = Batcher::default();
+            let result = shell.recycle_bin(&mut |items| {
+                if stop.load(Ordering::Relaxed) {
+                    return false;
+                }
+                match batcher.add(items, Instant::now()) {
+                    // A page that is gone stops the reading.
+                    Some(batch) => tx.send(Listed::Items(batch)).is_ok(),
+                    None => true,
+                }
+            });
+            if let Some(rest) = batcher.rest() {
+                let _ = tx.send(Listed::Items(rest));
+            }
+            let _ = tx.send(Listed::Done(result.map_err(|e| e.to_string())));
         });
         cx.spawn(async move |this, cx| {
-            // Shown in the page as is; no reply (thread gone) is an error without text.
-            let result = match rx.recv_async().await {
-                Ok(result) => result.map_err(|e| e.to_string()),
-                Err(_) => Err(String::new()),
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.serial != serial {
-                    return;
+            loop {
+                let first = rx.recv_async().await;
+                let (items, done) = gather(first, &rx);
+                let more = this
+                    .update(cx, |this, cx| this.listed(serial, items, done, cx))
+                    .unwrap_or(false);
+                if !more {
+                    break;
                 }
-                this.loaded = true;
-                match result {
-                    Ok(items) => {
-                        this.error = None;
-                        this.replace_items(items, cx);
-                    }
-                    Err(why) => this.error = Some(why.into()),
-                }
-                cx.notify();
-            });
+            }
         })
         .detach();
     }
 
-    /// Swap in new items sorted by the current order, keeping selections that still exist. While
-    /// filtered, the rows shown follow their items into the new list until the filter has matched
-    /// it (at once for a short list), so a row never stands for another item.
-    fn replace_items(&mut self, items: Vec<RecycledItem>, cx: &mut Context<Self>) {
+    /// Takes what listing `serial` sent: `items`, and how it ended if it did. Returns whether
+    /// more is to come.
+    fn listed(
+        &mut self,
+        serial: u32,
+        items: Vec<RecycledItem>,
+        done: Option<Result<(), String>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(listing) = self.listing.as_mut().filter(|l| l.serial == serial) else {
+            // Replaced by a newer listing: what this one sends is dropped.
+            return false;
+        };
+        let into_view = match &mut listing.pending {
+            Some(pending) => {
+                pending.extend(items);
+                None
+            }
+            None => Some(items),
+        };
+        if let Some(items) = into_view.filter(|items| !items.is_empty()) {
+            // Items to show: an earlier listing's error no longer stands in for them.
+            self.error = None;
+            self.relist(|all| all.extend(items), cx);
+        }
+        let Some(result) = done else {
+            cx.notify();
+            return true;
+        };
+        let pending = self.listing.take().and_then(|listing| listing.pending);
+        self.loaded = true;
+        match result {
+            Ok(()) => {
+                self.error = None;
+                if let Some(items) = pending {
+                    self.relist(|all| *all = items, cx);
+                }
+                self.complete = true;
+            }
+            Err(why) => {
+                // No reply (the thread died) is an error without text.
+                let why: SharedString = if why.is_empty() {
+                    t!("ops.crashed").into_owned().into()
+                } else {
+                    why.into()
+                };
+                // What was listed stays, with the error in a toast; with nothing to show, the
+                // error shows in its place.
+                if self.items.is_empty() {
+                    self.error = Some(why);
+                } else {
+                    self.failure = Some(why);
+                }
+            }
+        }
+        cx.notify();
+        false
+    }
+
+    /// The page shows "Loading": the first listing hasn't ended, and has shown nothing yet. A
+    /// listing after that (window activation) keeps "empty" or the error up until it has more to
+    /// show, rather than flashing "Loading".
+    fn shows_loading(&self) -> bool {
+        self.items.is_empty() && self.error.is_none() && !self.loaded
+    }
+
+    /// Restore all and Empty are offered: nothing else runs, and the list is the whole bin (they
+    /// act on all of it, as their confirmations say).
+    fn whole_bin_offered(&self, cx: &App) -> bool {
+        Self::busy(cx).is_none() && self.complete && !self.items.is_empty()
+    }
+
+    /// Changes the items with `change`, then sorts them by the current order, keeping selections
+    /// that still exist. While filtered, the rows shown follow their items into the new list until
+    /// the filter has matched it (at once for a short list), so a row never stands for another
+    /// item. A batch added to a sorted list costs about one pass over it (the sort finds the
+    /// sorted part as a run).
+    fn relist(&mut self, change: impl FnOnce(&mut Vec<RecycledItem>), cx: &mut Context<Self>) {
         let chosen: BTreeSet<String> = self
             .selected
             .iter()
@@ -298,7 +499,7 @@ impl RecycleBin {
                 .filter_map(|&ix| self.items.get(ix).map(|item| item.now.clone()))
                 .collect()
         });
-        self.items = items;
+        change(&mut self.items);
         self.sort_items();
         self.revision = self.revision.wrapping_add(1);
         self.selected = self
@@ -375,8 +576,7 @@ impl RecycleBin {
         };
         self.sort = (column, ascending);
         // Keep the same items selected after re-sorting.
-        let items = self.items.clone();
-        self.replace_items(items, cx);
+        self.relist(|_| {}, cx);
         cx.notify();
     }
 
@@ -655,6 +855,31 @@ impl RecycleBin {
         Self::progress(cx).is_some()
     }
 
+    /// Tests: whether a listing runs, the page shows "Loading", the error shown in place of the
+    /// list, and whether Restore all and Empty are offered.
+    #[cfg(test)]
+    pub(crate) fn listing_for_test(&self) -> bool {
+        self.listing.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn loading_for_test(&self) -> bool {
+        self.shows_loading()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn error_for_test(&self) -> Option<String> {
+        self.error
+            .as_ref()
+            .filter(|_| self.items.is_empty())
+            .map(ToString::to_string)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn whole_bin_for_test(&self, cx: &App) -> bool {
+        self.whole_bin_offered(cx)
+    }
+
     #[cfg(test)]
     pub(crate) fn answer_for_test(&mut self, yes: bool, cx: &mut Context<Self>) {
         if yes {
@@ -668,9 +893,9 @@ impl RecycleBin {
 impl Render for RecycleBin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let wide = window.viewport_size().width >= from_column_from();
-        let body = if let Some(error) = self.error.clone() {
+        let body = if let Some(error) = self.error.clone().filter(|_| self.items.is_empty()) {
             message(Icon::Trash, error, None)
-        } else if !self.loaded {
+        } else if self.shows_loading() {
             message(Icon::Trash, t!("recycle.loading").into_owned().into(), None)
         } else if self.items.is_empty() {
             message(
@@ -721,7 +946,7 @@ impl Render for RecycleBin {
             .flex()
             .flex_col()
             .child(self.render_commands(cx))
-            .when(self.loaded && !self.items.is_empty(), |d| {
+            .when(!self.items.is_empty(), |d| {
                 d.child(self.render_header(wide, cx))
             })
             .child(body)
@@ -746,18 +971,22 @@ impl RecycleBin {
             (Some(Job::Restore), _) => t!("recycle.restoring").into_owned().into(),
             (Some(Job::Purge), _) => t!("recycle.purging").into_owned().into(),
             (None, Some(notice)) => notice.clone(),
-            (None, None) if !self.loaded || self.items.is_empty() => SharedString::default(),
-            (None, None) if self.selected.is_empty() => tn!(
-                "recycle.summary",
-                self.row_count(),
-                size = format_size(total)
-            )
-            .into_owned()
-            .into(),
-            (None, None) => t!(
+            (None, None) if self.items.is_empty() => SharedString::default(),
+            (None, None) if !self.selected.is_empty() => t!(
                 "recycle.selected",
                 count = format_count(self.selected.len()),
                 size = format_size(chosen)
+            )
+            .into_owned()
+            .into(),
+            // The first items of a big bin show while the rest is read.
+            (None, None) if self.listing.as_ref().is_some_and(|l| l.pending.is_none()) => {
+                tn!("recycle.listing", self.items.len()).into_owned().into()
+            }
+            (None, None) => tn!(
+                "recycle.summary",
+                self.row_count(),
+                size = format_size(total)
             )
             .into_owned()
             .into(),
@@ -810,7 +1039,7 @@ impl RecycleBin {
         let status = self.status(cx);
         let idle = Self::busy(cx).is_none();
         let some = idle && !self.selected.is_empty();
-        let any = idle && !self.items.is_empty();
+        let any = self.whole_bin_offered(cx);
         div()
             .flex_none()
             .h(theme::h_ctx())
@@ -1451,4 +1680,71 @@ fn dialog_button(
         Button::standard()
     };
     crate::controls::text_button(id, label.clone(), look.regular()).a11y_button(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(name: &str) -> RecycledItem {
+        RecycledItem {
+            now: format!(r"C:\$Recycle.Bin\S-1\$R{name}"),
+            name: name.to_owned(),
+            from: PathBuf::from(r"C:\o"),
+            deleted: None,
+            size: 1,
+            is_dir: false,
+        }
+    }
+
+    /// #660: the first batch goes at once, so the page shows it; then a few a second, and what
+    /// is left at the end.
+    #[test]
+    fn batches_go_at_once_then_a_few_times_a_second() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let sent = |batch: Option<Vec<RecycledItem>>| batch.map(|b| b.len());
+        let every = BATCH_EVERY.as_millis() as u64;
+        let mut batcher = Batcher::default();
+        assert_eq!(sent(batcher.add(vec![item("a")], start)), Some(1), "at once");
+        assert_eq!(sent(batcher.add(vec![item("b")], at(10))), None);
+        assert_eq!(sent(batcher.add(vec![item("c")], at(20))), None);
+        assert_eq!(sent(batcher.add(vec![item("d")], at(every))), Some(3));
+        assert_eq!(
+            sent(batcher.add(Vec::new(), at(3 * every))),
+            None,
+            "nothing held"
+        );
+        assert_eq!(sent(batcher.add(vec![item("e")], at(3 * every + 1))), Some(1));
+        assert_eq!(sent(batcher.add(vec![item("f")], at(3 * every + 2))), None);
+        assert_eq!(sent(batcher.rest()), Some(1), "the rest at the end");
+        assert!(Batcher::default().rest().is_none());
+    }
+
+    /// #660: what the listing sent is taken together, and a listing thread that went away
+    /// without saying how it ended ends the listing (with an error), never leaving it running.
+    #[test]
+    fn a_listing_ends_even_when_its_thread_dies() {
+        let (tx, rx) = flume::unbounded();
+        assert!(tx.send(Listed::Items(vec![item("a")])).is_ok());
+        assert!(tx.send(Listed::Items(vec![item("b")])).is_ok());
+        let (items, done) = gather(rx.recv(), &rx);
+        assert_eq!(items, [item("a"), item("b")]);
+        assert_eq!(done, None, "more to come");
+
+        assert!(tx.send(Listed::Items(vec![item("c")])).is_ok());
+        assert!(tx.send(Listed::Done(Ok(()))).is_ok());
+        let (items, done) = gather(rx.recv(), &rx);
+        assert_eq!(items, [item("c")]);
+        assert_eq!(done, Some(Ok(())));
+
+        assert!(tx.send(Listed::Items(vec![item("d")])).is_ok());
+        drop(tx);
+        let (items, done) = gather(rx.recv(), &rx);
+        assert_eq!(items, [item("d")]);
+        assert_eq!(done, Some(Err(String::new())), "died after sending");
+        let (items, done) = gather(rx.recv(), &rx);
+        assert!(items.is_empty());
+        assert_eq!(done, Some(Err(String::new())), "died before sending");
+    }
 }

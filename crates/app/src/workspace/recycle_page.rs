@@ -123,10 +123,11 @@ impl Workspace {
         }
     }
 
-    /// Reloads on window activation; another program may have changed the bin.
+    /// Reloads on window activation; another program may have changed the bin. A listing still
+    /// running goes on rather than starting over (#660).
     pub(super) fn recycle_refresh(&self, cx: &mut App) {
         if let Some(page) = &self.pages.recycle {
-            page.view.update(cx, RecycleBin::reload);
+            page.view.update(cx, RecycleBin::refresh);
         }
     }
 

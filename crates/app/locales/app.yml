@@ -7977,6 +7977,22 @@ recycle.summary_other:
   es: "%{count} elementos, %{size}"
   pt-BR: "%{count} itens, %{size}"
   ja: "%{count} 個の項目、%{size}"
+recycle.listing_one:
+  en: "Loading… 1 item so far"
+  zh-TW: "載入中… 目前 %{count} 個項目"
+  zh-CN: "正在加载… 已有 %{count} 个项目"
+  de: "Wird geladen… bisher 1 Element"
+  es: "Cargando… 1 elemento hasta ahora"
+  pt-BR: "Carregando… 1 item até agora"
+  ja: "読み込み中… これまでに 1 個の項目"
+recycle.listing_other:
+  en: "Loading… %{count} items so far"
+  zh-TW: "載入中… 目前 %{count} 個項目"
+  zh-CN: "正在加载… 已有 %{count} 个项目"
+  de: "Wird geladen… bisher %{count} Elemente"
+  es: "Cargando… %{count} elementos hasta ahora"
+  pt-BR: "Carregando… %{count} itens até agora"
+  ja: "読み込み中… これまでに %{count} 個の項目"
 recycle.selected:
   en: "%{count} selected, %{size}"
   zh-TW: "已選取 %{count} 個，共 %{size}"
