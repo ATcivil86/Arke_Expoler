@@ -1277,6 +1277,14 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = dir;
         (plain, Vec::new())
     }
+    /// Of the folders `names` in `dir` (inside a sync root), the ones the shell shows with sync
+    /// arrows because something inside is still uploading: a folder's own Cloud Files state says
+    /// in sync meanwhile (#619). One property read per folder; one that can't be read is left out.
+    /// Background thread.
+    fn cloud_pending_folders(&self, dir: &Path, names: &[Arc<str>]) -> Vec<Arc<str>> {
+        let _ = (dir, names);
+        Vec::new()
+    }
     /// Tells the shell that the pane `slot` shows `visit.dir`, a folder inside a cloud sync root,
     /// the way File Explorer announces every folder it opens: some sync clients only fill a folder
     /// with its online-only items once a shell window shows it (#319, `platform/src/windows/folder_visit.rs`). The

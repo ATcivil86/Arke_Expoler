@@ -1776,6 +1776,14 @@ impl Shell for WinShell {
         crate::platform::windows::cloud::verify(dir, plain)
     }
 
+    fn cloud_pending_folders(
+        &self,
+        dir: &Path,
+        names: &[std::sync::Arc<str>],
+    ) -> Vec<std::sync::Arc<str>> {
+        crate::platform::windows::cloud::pending_folders(dir, names)
+    }
+
     fn folder_visit(&self, slot: u64, visit: Option<crate::shell::FolderVisit>) {
         crate::platform::windows::folder_visit::visit(slot, visit);
     }

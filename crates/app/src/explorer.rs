@@ -414,6 +414,13 @@ pub(crate) enum AppEvent {
     },
     /// The shell hints that the items of this folder changed (`explorer/cloud.rs`).
     CloudFolderHint(PathBuf),
+    /// Which of the subfolders `checked` of `dir` still have something uploading (#619,
+    /// `explorer/cloud.rs`).
+    CloudFolders {
+        dir: PathBuf,
+        checked: Vec<Arc<str>>,
+        pending: Vec<Arc<str>>,
+    },
     /// Listing the folder shown as `generation` (at `version`) again finished; `changed`: items
     /// came or went.
     CloudRechecked {
@@ -2078,6 +2085,11 @@ impl Explorer {
                 self.handle_cloud_scan(dir, version, scan, cx);
             }
             AppEvent::CloudFolderHint(dir) => self.cloud_folder_hint(&dir),
+            AppEvent::CloudFolders {
+                dir,
+                checked,
+                pending,
+            } => self.handle_cloud_folders(&dir, &checked, pending, cx),
             AppEvent::CloudRechecked {
                 dir,
                 generation,
