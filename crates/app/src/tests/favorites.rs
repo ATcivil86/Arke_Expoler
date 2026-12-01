@@ -704,9 +704,10 @@ fn a_row_picked_up_under_tiles_scrolled_away_stays_put(cx: &mut TestAppContext) 
     refresh(cx);
     let grid = bounds(cx, "pin-tiles");
     let places = bounds(cx, "sidebar-places-frame");
-    // The Favorites heading sits above the tiles, so scroll past both.
+    let over = places.center();
+    // The Favorites heading is above the tiles (#648): past it as well.
     cx.simulate_event(ScrollEvent {
-        position: places.center(),
+        position: over,
         delta: ScrollDelta::Pixels(point(px(0.), -(grid.bottom() - places.top() + px(12.)))),
         ..ScrollEvent::default()
     });

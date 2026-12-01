@@ -1,6 +1,8 @@
-//! Tabs on top when they don't all fit (#533, #541): how narrow a tab gets before the strip
-//! scrolls, the close button that only takes room from the title where it shows, and the scroll
-//! buttons at the ends of the strip that show there are more tabs and step to them.
+//! Tabs on top when they don't all fit (#533, #541): the tabs share the strip, all shrinking
+//! alike as in a browser, down to [`TAB_MIN_W`]; only then does the strip scroll. The close
+//! button only takes room from the title where it shows (and not at all on a narrow inactive
+//! tab), and the scroll buttons at the ends of the strip show there are more tabs and step to
+//! them.
 //!
 //! Everything here reads what the strip's scroll handle already holds from the last layout (its
 //! bounds, offset, largest offset and the tabs' places): nothing is measured on its own.
@@ -19,10 +21,16 @@ use crate::assets::Icon;
 use crate::theme;
 
 /// The narrowest an unpinned tab on top gets (logical pixels at 100%) before the strip scrolls
-/// instead. It leaves 122 px of title on an inactive tab and 98 px on the active or hovered one
-/// (its close button takes the rest): about 7 and 6 CJK characters at the 14 px UI size, about 16
-/// and 12 Latin ones, so tabs on similar folders still read apart.
-pub(super) const TAB_MIN_W: f32 = 160.;
+/// instead: its icon and the start of its title (about 3 CJK or 5 Latin characters on an inactive
+/// tab; the active one gives its close button room). The tabs share the strip down to this, as in
+/// a browser or File Explorer, so the tabs in the title row stay in view rather than scrolling
+/// while a few of them are cut off.
+pub(super) const TAB_MIN_W: f32 = 80.;
+
+/// An inactive tab on top narrower than this (logical pixels at 100%) keeps its close button
+/// hidden under the pointer too, so the little title it has isn't covered; the active tab always
+/// shows it, and the middle button or the menu closes the others.
+const CLOSE_ON_HOVER_W: f32 = 120.;
 
 /// What rounding may leave of an offset at either end.
 const EDGE: Pixels = px(0.5);
@@ -206,9 +214,16 @@ impl Workspace {
     }
 
     /// Whether tab `ix` on top shows its close button: it is the active tab, or the pointer rests
-    /// on it.
+    /// on it and it was at least [`CLOSE_ON_HOVER_W`] wide as last laid out (its width doesn't
+    /// depend on the button, which takes its room from the title).
     pub(super) fn strip_close_shown(&self, ix: usize) -> bool {
-        ix == self.active || self.sidebar_ui.strip_hovered.get() == Some(ix)
+        ix == self.active
+            || (self.sidebar_ui.strip_hovered.get() == Some(ix)
+                && self
+                    .sidebar_ui
+                    .strip_scroll
+                    .bounds_for_item(ix)
+                    .is_some_and(|b| b.size.width >= theme::scaled_px(CLOSE_ON_HOVER_W)))
     }
 }
 

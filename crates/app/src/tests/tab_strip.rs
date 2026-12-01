@@ -1,4 +1,5 @@
-//! Tabs on top when there are many (#533, #541): titles stay readable, the strip scrolls with
+//! Tabs on top when there are many (#533, #541): they share the strip, shrinking alike down to
+//! their icon and the start of the title before it scrolls; the strip scrolls with
 //! buttons at its ends, and an inactive tab's hidden close button takes no room from its title
 //! (`workspace/tabstrip.rs`).
 
@@ -11,6 +12,9 @@ use crate::theme;
 
 /// Every tab shows this folder name, the title measured in #533.
 const NAME: &str = "Quarterly Reports 2026";
+
+/// The narrowest a tab on top gets before the strip scrolls (`workspace/tabstrip.rs`).
+const TAB_MIN: f32 = 80.;
 
 fn settle(cx: &mut VisualTestContext) {
     for _ in 0..4 {
@@ -115,31 +119,113 @@ fn press(cx: &mut VisualTestContext, at: Point<Pixels>) {
     settle(cx);
 }
 
-/// #533: twelve tabs in a 1200 px window used to shrink to "Qu…". They now stop at the minimum
-/// width and the strip scrolls, so each title keeps a dozen characters on an inactive tab and
-/// most of that with the close button showing.
+/// Whether no scroll button shows (the tabs fit).
+fn no_arrows(cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds("strip-scroll-left").is_none()
+        && cx.debug_bounds("strip-scroll-right").is_none()
+}
+
+/// The tabs `0..count` drawn wholly inside the strip's visible part.
+fn tabs_in_view(cx: &mut VisualTestContext, count: usize) -> usize {
+    let strip = bounds(cx, "tab-strip-tabs");
+    (0..count)
+        .filter(|&ix| {
+            cx.debug_bounds(tab_part("tab", ix)).is_some_and(|tab| {
+                tab.left() >= strip.left() - px(0.5) && tab.right() <= strip.right() + px(0.5)
+            })
+        })
+        .count()
+}
+
+/// The tabs share the title row like a browser's: four tabs in a 1100 px window all show, each
+/// shrunk alike below its full width, with no scroll buttons. They scroll only once all of them
+/// are at the minimum width.
 #[gpui::test]
-fn many_tabs_keep_readable_titles(cx: &mut TestAppContext) {
+fn tabs_share_the_strip_before_it_scrolls(cx: &mut TestAppContext) {
+    let (_ws, cx) = strip_with_tabs(cx, 4, 4, 1100.);
+    assert!(no_arrows(cx), "four tabs fit");
+    assert_eq!(tabs_in_view(cx, 4), 4, "all four are in view");
+    let widths: Vec<Pixels> = (0..4)
+        .map(|ix| bounds(cx, tab_part("tab", ix)).size.width)
+        .collect();
+    for w in &widths {
+        assert!(
+            (*w - widths[0]).abs() < px(0.5),
+            "they shrink alike: {widths:?}"
+        );
+        assert!(
+            *w >= theme::scaled_px(TAB_MIN) - px(0.5) && *w < theme::scaled_px(200.),
+            "shrunk, not below the minimum: {widths:?}"
+        );
+    }
+
+    // The search box opened beside them: the tabs give it room by shrinking first.
+    cx.dispatch_action(FocusFilter);
+    settle(cx);
+    for ix in 0..4 {
+        let w = bounds(cx, tab_part("tab", ix)).size.width;
+        assert!(
+            w < widths[0] - px(0.5) && w >= theme::scaled_px(TAB_MIN) - px(0.5),
+            "tab {ix} shrank for the search box: {w:?} from {:?}",
+            widths[0]
+        );
+    }
+}
+
+/// #533, #541: twelve tabs in a 1200 px window stop at the minimum width, where each still shows
+/// its icon and the start of its title, and only then does the strip scroll.
+#[gpui::test]
+fn many_tabs_shrink_to_the_minimum_then_scroll(cx: &mut TestAppContext) {
     let (ws, cx) = strip_with_tabs(cx, 12, 12, 1200.);
     assert!(
         ws.update(cx, |ws, _| ws.strip_max_offset_for_test()) > px(0.),
         "twelve tabs overflow the strip"
     );
-    let inactive_room = title_start(cx, 12);
-    let active_room = title_start(cx, 10);
+    assert!(!no_arrows(cx), "the scroll buttons say so");
+    let inactive_room = title_start(cx, 3);
     for ix in 0..12 {
         let tab = bounds(cx, tab_part("tab", ix));
         assert!(
-            tab.size.width >= theme::scaled_px(160.) - px(0.5),
-            "tab {ix} stops at the minimum width: {tab:?}"
+            (tab.size.width - theme::scaled_px(TAB_MIN)).abs() < px(0.5),
+            "tab {ix} is at the minimum width: {tab:?}"
         );
-        let title = bounds(cx, tab_part("tab-title", ix)).size.width;
-        let room = if ix == 0 { active_room } else { inactive_room };
-        assert!(
-            title >= room,
-            "tab {ix}'s title has {title:?}, wanted at least {room:?}"
-        );
+        if ix > 0 {
+            let title = bounds(cx, tab_part("tab-title", ix)).size.width;
+            assert!(
+                title >= inactive_room,
+                "tab {ix}'s title has {title:?}, wanted at least {inactive_room:?}"
+            );
+        }
     }
+}
+
+/// A narrow window (800 px): the tabs at the minimum width, several of them in view with the
+/// scroll buttons; a narrow inactive tab keeps its close button hidden under the pointer, so its
+/// title isn't covered.
+#[gpui::test]
+fn a_narrow_window_shows_several_tabs_at_the_minimum(cx: &mut TestAppContext) {
+    let (_ws, cx) = strip_with_tabs(cx, 6, 6, 800.);
+    assert!(!no_arrows(cx), "six tabs don't fit: the strip scrolls");
+    assert!(
+        tabs_in_view(cx, 6) >= 2,
+        "several tabs are in view, not one"
+    );
+    let tab = bounds(cx, "tab-1");
+    assert!(
+        (tab.size.width - theme::scaled_px(TAB_MIN)).abs() < px(0.5),
+        "{tab:?}"
+    );
+    let title = bounds(cx, "tab-title-1").size.width;
+    cx.simulate_mouse_move(
+        Point::new(tab.left() + px(10.), tab.center().y),
+        None,
+        Modifiers::none(),
+    );
+    settle(cx);
+    assert!(
+        (bounds(cx, "tab-title-1").size.width - title).abs() < px(0.5),
+        "the narrow tab's title keeps its room under the pointer"
+    );
 }
 
 /// An inactive tab's close button is hidden and leaves the title its room; it takes it only
@@ -284,7 +370,7 @@ fn a_tab_on_the_strip_shows_its_path_on_hover(cx: &mut TestAppContext) {
     let (ws, cx) = strip_with_tabs(cx, 14, 14, 1200.);
     let tab = bounds(cx, "tab-1");
     assert!(
-        tab.size.width >= theme::scaled_px(160.) - px(0.5),
+        tab.size.width >= theme::scaled_px(TAB_MIN) - px(0.5),
         "{tab:?}"
     );
     assert!(cx.debug_bounds("strip-scroll-right").is_some());
