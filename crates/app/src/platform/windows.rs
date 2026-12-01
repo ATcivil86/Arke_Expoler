@@ -530,6 +530,42 @@ fn media_space(root: &[u16]) -> Option<(u64, u64)> {
     space
 }
 
+/// How long the drive list waits for an optical drive to say whether it holds a disc. A drive
+/// that spins up slowly just shows no free space instead of holding up the list (#647).
+const OPTICAL_SPACE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Free and total bytes of the disc in an optical drive; `None` for an empty drive, a disc that
+/// answers nothing, or a drive that takes longer than [`OPTICAL_SPACE_WAIT`] (the query then
+/// finishes by itself on its thread). Never shows the "insert a disk" prompt.
+fn optical_space(root: &[u16]) -> Option<(u64, u64)> {
+    let root = root.to_vec();
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::platform::spawn_thread("optical-space", move || {
+        let _ = tx.send(media_space(&root));
+    });
+    rx.recv_timeout(OPTICAL_SPACE_WAIT).ok().flatten()
+}
+
+/// How a drive's free space is read for its card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpaceRead {
+    /// Plain query: a fixed disk answers at once.
+    Direct,
+    /// Guarded query with a time limit: an optical drive may be empty or slow.
+    Optical,
+    /// Not asked here (network, floppy, other), or already read as removable media.
+    Skip,
+}
+
+/// Which way a drive of `drive_type` has its space read.
+const fn space_read(drive_type: u32) -> SpaceRead {
+    match drive_type {
+        DRIVE_FIXED => SpaceRead::Direct,
+        DRIVE_CDROM => SpaceRead::Optical,
+        _ => SpaceRead::Skip,
+    }
+}
+
 /// The user profile folder is labelled with its own name (the account name, as in Explorer's
 /// navigation pane), so it isn't confused with the Home page. Falls back to "User folder".
 pub(crate) fn profile_label(path: &Path) -> String {
@@ -689,10 +725,12 @@ impl Shell for WinShell {
                 DRIVE_CDROM => (t!("drive.cdrom").into_owned(), false),
                 _ => (t!("drive.other").into_owned(), false),
             };
-            let space = (drive_type == DRIVE_FIXED)
-                .then(|| disk_space(&root_w))
-                .flatten()
-                .or(removable_space);
+            let space = match space_read(drive_type) {
+                SpaceRead::Direct => disk_space(&root_w),
+                SpaceRead::Optical => optical_space(&root_w),
+                SpaceRead::Skip => None,
+            }
+            .or(removable_space);
             places.push(Place {
                 label: format!("{label} ({letter}:)"),
                 path: PathBuf::from(root),
@@ -2138,6 +2176,24 @@ fn format_drive_result(code: u32) -> Result<(), ShellError> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn optical_drives_have_their_space_read_with_a_limit() {
+        assert_eq!(space_read(DRIVE_CDROM), SpaceRead::Optical);
+        assert_eq!(space_read(DRIVE_FIXED), SpaceRead::Direct);
+        // Network drives, removable media (read earlier) and unknown types are not asked again.
+        assert_eq!(space_read(DRIVE_REMOTE), SpaceRead::Skip);
+        assert_eq!(space_read(DRIVE_REMOVABLE), SpaceRead::Skip);
+        assert_eq!(space_read(0), SpaceRead::Skip);
+    }
+
+    #[test]
+    fn a_missing_optical_drive_does_not_hold_the_list_up() {
+        // A drive that doesn't exist answers "not ready" or "not found" at once.
+        let started = std::time::Instant::now();
+        assert_eq!(optical_space(&wide(r"Q:\")), None);
+        assert!(started.elapsed() < OPTICAL_SPACE_WAIT + Duration::from_millis(500));
+    }
 
     #[test]
     fn shortcuts_are_not_recorded_as_recent() {
