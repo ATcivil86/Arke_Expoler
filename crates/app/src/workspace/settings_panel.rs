@@ -2739,19 +2739,21 @@ pub(super) fn choice_with<T: Copy + PartialEq + 'static>(
                     std::f32::consts::FRAC_PI_2,
                 ))),
         );
+    // Hand the per-option actions to the keyboard handling: the open list's, and the closed
+    // button's, whose arrow keys pick the neighbouring option as a Windows combo box does (#322).
+    let appliers: std::rc::Rc<[Applier]> = options
+        .iter()
+        .map(|(value, _)| {
+            let value = *value;
+            let pick = pick.clone();
+            std::rc::Rc::new(move |cx: &mut App| pick(value, cx)) as Applier
+        })
+        .collect();
     // Opens the list; `keyboard` when a key or a screen reader opened it (the cursor shows).
     let open_list = {
         let workspace = workspace.clone();
         let scroll = ui.list_scroll.clone();
-        // Hand the per-option actions and the selected index to the keyboard handling.
-        let appliers: Vec<Applier> = options
-            .iter()
-            .map(|(value, _)| {
-                let value = *value;
-                let pick = pick.clone();
-                std::rc::Rc::new(move |cx: &mut App| pick(value, cx)) as _
-            })
-            .collect();
+        let appliers = std::rc::Rc::clone(&appliers);
         std::rc::Rc::new(move |keyboard: bool, cx: &mut App| {
             // A long list opens scrolled to the current choice.
             if long {
@@ -2763,7 +2765,7 @@ pub(super) fn choice_with<T: Copy + PartialEq + 'static>(
                     id,
                     cursor: at,
                     keyboard,
-                    options: appliers.clone(),
+                    options: appliers.to_vec(),
                     popup: crate::popup::Single::new(),
                 }),
                 cx,
@@ -2775,6 +2777,42 @@ pub(super) fn choice_with<T: Copy + PartialEq + 'static>(
             let open_list = std::rc::Rc::clone(&open_list);
             // Opened by Space or Enter: the keyboard cursor shows in the list.
             move |event: &ClickEvent, _, cx| open_list(event.is_keyboard(), cx)
+        })
+        .on_key_down({
+            let open_list = std::rc::Rc::clone(&open_list);
+            let appliers = std::rc::Rc::clone(&appliers);
+            move |event: &gpui::KeyDownEvent, _, cx| {
+                // An open list has its own keys (`DropdownUp` and the others).
+                if open {
+                    return;
+                }
+                let key = event.keystroke.key.as_str();
+                let mods = event.keystroke.modifiers;
+                if (mods.alt && key == "down" && !mods.control && !mods.shift && !mods.platform)
+                    || (key == "f4" && !mods.modified())
+                {
+                    cx.stop_propagation();
+                    open_list(true, cx);
+                    return;
+                }
+                if mods.modified() {
+                    return;
+                }
+                let last = appliers.len().saturating_sub(1);
+                let to = match key {
+                    "up" => at.saturating_sub(1),
+                    "down" => (at + 1).min(last),
+                    "home" => 0,
+                    "end" => last,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                if to != at
+                    && let Some(apply) = appliers.get(to)
+                {
+                    apply(cx);
+                }
+            }
         })
         .a11y_on_expand({
             let workspace = workspace.clone();

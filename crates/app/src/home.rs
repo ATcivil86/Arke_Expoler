@@ -829,7 +829,7 @@ impl HomePage {
             let group = SharedString::from(format!("home-recent-{ix}"));
             let row = div()
                 .id(("home-recent", ix))
-                .a11y_lazy(gpui::Role::Link, || {
+                .a11y_lazy(gpui::Role::Button, || {
                     crate::a11y::item_label(&name, &[folder.as_str()])
                 })
                 .group(group.clone())
@@ -1052,7 +1052,7 @@ impl HomePage {
         let card = div()
             .id(SharedString::from(card_id.clone()))
             .relative()
-            .a11y_lazy(gpui::Role::Link, || label.to_owned())
+            .a11y_lazy(gpui::Role::Button, || label.to_owned())
             .w(quick_w())
             .h(quick_h())
             .flex()
@@ -1202,7 +1202,7 @@ impl HomePage {
         });
         let card = div()
             .id(id)
-            .a11y_lazy(gpui::Role::Link, || {
+            .a11y_lazy(gpui::Role::Button, || {
                 crate::a11y::item_label(&text, &[detail.as_deref().unwrap_or_default()])
             })
             .w(place_w())

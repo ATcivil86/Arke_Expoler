@@ -506,15 +506,24 @@ impl Explorer {
             cx.notify();
             return;
         }
+        // The panel is one Tab stop (#322): Tab leaves it for the window's next stop and Shift+Tab
+        // for the box; the arrows move inside (a row at a time, or along it).
+        match mv {
+            Move::NextRow => {
+                cx.emit(ExplorerEvent::StepStop(true));
+                return;
+            }
+            Move::PrevRow => {
+                self.panel_to_box(window, cx);
+                return;
+            }
+            _ => {}
+        }
         let rows = self.panel_rows(cx);
         let at = self.panel_at(&rows);
         let Some(next) = step(&rows, at, mv) else {
-            // Tab past the last row leaves the search for the next stop of the window.
-            if mv == Move::NextRow {
-                cx.emit(ExplorerEvent::StepStop(true));
-            } else {
-                self.panel_to_box(window, cx);
-            }
+            // Up from the first row goes back to the box.
+            self.panel_to_box(window, cx);
             return;
         };
         match (next, mv) {
