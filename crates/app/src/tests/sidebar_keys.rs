@@ -246,6 +246,49 @@ fn the_keyboard_walk_skips_the_hidden_favorites_not_the_hidden_home(cx: &mut Tes
     }
 }
 
+/// #648: walking down, the Favorites heading comes before its tiles, and collapsed it takes them
+/// out of the walk with its list; expanded again, they are back.
+#[gpui::test]
+fn the_keyboard_walk_meets_the_favorites_heading_before_its_tiles(cx: &mut TestAppContext) {
+    use crate::settings::SidebarSection;
+    let (ws, cx) = window(cx);
+    let set = |cx: &mut VisualTestContext, f: Box<dyn FnOnce(&mut crate::settings::Settings)>| {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx));
+        });
+        refresh(cx);
+    };
+    set(
+        cx,
+        Box::new(|st| st.favorites = Some(vec![PathBuf::from(r"C:\music")])),
+    );
+    let heading = "section-pin-list-label".to_owned();
+    let tile = r"tile-C:\music".to_owned();
+    let walked = walk_down(&ws, cx);
+    let at = |name: &String| walked.iter().position(|w| w == name);
+    assert!(
+        at(&heading).zip(at(&tile)).is_some_and(|(h, t)| h < t),
+        "the heading, then its tile: {walked:?}"
+    );
+
+    set(
+        cx,
+        Box::new(|st| st.toggle_collapsed(SidebarSection::Favorites)),
+    );
+    let walked = walk_down(&ws, cx);
+    assert!(walked.contains(&heading), "the heading stays: {walked:?}");
+    assert!(
+        walked.iter().all(|w| !w.starts_with("tile-")),
+        "collapsed, no tile is a stop: {walked:?}"
+    );
+
+    set(
+        cx,
+        Box::new(|st| st.toggle_collapsed(SidebarSection::Favorites)),
+    );
+    assert!(walk_down(&ws, cx).contains(&tile), "expanded, it is back");
+}
+
 /// The arrow keys walk the tree: Left goes up to the folder above, collapses it, Down reaches
 /// the next drive, Right expands it and steps in, Enter opens a folder (the keyboard goes to the
 /// list, as after a click).
