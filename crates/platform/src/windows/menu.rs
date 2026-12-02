@@ -1271,7 +1271,7 @@ impl<'a> Reader<'a> {
             // right after (`filling`), so no extension holds the whole menu up (#278). One that
             // took a while to fill before isn't even asked now: it is filled right after too
             // (#726).
-            let deferred = !send_to && self.defer.iter().any(|d| *d == label);
+            let deferred = !send_to && self.defer.contains(&label);
             let asked = Instant::now();
             let settled = send_to || (!deferred && init_submenu(menu, info.hSubMenu, pos, false));
             let took = asked.elapsed();

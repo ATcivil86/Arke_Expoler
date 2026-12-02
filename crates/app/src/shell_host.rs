@@ -238,15 +238,7 @@ where
     let (tx, rx) = flume::unbounded::<HostRequest>();
     start_reader(input, tx, send_reply.clone());
     // A request that came before warming up was done: served first.
-    let mut first = None;
-    if warm {
-        first = warm_up(&rx);
-        send_reply(&HostReply {
-            id: WARM_REPLY,
-            result: Ok(Reply::Warm),
-        });
-        spare::give_memory_back();
-    }
+    let mut first = warm.then(|| warm_and_say_so(&rx, &send_reply)).flatten();
     let mut invoked = false;
     while let Some(head) = first.take().or_else(|| rx.recv().ok()) {
         // Of queued queries only the last is read; earlier menus were already closed.
@@ -266,11 +258,7 @@ where
                 } => HostReply {
                     id,
                     result: if Some(i) == last_query {
-                        crate::platform::context_menu::query_timed(
-                            &paths, background, extended, &defer,
-                        )
-                        .map(|(menu, timing)| Reply::Menu { menu, timing })
-                        .map_err(|e| e.to_string())
+                        read_menu(&paths, background, extended, &defer)
                     } else {
                         Err(SUPERSEDED.into())
                     },
@@ -494,6 +482,33 @@ fn serve_extension(request: HostRequest, send_reply: impl Fn(&HostReply) + Send 
             };
             send_reply(&reply);
         });
+}
+
+/// Reads a whole menu for [`HostRequest::Query`].
+fn read_menu(
+    paths: &[PathBuf],
+    background: bool,
+    extended: bool,
+    defer: &[String],
+) -> Result<Reply, String> {
+    crate::platform::context_menu::query_timed(paths, background, extended, defer)
+        .map(|(menu, timing)| Reply::Menu { menu, timing })
+        .map_err(|e| e.to_string())
+}
+
+/// A spare warms up ([`warm_up`]), says it has ([`WARM_REPLY`]) and gives its memory back;
+/// returns a request that came meanwhile, to serve first.
+fn warm_and_say_so(
+    rx: &flume::Receiver<HostRequest>,
+    send_reply: &impl Fn(&HostReply),
+) -> Option<HostRequest> {
+    let first = warm_up(rx);
+    send_reply(&HostReply {
+        id: WARM_REPLY,
+        result: Ok(Reply::Warm),
+    });
+    spare::give_memory_back();
+    first
 }
 
 /// Warms a new host up before it is asked anything, at the priority it was started with: reads
@@ -1159,8 +1174,7 @@ fn ensure_spare() {
             let learned = HOST
                 .lock()
                 .as_ref()
-                .map(|h| h.learned.clone())
-                .unwrap_or_default();
+                .map_or_else(Learned::default, |h| h.learned.clone());
             match spawn_host(true, learned) {
                 Ok(host) => {
                     let mut next = NEXT.lock();
@@ -1336,11 +1350,9 @@ fn note_read(total: Duration, timing: &ReadTiming) {
         log::info!("{}", describe_read(total, timing));
     }
     // Learned by the host serving menus now, and handed on to the ones after it.
-    let added = HOST
-        .lock()
-        .as_mut()
-        .map(|h| learn_slow_submenus(&mut h.learned.slow, timing))
-        .unwrap_or_default();
+    let added = HOST.lock().as_mut().map_or_else(Vec::new, |h| {
+        learn_slow_submenus(&mut h.learned.slow, timing)
+    });
     for label in added {
         log::info!("menu host: \"{label}\" is filled right after the menu from now on");
     }
