@@ -692,16 +692,17 @@ fn double_click_selects_a_word(cx: &mut TestAppContext) {
         }
         cx.run_until_parked();
     };
+    // What is selected, as Ctrl+C copies it.
+    let selected = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("ctrl-c");
+        cx.update(|_, cx| cx.read_from_clipboard())
+            .and_then(|item| item.text())
+            .unwrap_or_default()
+    };
     clicks(2, cx);
-    assert_eq!(
-        input.read_with(cx, |i, _| i.selected_text_for_test()),
-        "docx"
-    );
+    assert_eq!(selected(cx), "docx");
     clicks(3, cx);
-    assert_eq!(
-        input.read_with(cx, |i, _| i.selected_text_for_test()),
-        r"C:\Users\me\report.docx"
-    );
+    assert_eq!(selected(cx), r"C:\Users\me\report.docx");
 }
 
 #[test]
