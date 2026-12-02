@@ -270,7 +270,7 @@ As versões ainda não têm assinatura de código, então o SmartScreen pode ped
 primeira vez. A assinatura pela SignPath Foundation está em andamento, veja a
 [política de assinatura de código](#política-de-assinatura-de-código).
 
-O Arke consulta o GitHub por uma nova versão no máximo uma vez por dia e só instala uma quando você
+O Arke consulta o GitHub por uma nova versão cerca de uma vez por hora e só instala uma quando você
 mandar (Configurações › Sobre).
 
 <details>
@@ -501,7 +501,7 @@ partir de um commit com tag, e cada versão é aprovada manualmente antes de ser
 ## Privacidade
 
 O Arke não coleta nem envia nenhum dado sobre você ou seus arquivos. Ele só se conecta à internet
-para consultar o GitHub por uma nova versão (no máximo uma vez por dia, pode ser desativado em
+para consultar o GitHub por uma nova versão (cerca de uma vez por hora, pode ser desativado em
 Configurações › Sobre), para baixar uma quando você escolhe instalá-la e para acessar os
 compartilhamentos de rede e os locais SFTP e WebDAV que você mesmo abre.
 

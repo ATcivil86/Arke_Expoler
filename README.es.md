@@ -251,7 +251,7 @@ Las compilaciones aún no están firmadas, por lo que SmartScreen puede pedir co
 La firma a través de SignPath Foundation está en trámite, consulta la
 [política de firma de código](#política-de-firma-de-código).
 
-Arke consulta GitHub en busca de una versión nueva como máximo una vez al día y solo instala una cuando usted lo indica
+Arke consulta GitHub en busca de una versión nueva aproximadamente una vez por hora y solo instala una cuando usted lo indica
 (Configuración › Acerca de).
 
 <details>
@@ -474,7 +474,7 @@ partir de un commit con etiqueta, y cada versión se aprueba a mano antes de fir
 ## Privacidad
 
 Arke no recopila ni envía ningún dato sobre usted ni sobre sus archivos. Solo se conecta a internet para
-consultar GitHub en busca de una versión nueva (como máximo una vez al día, se puede desactivar en Configuración › Acerca de), para
+consultar GitHub en busca de una versión nueva (aproximadamente una vez por hora, se puede desactivar en Configuración › Acerca de), para
 descargar una cuando usted decide instalarla, y para acceder a los recursos de red y las ubicaciones SFTP y WebDAV
 que usted mismo abre.
 

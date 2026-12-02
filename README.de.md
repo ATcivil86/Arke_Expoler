@@ -276,7 +276,7 @@ Die Builds sind noch nicht codesigniert, daher fragt SmartScreen beim ersten Mal
 einer Bestätigung. Die Signierung über die SignPath Foundation ist beantragt, siehe
 [Code-Signing-Richtlinie](#code-signing-richtlinie).
 
-Arke prüft höchstens einmal am Tag auf GitHub auf eine neue Version und installiert eine nur, wenn
+Arke prüft etwa einmal pro Stunde auf GitHub auf eine neue Version und installiert eine nur, wenn
 Sie es sagen (Einstellungen › Info).
 
 <details>
@@ -515,7 +515,7 @@ einem getaggten Commit baut, und jede Version wird vor dem Signieren von Hand fr
 ## Datenschutz
 
 Arke erhebt oder sendet keine Daten über Sie oder Ihre Dateien. Es geht nur online, um auf GitHub
-nach einer neuen Version zu suchen (höchstens einmal am Tag, unter Einstellungen › Info abschaltbar),
+nach einer neuen Version zu suchen (etwa einmal pro Stunde, unter Einstellungen › Info abschaltbar),
 um eine herunterzuladen, wenn Sie sich für die Installation entscheiden, und um die
 Netzwerkfreigaben sowie SFTP- und WebDAV-Orte zu erreichen, die Sie selbst öffnen.
 

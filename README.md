@@ -249,7 +249,7 @@ Scoop then keeps it up to date (`scoop update arke`), and Arke leaves updating t
 Builds aren't code-signed yet, so SmartScreen may ask for confirmation the first time. Signing
 through SignPath Foundation is on the way, see [Code signing policy](#code-signing-policy).
 
-Arke checks GitHub for a new version at most once a day and only installs one when you say so
+Arke checks GitHub for a new version about once an hour and only installs one when you say so
 (Settings › About). Updates are signed: Arke installs only files signed with its own key. Where
 GitHub is slow, you can set a download route there (see [Privacy](#privacy)).
 
@@ -472,7 +472,7 @@ signed, and each release is approved by hand before it is signed.
 ## Privacy
 
 Arke doesn't collect or send any data about you or your files. It goes online only to
-check GitHub for a new version (at most once a day, can be turned off in Settings › About), to
+check GitHub for a new version (about once an hour, can be turned off in Settings › About), to
 download one when you choose to install it, and to reach the network shares, SFTP and WebDAV
 locations you open yourself.
 

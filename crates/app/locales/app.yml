@@ -2189,13 +2189,13 @@ update.auto:
   pt-BR: Atualizar automaticamente
   ja: 自動的に更新
 update.auto_desc:
-  en: "Checks once a day and downloads in the background; installs the next time Arke restarts"
-  zh-TW: "一天檢查一次並在背景下載，下次 Arke 重新啟動時安裝"
-  zh-CN: "每天检查一次并在后台下载，下次 Arke 重启时安装"
-  de: Sucht einmal täglich und lädt im Hintergrund herunter; installiert beim nächsten Neustart von Arke
-  es: Comprueba una vez al día y descarga en segundo plano; se instala al reiniciar Arke
-  pt-BR: Verifica uma vez por dia e baixa em segundo plano; instala na próxima vez que o Arke reiniciar
-  ja: 1 日 1 回確認してバックグラウンドでダウンロードし、次回 Arke の再起動時にインストールします
+  en: "Checks about once an hour and downloads in the background; installs the next time Arke restarts"
+  zh-TW: "大約每小時檢查一次並在背景下載，下次 Arke 重新啟動時安裝"
+  zh-CN: "大约每小时检查一次并在后台下载，下次 Arke 重启时安装"
+  de: Sucht etwa einmal pro Stunde und lädt im Hintergrund herunter; installiert beim nächsten Neustart von Arke
+  es: Comprueba aproximadamente una vez por hora y descarga en segundo plano; se instala al reiniciar Arke
+  pt-BR: Verifica cerca de uma vez por hora e baixa em segundo plano; instala na próxima vez que o Arke reiniciar
+  ja: 約 1 時間ごとに確認してバックグラウンドでダウンロードし、次回 Arke の再起動時にインストールします
 update.check:
   en: Check now
   zh-TW: "立即檢查"
