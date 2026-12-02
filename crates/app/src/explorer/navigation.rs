@@ -466,6 +466,31 @@ impl Explorer {
         }
     }
 
+    /// The folder `from` was renamed to `to` (here, or in another program): a pane showing it, or
+    /// something under it, follows to the new path, and so do its Back and Forward entries.
+    /// A folder that was deleted sends no such notice and keeps today's error page.
+    pub(crate) fn follow_rename(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
+        self.history
+            .rebase(|folder| rebased_path(folder, from, to));
+        let Some(new) = self
+            .display_path()
+            .and_then(|shown| rebased_path(shown, from, to))
+        else {
+            return;
+        };
+        // A listing under way goes on to the new path as it was asked for; a folder shown (or
+        // its error page) is refreshed there, which leaves the history as it is.
+        let (kind, select) = self
+            .pending
+            .as_ref()
+            .map_or((NavKind::Refresh, Vec::new()), |p| {
+                (p.kind, p.select.clone())
+            });
+        // The "path not found" of the old name no longer applies.
+        self.error = None;
+        self.go_to(arke_core::remote::canonical(new), kind, select, cx);
+    }
+
     /// The drive this pane was on is gone: opens `home` with nothing of the old folder left, no
     /// way back to it in the history.
     pub(crate) fn leave_removed_drive(&mut self, home: PathBuf, cx: &mut Context<Self>) {
@@ -763,6 +788,24 @@ impl Explorer {
         let show = !self.display.show_hidden;
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.show_hidden = show, cx));
     }
+}
+
+/// `path` after the folder `from` became `to`: `Some` when `path` is `from` or under it. Local
+/// paths only (a server's folders are renamed through the server).
+pub(crate) fn rebased_path(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    if arke_core::remote::is_remote(path) || arke_core::remote::is_remote(from) {
+        return None;
+    }
+    let ancestor = path.ancestors().find(|a| same_folder(a, from))?;
+    let rest: PathBuf = path
+        .components()
+        .skip(ancestor.components().count())
+        .collect();
+    Some(if rest.as_os_str().is_empty() {
+        to.to_path_buf()
+    } else {
+        to.join(rest)
+    })
 }
 
 /// Tab title for a path: its last component, the share name of a UNC root

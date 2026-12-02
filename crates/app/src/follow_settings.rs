@@ -1,6 +1,6 @@
 //! What the app keeps in step from its start: settings that reach outside Arke's windows
 //! (startup and Start menu shortcuts, taskbar pins, the jump list, File Explorer's takeover,
-//! Win+E, the update route, the language), drives coming and going, and file type names.
+//! Win+E, the update route, the language), drives coming and going, folders renamed outside Arke, and file type names.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,6 +33,9 @@ pub(crate) fn follow_drive_removals(cx: &mut App, remotes: Arc<arke_remote::Remo
                 platform::DriveEvent::Phones => {
                     let remotes = Arc::clone(&remotes);
                     cx.update(|cx| remote_shell::refresh_phones(remotes, cx));
+                }
+                platform::DriveEvent::Renamed { from, to } => {
+                    cx.update(|cx| workspace::follow_rename_everywhere(&from, &to, cx));
                 }
             }
         }

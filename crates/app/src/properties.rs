@@ -427,7 +427,9 @@ impl Properties {
             Msg::Renamed { op, to, result } => match result {
                 Ok(undo) => {
                     self.name_error = None;
-                    if let FileOp::Rename { new_name, .. } = &op {
+                    if let FileOp::Rename { path, new_name } = &op {
+                        // Tabs showing the folder (or one under it) follow it (#690).
+                        crate::workspace::follow_rename_everywhere(path, &to, cx);
                         self.renamed(to, new_name);
                     }
                     if let Some(undo) = undo {
