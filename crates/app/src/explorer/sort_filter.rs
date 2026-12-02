@@ -9,7 +9,9 @@ use arke_core::filter::filter_by_query;
 use arke_core::index_query::{Clock, Query};
 use arke_core::service::resort;
 use arke_core::{Entry, SortColumn, SortSpec};
-use gpui::{App, Context, Entity, ScrollStrategy, Window};
+#[cfg(test)]
+use gpui::App;
+use gpui::{Context, Entity, ScrollStrategy, Window};
 
 use super::filters::{FilterKey, Filtered};
 use super::{
