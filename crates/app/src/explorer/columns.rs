@@ -40,7 +40,7 @@ use super::{
 use crate::assets::Icon;
 use crate::media::MediaKey;
 use crate::prefs::ViewColumn;
-use crate::settings::Density;
+use crate::settings::{Density, KeepsUnknownKeys};
 use crate::shell::{Place, PlaceKind};
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
@@ -720,7 +720,14 @@ impl Explorer {
         let widths = crate::prefs::stored_view_column_widths();
         log::info!("column view widths: {widths:?}");
         crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|st| st.column_view_widths = widths, cx);
+            store.update(
+                |st| {
+                    let mut widths = widths;
+                    widths.keep_unknown_keys_of(Some(&st.column_view_widths));
+                    st.column_view_widths = widths;
+                },
+                cx,
+            );
         });
         cx.notify();
     }

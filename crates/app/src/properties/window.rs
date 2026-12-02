@@ -12,7 +12,7 @@ use rust_i18n::t;
 
 use super::{Properties, leaf, sc};
 use crate::explorer::Services;
-use crate::settings::{PropertiesPlace, SettingsStore};
+use crate::settings::{KeepsUnknownKeys, PropertiesPlace, SettingsStore};
 use crate::theme;
 
 /// Window width and the height it starts with; it then grows to fit what is shown, up to the
@@ -194,7 +194,14 @@ impl Properties {
             other: serde_json::Map::new(),
         };
         SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|s| s.properties_window = Some(place), cx);
+            store.update(
+                |s| {
+                    let mut place = place;
+                    place.keep_unknown_keys_of(s.properties_window.as_ref());
+                    s.properties_window = Some(place);
+                },
+                cx,
+            );
         });
     }
 

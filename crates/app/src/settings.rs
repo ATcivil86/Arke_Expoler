@@ -439,6 +439,107 @@ impl SessionWindow {
     pub(crate) fn first_folder(&self) -> Option<&PathBuf> {
         self.session.tabs.first().and_then(|t| t.panes.first())
     }
+
+    /// Takes the unknown keys of the saved windows these were restored from. A window is matched
+    /// to the first saved one not yet taken that shares a tab with it (the same folders), and then
+    /// keeps its session's keys ([`Session::keep_unknown_keys_of`]) and its place's.
+    pub(crate) fn keep_unknown_keys_of(windows: &mut [Self], saved: &[Self]) {
+        let mut taken = vec![false; saved.len()];
+        for window in windows {
+            let shares_a_tab = |old: &Self| {
+                window
+                    .session
+                    .tabs
+                    .iter()
+                    .any(|tab| old.session.tabs.iter().any(|t| t.panes == tab.panes))
+            };
+            let Some(ix) = (0..saved.len()).find(|&ix| !taken[ix] && shares_a_tab(&saved[ix]))
+            else {
+                continue;
+            };
+            taken[ix] = true;
+            window.session.keep_unknown_keys_of(&saved[ix].session);
+            if let Some(place) = &mut window.place {
+                place.keep_unknown_keys_of(saved[ix].place.as_ref());
+            }
+        }
+    }
+}
+
+impl Session {
+    /// Takes the unknown keys `saved` had, when this session was built from the tabs on screen to
+    /// replace it: its own, each tab's from the first saved tab not yet taken on the same folders,
+    /// and the workspace's when it has the same name.
+    pub(crate) fn keep_unknown_keys_of(&mut self, saved: &Self) {
+        keep_unknown_keys(&saved.other, &mut self.other);
+        let mut taken = vec![false; saved.tabs.len()];
+        for tab in &mut self.tabs {
+            let Some(ix) =
+                (0..saved.tabs.len()).find(|&ix| !taken[ix] && saved.tabs[ix].panes == tab.panes)
+            else {
+                continue;
+            };
+            taken[ix] = true;
+            tab.keep_unknown_keys_of(Some(&saved.tabs[ix]));
+        }
+        if let Some(workspace) = &mut self.workspace {
+            workspace.keep_unknown_keys_of(
+                saved
+                    .workspace
+                    .as_ref()
+                    .filter(|w| w.name == workspace.name),
+            );
+        }
+    }
+}
+
+/// A saved object that keeps the keys this version doesn't know in its `other` map.
+pub(crate) trait KeepsUnknownKeys {
+    fn unknown_keys(&self) -> &serde_json::Map<String, serde_json::Value>;
+    fn unknown_keys_mut(&mut self) -> &mut serde_json::Map<String, serde_json::Value>;
+
+    /// Takes the unknown keys `saved` had that this one lacks: an object rebuilt from what is on
+    /// screen keeps them when it replaces the saved one.
+    fn keep_unknown_keys_of(&mut self, saved: Option<&Self>) {
+        if let Some(saved) = saved {
+            keep_unknown_keys(saved.unknown_keys(), self.unknown_keys_mut());
+        }
+    }
+}
+
+macro_rules! keeps_unknown_keys {
+    ($($kind:ty),* $(,)?) => {$(
+        impl KeepsUnknownKeys for $kind {
+            fn unknown_keys(&self) -> &serde_json::Map<String, serde_json::Value> {
+                &self.other
+            }
+            fn unknown_keys_mut(&mut self) -> &mut serde_json::Map<String, serde_json::Value> {
+                &mut self.other
+            }
+        }
+    )*};
+}
+
+keeps_unknown_keys!(
+    SessionTab,
+    SessionWorkspace,
+    WindowPlace,
+    PropertiesPlace,
+    RemotePlace,
+    ColumnViewWidths,
+    TableTime,
+);
+
+/// Adds the entries of `from` whose key `into` doesn't have.
+fn keep_unknown_keys(
+    from: &serde_json::Map<String, serde_json::Value>,
+    into: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    for (key, value) in from {
+        if !into.contains_key(key) {
+            into.insert(key.clone(), value.clone());
+        }
+    }
 }
 
 /// Where the Properties window was last, in logical pixels. The height is only kept when the user
@@ -685,6 +786,8 @@ impl TableTime {
     ) {
         let known = times.get(&volume);
         if new.done || known.is_none_or(|k| !k.done && new.ms > k.ms) {
+            let mut new = new;
+            new.keep_unknown_keys_of(known);
             times.insert(volume, new);
         }
     }
@@ -1190,7 +1293,10 @@ impl Settings {
     }
 
     /// Adds or updates a saved remote location (same URL replaces), newest first.
-    pub(crate) fn save_remote_place(&mut self, place: RemotePlace) {
+    pub(crate) fn save_remote_place(&mut self, mut place: RemotePlace) {
+        let saved = self.remote_places.iter().position(|p| p.url == place.url);
+        let saved = saved.map(|ix| self.remote_places.remove(ix));
+        place.keep_unknown_keys_of(saved.as_ref());
         self.remote_places.retain(|p| p.url != place.url);
         self.remote_places.insert(0, place);
     }
@@ -3477,5 +3583,134 @@ mod tests {
         let back = parse_export(&export_json(&acrylic).unwrap()).unwrap();
         assert_eq!(back.material, Material::Acrylic);
         assert!(back.other.is_empty());
+    }
+
+    /// Reads `json` as a settings object, the way the file is read.
+    fn from<T: serde::de::DeserializeOwned>(json: serde_json::Value) -> T {
+        serde_json::from_value(json).unwrap()
+    }
+
+    /// A session built from the tabs on screen keeps the unknown keys of the session it replaces:
+    /// its own, each tab's (found by its folders, wherever it moved), and its workspace's.
+    #[test]
+    fn a_rebuilt_session_keeps_the_saved_unknown_keys() {
+        let saved: Session = from(serde_json::json!({
+            "tabs": [
+                {"panes": ["C:\\a"], "color": "red"},
+                {"panes": ["C:\\b"], "group": 2},
+            ],
+            "active": 0,
+            "workspace": {"name": "Work", "tabs": [0], "icon": "star"},
+            "layout": "grid",
+        }));
+        let mut rebuilt: Session = from(serde_json::json!({
+            "tabs": [
+                {"panes": ["C:\\b"]},
+                {"panes": ["C:\\c"]},
+                {"panes": ["C:\\a"], "color": "blue"},
+            ],
+            "active": 1,
+            "workspace": {"name": "Work", "tabs": [2]},
+        }));
+        rebuilt.keep_unknown_keys_of(&saved);
+        assert_eq!(rebuilt.other["layout"], "grid");
+        assert_eq!(rebuilt.tabs[0].other["group"], 2);
+        assert!(rebuilt.tabs[1].other.is_empty());
+        // A key the rebuilt tab has is its own.
+        assert_eq!(rebuilt.tabs[2].other["color"], "blue");
+        assert_eq!(rebuilt.workspace.unwrap().other["icon"], "star");
+    }
+
+    /// Two tabs on the same folder each take one saved tab's keys, and a workspace that was
+    /// renamed takes none.
+    #[test]
+    fn saved_keys_go_to_one_tab_each_and_not_to_another_workspace() {
+        let saved: Session = from(serde_json::json!({
+            "tabs": [{"panes": ["C:\\a"], "n": 1}, {"panes": ["C:\\a"], "n": 2}],
+            "active": 0,
+            "workspace": {"name": "Old", "tabs": [0], "icon": "star"},
+        }));
+        let mut rebuilt: Session = from(serde_json::json!({
+            "tabs": [{"panes": ["C:\\a"]}, {"panes": ["C:\\a"]}, {"panes": ["C:\\a"]}],
+            "active": 0,
+            "workspace": {"name": "New", "tabs": [0]},
+        }));
+        rebuilt.keep_unknown_keys_of(&saved);
+        assert_eq!(rebuilt.tabs[0].other["n"], 1);
+        assert_eq!(rebuilt.tabs[1].other["n"], 2);
+        assert!(rebuilt.tabs[2].other.is_empty());
+        assert!(rebuilt.workspace.unwrap().other.is_empty());
+    }
+
+    /// Each open window keeps the keys of the saved window that shares a tab with it: the
+    /// window's own (kept in its session's map) and its place's.
+    #[test]
+    fn open_windows_keep_the_keys_of_the_saved_window_they_share_a_tab_with() {
+        let saved: Vec<SessionWindow> = from(serde_json::json!([
+            {
+                "tabs": [{"panes": ["C:\\a"]}], "active": 0, "monitor": "left",
+                "place": {"x": 0.0, "y": 0.0, "width": 800.0, "height": 600.0, "snapped": true},
+            },
+            {
+                "tabs": [{"panes": ["C:\\b"], "color": "red"}], "active": 0, "monitor": "right",
+                "place": {"x": 900.0, "y": 0.0, "width": 800.0, "height": 600.0, "snapped": false},
+            },
+        ]));
+        let mut open: Vec<SessionWindow> = from(serde_json::json!([
+            {
+                "tabs": [{"panes": ["C:\\c"]}, {"panes": ["C:\\b"]}], "active": 0,
+                "place": {"x": 10.0, "y": 0.0, "width": 800.0, "height": 600.0},
+            },
+            {"tabs": [{"panes": ["C:\\d"]}], "active": 0},
+        ]));
+        SessionWindow::keep_unknown_keys_of(&mut open, &saved);
+        assert_eq!(open[0].session.other["monitor"], "right");
+        assert_eq!(open[0].session.tabs[1].other["color"], "red");
+        let place = open[0].place.as_ref().unwrap();
+        assert_eq!(
+            (place.x, &place.other["snapped"]),
+            (10.0, &serde_json::json!(false))
+        );
+        assert!(open[1].session.other.is_empty());
+    }
+
+    /// A drive's table time learned anew keeps the keys the saved one had.
+    #[test]
+    fn a_learned_table_time_keeps_the_saved_unknown_keys() {
+        let mut times = std::collections::BTreeMap::from([(
+            "C:\\".to_owned(),
+            from::<TableTime>(serde_json::json!({"ms": 50, "done": false, "disk": "ssd"})),
+        )]);
+        let took: TableTime = from(serde_json::json!({"ms": 40, "done": true}));
+        TableTime::learn(&mut times, "C:\\".to_owned(), took);
+        assert_eq!(times["C:\\"].ms, 40);
+        assert_eq!(times["C:\\"].other["disk"], "ssd");
+    }
+
+    /// Signing in to a saved remote place again keeps the keys it was saved with.
+    #[test]
+    fn a_remote_place_saved_again_keeps_its_unknown_keys() {
+        let mut settings = Settings {
+            remote_places: vec![
+                from(serde_json::json!({"url": "sftp://me@a/", "label": "A"})),
+                from(serde_json::json!({"url": "sftp://me@b/", "port_knock": [1, 2]})),
+            ],
+            ..Settings::default()
+        };
+        settings.save_remote_place(from(serde_json::json!({"url": "sftp://me@b/"})));
+        let urls: Vec<_> = settings
+            .remote_places
+            .iter()
+            .map(|p| p.url.clone())
+            .collect();
+        assert_eq!(
+            urls,
+            [PathBuf::from("sftp://me@b/"), PathBuf::from("sftp://me@a/")]
+        );
+        assert_eq!(
+            settings.remote_places[0].other["port_knock"],
+            serde_json::json!([1, 2])
+        );
+        assert_eq!(settings.remote_places[1].other["label"], "A");
     }
 }
