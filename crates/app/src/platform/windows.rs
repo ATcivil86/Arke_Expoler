@@ -2051,55 +2051,65 @@ pub(crate) fn move_window(
     screen: gpui::Bounds<gpui::Pixels>,
     bounds: gpui::Bounds<gpui::Pixels>,
 ) {
-    use windows::Win32::Foundation::{HWND, RECT};
-    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetWindowRect, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
     };
     let hwnd = window.raw();
     let hwnd = HWND(hwnd as *mut _);
+    let target = HMONITOR(monitor as *mut _);
     let mut info = MONITORINFO {
         cbSize: u32::try_from(std::mem::size_of::<MONITORINFO>()).unwrap_or_default(),
         ..Default::default()
     };
-    let (mut frame, mut client) = (RECT::default(), RECT::default());
     // SAFETY: a monitor handle gpui got from Windows (a monitor unplugged since fails
     // harmlessly); info is a local.
-    if !unsafe { GetMonitorInfoW(HMONITOR(monitor as *mut _), &raw mut info) }.as_bool() {
+    if !unsafe { GetMonitorInfoW(target, &raw mut info) }.as_bool() {
         return;
     }
+    let Some(scale) = crate::window_place::monitor_scale(
+        info.rcMonitor.right - info.rcMonitor.left,
+        f32::from(screen.size.width),
+    ) else {
+        return;
+    };
+    // SAFETY: a plain Win32 call on Arke's own window.
+    let was_on = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    if !set_window_rect(hwnd, bounds, scale) {
+        return;
+    }
+    // Moved onto another monitor, the window took Windows' suggested size for that monitor's DPI
+    // on top of the size already converted for it, and its frame changed (#466). Placed again
+    // from there it lands exactly, with no further DPI change.
+    if was_on != target {
+        set_window_rect(hwnd, bounds, scale);
+    }
+}
+
+/// [`move_window`] once: the frame measured at the window's current DPI. False if it failed.
+fn set_window_rect(
+    hwnd: windows::Win32::Foundation::HWND,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    scale: f32,
+) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetWindowRect, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    };
+    let (mut frame, mut client) = (RECT::default(), RECT::default());
     // SAFETY: a plain Win32 call on Arke's own window; frame is a local.
     if unsafe { GetWindowRect(hwnd, &raw mut frame) }.is_err() {
-        return;
+        return false;
     }
     // SAFETY: as above, with client.
     if unsafe { GetClientRect(hwnd, &raw mut client) }.is_err() {
-        return;
+        return false;
     }
-    let logical_width = f32::from(screen.size.width);
-    if logical_width <= 0. {
-        return;
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        reason = "screen coordinates, far inside f32 and i32"
-    )]
-    let (x, y, width, height) = {
-        let scale = (info.rcMonitor.right - info.rcMonitor.left) as f32 / logical_width;
-        let device = |v: gpui::Pixels| (f32::from(v) * scale).round() as i32;
-        // The frame around the content (invisible resize borders), split in half on each side
-        // as gpui does when it places a window and reads its position back.
-        let extra_width = (frame.right - frame.left) - (client.right - client.left);
-        let extra_height = (frame.bottom - frame.top) - (client.bottom - client.top);
-        let (left, top) = (extra_width / 2, extra_height / 2);
-        (
-            device(bounds.origin.x) - left,
-            device(bounds.origin.y) - top,
-            device(bounds.size.width) + extra_width,
-            device(bounds.size.height) + extra_height,
-        )
-    };
+    let extra = (
+        (frame.right - frame.left) - (client.right - client.left),
+        (frame.bottom - frame.top) - (client.bottom - client.top),
+    );
+    let [x, y, width, height] = crate::window_place::device_rect(bounds, scale, extra);
     // SAFETY: a plain Win32 call on Arke's own window.
     if let Err(err) = unsafe {
         SetWindowPos(
@@ -2113,7 +2123,9 @@ pub(crate) fn move_window(
         )
     } {
         log::warn!("cannot move the window to its saved place: {err}");
+        return false;
     }
+    true
 }
 
 /// How long `raise` waits for a minimized window to be restored before it tries to activate it.
