@@ -464,6 +464,15 @@ impl Explorer {
         }
     }
 
+    /// Lets a held Space go without pressing anything.
+    fn let_space_go(&mut self, cx: &mut Context<Self>) {
+        if let Some(confirm) = self.confirm_dialog.open.as_mut()
+            && confirm.space_down.take().is_some()
+        {
+            cx.notify();
+        }
+    }
+
     /// Whether a button of the dialog is drawn pressed: Space is held down on it.
     #[cfg(test)]
     pub(crate) fn confirm_pressed_for_test(&self) -> bool {
@@ -606,6 +615,14 @@ impl Explorer {
                     .focus_scope(&confirm.focus)
                     .on_action(cx.listener(Self::confirm_ok))
                     .on_action(cx.listener(Self::confirm_cancel))
+                    // A key bound to moving the focus reaches the dialog as its action, not as a
+                    // key: it lets a held Space go too, and the focus still moves.
+                    .capture_action(cx.listener(|this, _: &DialogNext, _, cx| {
+                        this.let_space_go(cx);
+                    }))
+                    .capture_action(cx.listener(|this, _: &DialogPrev, _, cx| {
+                        this.let_space_go(cx);
+                    }))
                     .capture_key_down(cx.listener(Self::confirm_key_down))
                     .capture_key_up(cx.listener(Self::confirm_key_up))
                     .on_dismiss(cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
