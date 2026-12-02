@@ -16,8 +16,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    CMF_DEFAULTONLY, CMIC_MASK_UNICODE, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, IContextMenu,
-    ILFindLastID, ILFree, IShellFolder, SHBindToParent, SHParseDisplayName,
+    CMF_DEFAULTONLY, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, IContextMenu, ILFindLastID,
+    ILFree, IShellFolder, SHBindToParent, SHParseDisplayName,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, DestroyMenu, GET_MENU_DEFAULT_ITEM_FLAGS, GetMenuDefaultItem, SW_SHOWNORMAL,
@@ -25,6 +25,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCSTR, PCWSTR};
 
 use crate::error::PlatformError;
+
+/// Not exported by the `windows` crate (see `menu.rs`).
+const CMIC_MASK_UNICODE: u32 = 0x0000_4000;
 use arke_core::wide;
 
 /// Absolute PIDLs, freed on drop.

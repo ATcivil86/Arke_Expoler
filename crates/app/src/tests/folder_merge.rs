@@ -52,7 +52,7 @@ fn skills(mut inside: Vec<Entry>, linked: bool) -> Arc<FakeFs> {
             "Skill",
             EntryKind::Link { is_dir: true },
             0,
-            Some(SystemTime::UNIX_EPOCH + Duration::from_secs(3_000)),
+            Some(SystemTime::UNIX_EPOCH + Duration::from_mins(50)),
             0,
         )
     } else {
@@ -69,10 +69,10 @@ fn skills(mut inside: Vec<Entry>, linked: bool) -> Arc<FakeFs> {
 }
 
 /// Cuts `C:\src\Skill` and pastes it into `C:\dst`.
-fn paste_skill<'a>(
-    cx: &'a mut TestAppContext,
+fn paste_skill(
+    cx: &mut TestAppContext,
     fs: Arc<FakeFs>,
-) -> (Entity<Explorer>, &'a mut VisualTestContext, Arc<FakeShell>) {
+) -> (Entity<Explorer>, &mut VisualTestContext, Arc<FakeShell>) {
     let shell = Arc::new(FakeShell::default());
     *shell.clipboard.lock() = Some((
         ClipboardFiles {

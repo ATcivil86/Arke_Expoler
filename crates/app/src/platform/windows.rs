@@ -876,8 +876,8 @@ impl Shell for WinShell {
                         let file = wide(path.as_os_str());
                         // SAFETY: file is a NUL-terminated wide path that lives past the call.
                         unsafe {
-                            SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(file.as_ptr().cast()))
-                        };
+                            SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(file.as_ptr().cast()));
+                        }
                     }
                 }
                 Err(error) => {
