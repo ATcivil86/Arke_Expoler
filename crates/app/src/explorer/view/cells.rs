@@ -221,8 +221,9 @@ pub(crate) fn entry_visual(
     image: Option<Arc<RenderImage>>,
     image_size: Pixels,
     icon_size: Pixels,
+    scale: f32,
 ) -> AnyElement {
-    let visual = plain_visual(entry, image, image_size, icon_size);
+    let visual = plain_visual(entry, image, image_size, icon_size, scale);
     if entry.is_link() {
         // Symlinks and junctions get Explorer's shortcut arrow.
         return super::super::details::with_link_badge(visual, icon_size);
@@ -238,11 +239,12 @@ pub(crate) fn listed_visual(
     image: Option<Arc<RenderImage>>,
     image_size: Pixels,
     icon_size: Pixels,
+    scale: f32,
 ) -> AnyElement {
     if share {
         return crate::assets::tinted(Icon::NetDrive, icon_size, theme::text_muted());
     }
-    entry_visual(entry, image, image_size, icon_size)
+    entry_visual(entry, image, image_size, icon_size, scale)
 }
 
 /// The play mark on a video's frame in the icons view (#481): a small round badge in the
@@ -294,15 +296,26 @@ pub(crate) fn lists_shares(dir: Option<&Path>) -> bool {
     dir.and_then(arke_core::net::share_server).is_some()
 }
 
+/// Whether a picture `width` pixels wide is a system icon, which is asked for at the physical size
+/// the kind icon is drawn at ([`crate::media::icon_source_px`]), rather than a thumbnail, which
+/// is decoded at a bigger one.
+pub(super) fn is_system_icon_image(width: i32, icon_size: Pixels, scale: f32) -> bool {
+    u32::try_from(width)
+        .is_ok_and(|w| w <= crate::media::icon_source_px(f32::from(icon_size), scale))
+}
+
 fn plain_visual(
     entry: &Entry,
     image: Option<Arc<RenderImage>>,
     image_size: Pixels,
     icon_size: Pixels,
+    scale: f32,
 ) -> AnyElement {
     if let Some(image) = image {
-        // System icons are small squares and keep icon size; thumbnails fill the image area.
-        let size = if image.size(0).width.0 <= 64 {
+        // System icons are squares asked for at the size they are drawn at (the icon size on a
+        // display scaled by `scale`) and keep icon size; thumbnails are decoded bigger and fill
+        // the image area.
+        let size = if is_system_icon_image(image.size(0).width.0, icon_size, scale) {
             icon_size
         } else {
             image_size
@@ -487,4 +500,23 @@ pub(super) fn cloud_badge(
                     .text_color(color),
             ),
     )
+}
+
+#[cfg(test)]
+mod icon_image_tests {
+    use super::is_system_icon_image;
+    use gpui::px;
+
+    #[test]
+    fn system_icons_are_told_from_thumbnails_by_the_size_they_were_asked_at() {
+        // A 64 px tile icon at 150% is a 96 px picture; the thumbnail beside it is 192.
+        assert!(is_system_icon_image(96, px(64.), 1.5));
+        assert!(!is_system_icon_image(192, px(64.), 1.5));
+        // At 100% the same icon is 64 px.
+        assert!(is_system_icon_image(64, px(64.), 1.));
+        assert!(!is_system_icon_image(96, px(64.), 1.));
+        // The largest icon frame is the limit.
+        assert!(is_system_icon_image(256, px(160.), 2.));
+        assert!(!is_system_icon_image(-1, px(64.), 1.));
+    }
 }
