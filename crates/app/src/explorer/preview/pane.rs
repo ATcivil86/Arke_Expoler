@@ -33,6 +33,10 @@ use crate::theme;
 /// What the preview draws from its pane's state, which the pane keeps current
 /// ([`PreviewPane::set_props`]).
 #[derive(Clone, Default, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag mirrors one independent piece of the pane's state; the preview compares them, not a state machine"
+)]
 pub(crate) struct PreviewProps {
     /// Quick Look is open.
     pub(crate) look_open: bool,
@@ -125,6 +129,7 @@ impl PreviewPane {
     }
 
     /// The item on screen, and what was read of it.
+    #[cfg(test)]
     pub(crate) fn shown(&self) -> Option<&Preview> {
         self.preview.as_ref()
     }

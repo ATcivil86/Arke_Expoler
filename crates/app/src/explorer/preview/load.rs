@@ -11,7 +11,7 @@ use arke_core::filetype::{FileKind, file_kind};
 use arke_core::format::format_size;
 use arke_core::text::decode_text;
 use arke_core::{Entry, Fs};
-use gpui::{Context, Pixels, point, prelude::*, px};
+use gpui::{Context, Pixels, point, px};
 use rust_i18n::t;
 
 use super::super::{AppEvent, spawn_thread};

@@ -446,7 +446,7 @@ impl Explorer {
             // Quick Look with nothing to show draws nothing, but left switched on it would pop up
             // again on the next plain click (which moves the cursor). Close it for real.
             self.close_quick_look(cx);
-            self.preview.update(cx, |p, cx| p.clear(cx));
+            self.preview.update(cx, PreviewPane::clear);
             return;
         };
         self.preview.update(cx, |p, cx| p.show(path, entry, cx));
@@ -493,7 +493,7 @@ impl Explorer {
             PreviewEvent::Step { forward } => self.look_step(*forward, cx),
             PreviewEvent::CloseLook => self.close_quick_look(cx),
             PreviewEvent::Pressed => self.pressed_preview(window, cx),
-            PreviewEvent::SplitMoved => self.save_preview_split(cx),
+            PreviewEvent::SplitMoved => Self::save_preview_split(cx),
         }
     }
 
@@ -576,19 +576,19 @@ impl Explorer {
 
     /// K plays or pauses the video Quick Look plays.
     pub(super) fn video_toggle_play(&mut self, cx: &mut Context<Self>) -> bool {
-        self.preview.update(cx, |p, cx| p.video_toggle_play(cx))
+        self.preview.update(cx, PreviewPane::video_toggle_play)
     }
 
     /// F switches the video Quick Look plays to fullscreen and back.
     pub(super) fn video_toggle_fullscreen(&mut self, cx: &mut Context<Self>) -> bool {
         self.preview
-            .update(cx, |p, cx| p.video_toggle_fullscreen(cx))
+            .update(cx, PreviewPane::video_toggle_fullscreen)
     }
 
     /// Esc leaves the video's fullscreen before it closes Quick Look.
     pub(super) fn video_leave_fullscreen(&mut self, cx: &mut Context<Self>) -> bool {
         self.preview
-            .update(cx, |p, cx| p.video_leave_fullscreen(cx))
+            .update(cx, PreviewPane::video_leave_fullscreen)
     }
 
     /// Space: the external preview program when that setting is set (it toggles its own preview,
@@ -835,7 +835,7 @@ impl Explorer {
 
     /// After dragging the boundary under the preview's frame (or resetting it): save the share to
     /// settings (all windows).
-    fn save_preview_split(&mut self, cx: &mut Context<Self>) {
+    fn save_preview_split(cx: &mut Context<Self>) {
         let share = crate::prefs::stored_preview_split();
         log::info!("preview split: {share:?}");
         crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {

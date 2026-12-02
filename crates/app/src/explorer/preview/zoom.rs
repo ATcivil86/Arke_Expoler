@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Bounds, Context, Pixels, Point, RenderImage, Window, point, prelude::*, px};
+use gpui::{Bounds, Context, Pixels, Point, RenderImage, Window, point, px};
 
 use super::super::{AppEvent, spawn_thread};
 use super::pane::PreviewPane;
@@ -480,6 +480,7 @@ impl PreviewPane {
 mod zoom_tests {
     use super::super::quick_look::look_card;
     use super::*;
+    use crate::theme;
 
     #[test]
     fn fit_and_clamp() {
