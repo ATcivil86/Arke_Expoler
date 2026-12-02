@@ -27,8 +27,9 @@ use windows::Win32::System::Time::{
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_NetHood,
     FOLDERID_Pictures, FOLDERID_Profile, FOLDERID_Videos, KF_FLAG_DONT_VERIFY,
-    SEE_MASK_FLAG_HINST_IS_SITE, SEE_MASK_FLAG_LOG_USAGE, SEE_MASK_NOASYNC, SHARD_PATHW,
-    SHAddToRecentDocs, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
+    SEE_MASK_FLAG_HINST_IS_SITE, SEE_MASK_FLAG_LOG_USAGE, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
+    SHARD_PATHW, SHARD_PIDL, SHAddToRecentDocs, SHELLEXECUTEINFOW, SHGetKnownFolderPath,
+    ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{GUID, Interface, PCWSTR};
@@ -776,10 +777,17 @@ impl Shell for WinShell {
         // (#645): it gets a form short enough that keeps the file's own name.
         let shown = long_path::shell_form(path);
         let file = wide(shown.as_os_str());
-        let dir = shown.parent().map(|p| wide(p.as_os_str()));
         // SAFETY: initializes STA on this dedicated background thread; ShellExecuteEx needs COM.
         let com =
             unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        // With no form short enough (no 8.3 names, as on many shares), by its item instead (#712).
+        let item = arke_core::path::over_max_path(&shown)
+            .then(|| long_path::shell_item(path))
+            .flatten();
+        let dir = shown
+            .parent()
+            .filter(|_| item.is_none())
+            .map(|p| wide(p.as_os_str()));
         // The folder view it is opened from, so Photos and the like can step through the folder
         // in this order (`platform/src/windows/viewsite.rs`). Packaged apps only: handed a folder view, Windows
         // Photo Viewer stays on "Loading..." (#412).
@@ -805,8 +813,20 @@ impl Shell for WinShell {
                     SEE_MASK_FLAG_HINST_IS_SITE
                 } else {
                     0
+                }
+                | if item.is_some() {
+                    SEE_MASK_INVOKEIDLIST
+                } else {
+                    0
                 },
-            lpFile: PCWSTR(file.as_ptr()),
+            lpFile: if item.is_some() {
+                PCWSTR::null()
+            } else {
+                PCWSTR(file.as_ptr())
+            },
+            lpIDList: item
+                .as_ref()
+                .map_or(std::ptr::null_mut(), |i| i.as_ptr().cast_mut().cast()),
             lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
             nShow: SW_SHOWNORMAL.0,
             hInstApp: site
@@ -822,9 +842,16 @@ impl Shell for WinShell {
             // File Explorer does this for the files it opens; the Shell then lists the file in the
             // Recent items and in the opening app's taskbar jump list (#532). It honors the
             // "Show recently opened items" setting and the NoRecentDocsHistory policy itself.
-            // SAFETY: file is a NUL-terminated wide path that lives past the call.
-            unsafe { SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(file.as_ptr().cast())) };
+            let (kind, what) = match &item {
+                Some(item) => (SHARD_PIDL.0, item.as_ptr().cast()),
+                None => (SHARD_PATHW.0, file.as_ptr().cast()),
+            };
+            // SAFETY: file is a NUL-terminated wide path, and the item an ID list, that live past
+            // the call.
+            unsafe { SHAddToRecentDocs(kind as u32, Some(what)) };
         }
+        // Freed before COM goes.
+        drop(item);
         if com.is_ok() {
             // SAFETY: pairs with the successful CoInitializeEx above.
             unsafe { CoUninitialize() };
@@ -1481,7 +1508,14 @@ impl Shell for WinShell {
             unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
         // Windows 10 treats the Unknown class's openas as a file nobody can open and shows its old
         // "No program is associated" dialog instead (#239): it gets SHOpenWithDialog, as up to 0.6.
-        let result = if supports_mica() {
+        // With no form short enough, both would get the path cut at `MAX_PATH`: the item's own
+        // "openas", as File Explorer's "Choose another app" (#712).
+        let item = arke_core::path::over_max_path(&long_path::shell_form(path))
+            .then(|| long_path::shell_item(path))
+            .flatten();
+        let result = if let Some(item) = item {
+            open_item_as(&item, owner)
+        } else if supports_mica() {
             open_as(path, owner).or_else(|e| {
                 log::warn!(
                     "openas failed for {}, falling back to SHOpenWithDialog: {e:?}",
@@ -2457,6 +2491,26 @@ fn open_as(
         ..Default::default()
     };
     // SAFETY: the string pointers in info are valid for the call; owner is Arke's own window.
+    unsafe { ShellExecuteExW(&raw mut info) }
+}
+
+/// The `openas` verb of a file's item (#712): for a path the shell can't take as a string.
+fn open_item_as(
+    item: &long_path::ShellItem,
+    owner: Option<windows::Win32::Foundation::HWND>,
+) -> windows::core::Result<()> {
+    use windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI;
+    let verb = wide("openas");
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
+        hwnd: owner.unwrap_or_default(),
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpIDList: item.as_ptr().cast_mut().cast(),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: the verb and the item are valid for the call; owner is Arke's own window.
     unsafe { ShellExecuteExW(&raw mut info) }
 }
 
