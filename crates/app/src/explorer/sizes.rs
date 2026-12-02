@@ -271,6 +271,11 @@ impl FolderSizes {
         }
     }
 
+    /// Whether the sizes are of `dir`'s subfolders.
+    pub(crate) fn of(&self, dir: &Path) -> bool {
+        self.dir.as_deref() == Some(dir)
+    }
+
     /// Some folders are still being computed.
     pub(crate) fn computing(&self) -> bool {
         !self.pending.is_empty()

@@ -25,9 +25,9 @@ use super::super::{
 };
 use super::accept_drops_into;
 use super::cells::{
-    NamePress, cloud_badge, date_cell, entry_visual, hit_location, is_system_icon_image, kind_icon,
-    listed_visual, lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash,
-    size_cell, video_badge,
+    NamePress, cloud_badge, date_cell, entry_visual, hit_location, kind_icon, listed_visual,
+    lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash, size_cell,
+    video_badge,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -536,6 +536,19 @@ impl Explorer {
         }
     }
 
+    /// The play mark on a video's frame, so it isn't taken for a photo (#481).
+    fn play_mark(
+        &self,
+        entry: &Entry,
+        image: Option<&RenderImage>,
+        shares: bool,
+        tile: theme::Tile,
+    ) -> Option<AnyElement> {
+        image
+            .filter(|_| !shares && file_kind(entry) == FileKind::Video)
+            .and_then(|frame| video_badge(frame, tile.image, tile.icon, self.measured.ui_scale))
+    }
+
     pub(in crate::explorer) fn render_tile_rows(
         &mut self,
         rows: Vec<Range<usize>>,
@@ -575,19 +588,7 @@ impl Explorer {
                             .filter(|(name, _)| *name == entry.name)
                             .map(|(_, rename)| rename.clone());
                         let image = images.get(k).cloned().flatten();
-                        // A video's frame wears a play mark, so it isn't taken for a photo (#481).
-                        let play = image
-                            .as_deref()
-                            .filter(|_| !shares && file_kind(entry) == FileKind::Video)
-                            // A video's type icon (no frame to mark) is not a frame.
-                            .filter(|frame| {
-                                !is_system_icon_image(
-                                    frame.size(0).width.0,
-                                    tile.icon,
-                                    self.measured.ui_scale,
-                                )
-                            })
-                            .and_then(|frame| video_badge(frame, tile.image));
+                        let play = self.play_mark(entry, image.as_deref(), shares, tile);
                         let label = self.tile_label(ix, entry, rename_input, cx);
                         // Folder compare badge in the tile's top-right
                         let badge =

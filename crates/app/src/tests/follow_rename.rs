@@ -62,7 +62,9 @@ fn a_renamed_ancestor_is_followed(cx: &mut TestAppContext) {
     wait_until(cx, &view, "moved", loaded(r"C:\z\b\c"));
     assert_eq!(back_of(cx, &view), Some(Location::Folder(r"C:\z\b".into())));
     // Back opens the renamed folder, not the old path.
-    view.update(cx, |v, cx| v.navigate(PathBuf::from(r"C:\z\b"), NavKind::Back, cx));
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\z\b"), NavKind::Back, cx);
+    });
     wait_until(cx, &view, "back", loaded(r"C:\z\b"));
 }
 
@@ -104,7 +106,9 @@ fn a_deleted_folder_is_not_followed(cx: &mut TestAppContext) {
 
     fs.remove_dir(Path::new(r"C:\a\x"));
     rename(cx, r"C:\elsewhere", r"C:\renamed");
-    view.update(cx, |v, cx| v.navigate(PathBuf::from(r"C:\a\x"), NavKind::Refresh, cx));
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\a\x"), NavKind::Refresh, cx);
+    });
     wait_until(cx, &view, "the refresh fails", |v| v.error.is_some());
     view.update(cx, |v, _| {
         assert_eq!(v.display_path(), Some(Path::new(r"C:\a\x")));

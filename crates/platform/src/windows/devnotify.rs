@@ -31,9 +31,8 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    SHChangeNotification_Lock, SHChangeNotification_Unlock, SHChangeNotifyEntry,
-    SHChangeNotifyRegister, SHCNE_RENAMEFOLDER, SHCNRF_NewDelivery, SHCNRF_ShellLevel,
-    SHGetPathFromIDListW,
+    SHCNE_RENAMEFOLDER, SHCNRF_NewDelivery, SHCNRF_ShellLevel, SHChangeNotification_Lock,
+    SHChangeNotification_Unlock, SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetPathFromIDListW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DBT_CUSTOMEVENT, DBT_DEVICEARRIVAL, DBT_DEVICEQUERYREMOVE,

@@ -33,7 +33,10 @@ fn the_folder_we_came_from_stays_selected_while_sizes_re_sort_the_list(cx: &mut 
 
     view.update(cx, |v, _| {
         let order = names(v);
-        let ix = order.iter().position(|n| n == "d05").expect("d05 is listed");
+        let ix = order
+            .iter()
+            .position(|n| n == "d05")
+            .expect("d05 is listed");
         assert_ne!(ix, 5, "sorting by size moved it");
         assert!(
             v.selection.names().any(|n| &**n == "d05"),

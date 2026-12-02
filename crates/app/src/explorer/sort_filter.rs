@@ -185,7 +185,7 @@ impl Explorer {
             return;
         };
         let settled = !self.sort.uses(SortColumn::Size)
-            || (self.folder_sizes.dir.as_deref() == Some(model.path.as_path())
+            || (self.folder_sizes.of(&model.path)
                 && !self.folder_sizes.computing()
                 && self.folder_sizes.revision().is_some());
         if settled {

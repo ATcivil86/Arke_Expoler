@@ -470,8 +470,7 @@ impl Explorer {
     /// something under it, follows to the new path, and so do its Back and Forward entries.
     /// A folder that was deleted sends no such notice and keeps today's error page.
     pub(crate) fn follow_rename(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        self.history
-            .rebase(|folder| rebased_path(folder, from, to));
+        self.history.rebase(|folder| rebased_path(folder, from, to));
         let Some(new) = self
             .display_path()
             .and_then(|shown| rebased_path(shown, from, to))
