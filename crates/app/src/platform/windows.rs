@@ -2729,55 +2729,32 @@ fn expand_env(text: &str) -> String {
     String::from_utf16_lossy(&buf[..len.saturating_sub(1)])
 }
 
-/// Installed WSL distros. `wsl.exe --list --quiet` lists names without starting any distro.
-/// Empty if WSL is missing or doesn't answer within 3 seconds. Called from a background thread.
+/// Installed WSL distros, read from the registry where WSL keeps them (`Lxss\{id}`,
+/// `DistributionName`). No process is started: running `wsl.exe` on every drive listing made
+/// behavior-based antivirus flag Arke (#734), and it cost up to 3 seconds when WSL was slow.
+/// Called from a background thread.
 fn wsl_distros() -> Vec<String> {
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let Ok(mut child) = Command::new("wsl.exe")
-        .args(["--list", "--quiet"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-    else {
-        return Vec::new();
-    };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) | Err(_) => return Vec::new(),
-            Ok(None) if std::time::Instant::now() > deadline => {
-                let _ = child.kill();
-                return Vec::new();
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
-        }
-    }
-    let mut bytes = Vec::new();
-    if let Some(mut out) = child.stdout.take() {
-        use std::io::Read;
-        let _ = out.read_to_end(&mut bytes);
-    }
-    parse_wsl_list(&bytes)
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+    let distros = reg_subkeys(HKEY_CURRENT_USER, LXSS).into_iter().map(|id| {
+        let key = format!(r"{LXSS}\{id}");
+        let name = read_reg_string(HKEY_CURRENT_USER, &key, "DistributionName");
+        let state = read_reg_dword(HKEY_CURRENT_USER, &key, "State");
+        (name, state)
+    });
+    wsl_names(distros)
 }
 
-/// `wsl --list --quiet` prints UTF-16LE, one name per line.
-fn parse_wsl_list(bytes: &[u8]) -> Vec<String> {
-    let units: Vec<u16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|c| u16::from_le_bytes(*c))
-        .collect();
-    String::from_utf16_lossy(&units)
-        .lines()
-        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || c == '\0'))
-        .filter(|l| !l.is_empty() && !l.contains(['\\', '/', ':']))
-        .map(str::to_string)
+/// The names of the installed distros among `(DistributionName, State)` pairs: `State` 1 is
+/// installed (others are being installed, converted or removed); a missing state counts as
+/// installed. Names that can't be a share name are left out.
+fn wsl_names(distros: impl IntoIterator<Item = (Option<String>, Option<u32>)>) -> Vec<String> {
+    distros
+        .into_iter()
+        .filter(|(_, state)| state.is_none_or(|s| s == 1))
+        .filter_map(|(name, _)| name)
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty() && !name.contains(['\\', '/', ':']))
         .collect()
 }
 
@@ -2811,14 +2788,23 @@ mod pin_flag_tests {
 
 #[cfg(test)]
 mod wsl_tests {
-    use super::parse_wsl_list;
+    use super::wsl_names;
 
+    /// Installed distros are listed by name; ones being installed or removed, nameless ones and
+    /// names that can't be a share are not (#734: read from the registry, not `wsl.exe`).
     #[test]
-    fn reads_distro_names_from_utf16() {
-        let text = "Ubuntu-24.04\r\ndocker-desktop\r\n\r\n";
-        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        assert_eq!(parse_wsl_list(&bytes), ["Ubuntu-24.04", "docker-desktop"]);
-        assert!(parse_wsl_list(&[]).is_empty());
+    fn lists_installed_distros_by_name() {
+        let name = |s: &str| Some(s.to_owned());
+        let distros = [
+            (name("Ubuntu-24.04"), Some(1)),
+            (name("docker-desktop"), None),
+            (name("Debian"), Some(3)),
+            (None, Some(1)),
+            (name("  "), Some(1)),
+            (name(r"bad\name"), Some(1)),
+        ];
+        assert_eq!(wsl_names(distros), ["Ubuntu-24.04", "docker-desktop"]);
+        assert!(wsl_names([]).is_empty());
     }
 }
 
