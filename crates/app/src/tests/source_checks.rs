@@ -369,10 +369,6 @@ const STAYS_LOCAL: &[&str] = &[
     "workspace/tabstrip.rs strip_scroll_button",
     // The bubble every tooltip draws in: a tooltip, not a control.
     "workspace/tooltips.rs tooltip_card",
-    // The bubble every tooltip draws in: a tooltip, not a control.
-    "workspace/tooltips.rs tooltip_card",
-    // The bubble every tooltip draws in: a tooltip, not a control.
-    "workspace/tooltips.rs tooltip_card",
     // The first-run card in the window's corner, and its keys.
     "workspace/welcome.rs welcome_card",
     "workspace/welcome.rs card_keys",
