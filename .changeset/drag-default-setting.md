@@ -1,11 +1,11 @@
 ---
-default: minor
+default: patch
 ---
 
-New setting for what dragging files with no key held does: move on the same drive and copy to another, as in File Explorer, or always copy
+Dragging files with no key held moves them on the same drive and copies them to another, as in File Explorer; a setting can make it always copy
 
 <!-- zh-TW -->
-新設定：不按任何鍵拖曳檔案時，可以選「同一磁碟內移動，到其他磁碟則複製」（同檔案總管）或「一律複製」
+不按任何鍵拖曳檔案時，跟檔案總管一致：同一磁碟內移動，到其他磁碟則複製；也可以在設定改成一律複製
 
 <!-- zh-CN -->
-新设置：不按任何键拖动文件时，可以选“同一驱动器内移动，到其他驱动器则复制”（同文件资源管理器）或“始终复制”
+不按任何键拖动文件时，跟文件资源管理器一致：同一驱动器内移动，到其他驱动器则复制；也可以在设置改成始终复制
