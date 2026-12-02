@@ -112,6 +112,7 @@ mod shell_host;
 mod spring;
 mod thumb_host;
 mod touch_hold;
+mod tray;
 #[cfg(windows)]
 mod uninstall;
 mod update;
@@ -129,20 +130,18 @@ mod tests;
 // UI string tables (locales/*.yml, embedded at compile time); falls back to English
 rust_i18n::i18n!("locales", fallback = "en");
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use arke_core::RealFs;
-use gpui::{
-    App, AppContext, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, px, size,
-};
+use gpui::{App, QuitMode};
 use gpui_platform::application;
 
 use crate::api_host::{run_api_cli, start_api};
-use crate::app_windows::{bring_to_front, last_window, open_explorer};
+use crate::app_windows::open_explorer;
 use crate::assets::Assets;
-use crate::bench::{Bench, BenchMode};
+use crate::bench::Bench;
 use crate::child_hosts::{prewarm_shell_host, run_shell_host, run_thumb_host, run_video_host};
 use crate::cli::{Args, BenchArg, edit_label, parse_args, text_args};
 use crate::explorer::Services;
@@ -151,7 +150,7 @@ use crate::follow_settings::{
     follow_pin_identity, follow_start_menu_setting, follow_takeover_setting, follow_update_route,
     follow_win_e_hook, start_type_names,
 };
-use crate::instance::{NEW_WINDOW_ARG, OpenRequest, Page, Request, SendOutcome};
+use crate::instance::{OpenRequest, Page, Request};
 use crate::open_request::{
     bring_forward_to_search, open_target, search_computer, shell_window, unix_ms_now,
 };
@@ -159,8 +158,8 @@ use crate::platform::SystemShell;
 use crate::resident_service::{
     HandOff, hand_off, quit_with_last_window_unless_resident, start_resident_service,
 };
+use crate::tray::install_tray;
 use crate::window_place::use_mica;
-use crate::workspace::Workspace;
 use arke_core::takeover::Target;
 
 /// Single binary: `arke.exe --indexd <command>` is the background service (arke-indexd) and opens
@@ -612,103 +611,4 @@ fn app_main(mut args: Args) {
             cx.activate(true);
         }
     });
-}
-
-/// Resident mode: a notification area icon so Arke is reachable with all windows closed (left click
-/// opens a window, the menu can quit). `ARKE_NO_TRAY` skips it (temporary processes for automated
-/// tests and screenshots).
-fn install_tray(cx: &mut App, services: &Services, store: &gpui::Entity<settings::SettingsStore>) {
-    if std::env::var_os("ARKE_NO_TRAY").is_some() {
-        return;
-    }
-    let Some(commands) = platform::tray::install() else {
-        return;
-    };
-    // The setting can turn it off: add or remove when settings load or change. This runs on every
-    // settings save (folder changes included), so do nothing and log nothing if the state is
-    // unchanged.
-    let last = std::cell::Cell::new(None);
-    let show = move |on: bool| {
-        if last.replace(Some(on)) == Some(on) {
-            return;
-        }
-        if !platform::tray::set_visible(on) {
-            log::warn!("cannot add notification area icon");
-        } else if on {
-            log::info!("notification area icon added");
-        }
-    };
-    show(store.read(cx).settings.tray_icon);
-    cx.observe(store, move |store, cx| {
-        show(store.read(cx).settings.tray_icon);
-    })
-    .detach();
-    let services = services.clone();
-    cx.spawn(async move |cx| {
-        while let Ok(command) = commands.recv_async().await {
-            cx.update(|cx| match command {
-                platform::tray::TrayCommand::Open => {
-                    // Brings back the window used last (restored if minimized); a new window only
-                    // when none is open, so repeated or double clicks don't pile up windows.
-                    if let Some(window) = last_window(cx) {
-                        let _ = window.update(cx, |_, window, _| bring_to_front(window, None));
-                        cx.activate(true);
-                    } else if open_explorer(cx, &services, None, None, Instant::now()) {
-                        cx.activate(true);
-                    }
-                }
-                platform::tray::TrayCommand::ToggleTakeover => {
-                    settings::SettingsStore::global(cx).update(cx, |store, cx| {
-                        store.update(
-                            |st| {
-                                st.open_folders_in_arke = !st.open_folders_in_arke;
-                                if st.open_folders_in_arke {
-                                    st.keep_running = true;
-                                }
-                            },
-                            cx,
-                        );
-                    });
-                }
-                platform::tray::TrayCommand::Quit => {
-                    platform::tray::remove();
-                    update_quiet::quit(update_quiet::QuitReason::User, cx);
-                }
-                platform::tray::TrayCommand::Update => {
-                    // The window used last (or a new one) shows the update's notes, with Download.
-                    let window = last_window(cx).or_else(|| {
-                        open_explorer(cx, &services, None, None, Instant::now())
-                            .then(|| last_window(cx))
-                            .flatten()
-                    });
-                    if let (Some(window), update::UpdateState::Available(release)) =
-                        (window, update::UpdateState::get(cx))
-                    {
-                        let _ = window.update(cx, |ws, window, cx| {
-                            bring_to_front(window, None);
-                            ws.open_whats_new(
-                                workspace::whats_new_page::Mode::Available(release),
-                                window,
-                                cx,
-                            );
-                        });
-                        cx.activate(true);
-                    }
-                }
-            });
-        }
-    })
-    .detach();
-    // Quitting from elsewhere (arke --quit, last window closed) also removes the icon, so no ghost
-    // icon lingers until hovered.
-    cx.on_app_quit(|_| async { platform::tray::remove() })
-        .detach();
-    // The menu offers an update that was found (and not yet installed).
-    cx.observe_global::<update::UpdateState>(|cx| {
-        platform::tray::set_update(match update::UpdateState::get(cx) {
-            update::UpdateState::Available(r) if !update_quiet::hidden(cx) => Some(r.version),
-            _ => None,
-        });
-    })
-    .detach();
 }
