@@ -213,18 +213,6 @@ impl Workspace {
         });
     }
 
-    /// Right click on a back or forward button outside the panes: lists the active pane's
-    /// folders.
-    pub(super) fn history_menu_listener(
-        back: bool,
-        cx: &mut Context<Self>,
-    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
-        cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
-            let view = this.active_view().clone();
-            this.open_history_menu(&view, back, e.position, cx);
-        })
-    }
-
     /// Opens the back (or forward) history menu for `view`, as a right click on the button does.
     #[cfg(test)]
     pub(crate) fn open_history_menu_for_test(

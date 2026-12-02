@@ -90,6 +90,20 @@ fn recorder(
     .into_any_element()
 }
 
+/// Records in `cache` where tab `id` is drawn (inside its slot, which is `relative`).
+pub(super) fn slot_recorder(cache: &Rc<RefCell<TabLayoutCache>>, id: u64) -> AnyElement {
+    recorder(cache, move |cache, bounds| {
+        cache.slots.insert(id, bounds);
+    })
+}
+
+/// Records in `cache` where a part of the tab area is drawn (inside it; it must be `relative`).
+pub(super) fn area_recorder(cache: &Rc<RefCell<TabLayoutCache>>, part: AreaPart) -> AnyElement {
+    recorder(cache, move |cache, bounds| {
+        cache.area.insert(part, bounds);
+    })
+}
+
 /// Where a tab dropped at `at` goes among tabs drawn at `slots` (in tab order): before the first
 /// one whose middle is past the cursor.
 fn insert_index(slots: &[Bounds<Pixels>], at: Point<Pixels>, horizontal: bool) -> usize {
@@ -129,18 +143,9 @@ fn torn_window_origin(
 }
 
 impl Workspace {
-    /// Records where tab `id` is drawn (inside its slot, which is `relative`).
-    pub(super) fn tab_slot_recorder(&self, id: u64) -> AnyElement {
-        recorder(&self.tab_layout, move |cache, bounds| {
-            cache.slots.insert(id, bounds);
-        })
-    }
-
     /// Records where a part of the tab area is drawn (inside it; it must be `relative`).
     pub(super) fn tab_area_recorder(&self, part: AreaPart) -> AnyElement {
-        recorder(&self.tab_layout, move |cache, bounds| {
-            cache.area.insert(part, bounds);
-        })
+        area_recorder(&self.tab_layout, part)
     }
 
     /// While a tab is dragged: watches for it being released outside the window (or over another

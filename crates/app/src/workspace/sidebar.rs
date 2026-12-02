@@ -795,19 +795,95 @@ pub(super) struct SidebarProps {
     pub(super) home_open: bool,
     /// The Recycle Bin is showing in the active tab: its row is marked like the current folder.
     pub(super) recycle_open: bool,
+    /// Settings is showing in the active tab: its button is marked, and clicking it closes it.
+    pub(super) settings_open: bool,
+    /// What's New is showing in the active tab: Back closes it.
+    pub(super) whats_new_open: bool,
     /// The window's active pane, whose places the sidebar lists and whose icons it draws.
     pub(super) view: Option<Entity<Explorer>>,
+    /// Back's and Forward's tooltips, naming the folders they go to (`Workspace::nav_tip`).
+    pub(super) nav_tips: (String, String),
+    /// The saved workspace this window shows, named after the Tabs heading (#269).
+    pub(super) workspace_name: Option<String>,
+    /// The window's tabs.
+    pub(super) tabs: TabsSnapshot,
+}
+
+impl SidebarProps {
+    /// A page (Home, Settings, the Recycle Bin, What's New) covers the active tab: the folder
+    /// under it isn't where the user is (#98).
+    pub(super) const fn page_shown(&self) -> bool {
+        self.home_open || self.settings_open || self.recycle_open || self.whats_new_open
+    }
+}
+
+/// One tab as the sidebar's list, the column of icons and the strip on top draw it.
+#[derive(Clone, PartialEq)]
+pub(super) struct TabRow {
+    /// The tab's identity: its row, its slide and its countdown are keyed by it.
+    pub(super) id: u64,
+    /// Each pane's title: the page's name over it (Home, Settings...) or its folder's.
+    pub(super) titles: Vec<SharedString>,
+    /// The page over the active pane, whose icon the tab shows instead of a folder's.
+    pub(super) page: Option<Icon>,
+    pub(super) pinned: bool,
+    /// The side of a split tab that has the keyboard.
+    pub(super) active_pane: usize,
+    /// The full path of its folders, on hover (`Workspace::tip_of`).
+    pub(super) tip: Option<String>,
+    /// The serial of the flash it plays when asked for again in the background.
+    pub(super) flash: Option<u32>,
+    /// Where files dropped on it go: its active side's folder; none under a page.
+    pub(super) drop_folder: Option<PathBuf>,
+    /// Its active pane, which a drag resting on the tab brings forward.
+    pub(super) view: gpui::WeakEntity<Explorer>,
+}
+
+impl TabRow {
+    /// Two panes side by side.
+    pub(super) const fn is_split(&self) -> bool {
+        self.titles.len() > 1
+    }
+}
+
+/// The window's tabs as the sidebar draws them (`Workspace::sidebar_props`). The drag of a tab
+/// and the layout the tabs report stay with the window, which the strip on top shares: the
+/// sidebar reaches them through the handles here.
+#[derive(Clone, Default)]
+pub(super) struct TabsSnapshot {
+    pub(super) rows: Vec<TabRow>,
+    /// The active tab.
+    pub(super) active: usize,
+    /// The tab being dragged (`TabDrag::tab`).
+    pub(super) dragged: Option<usize>,
+    /// The tabs' slides (`TabDrag::tabs`).
+    pub(super) reorder: Rc<crate::reorder::Reorder<u64>>,
+    /// Where the tabs are drawn (`Workspace::tab_layout`).
+    pub(super) layout: Rc<std::cell::RefCell<super::tabmove::TabLayoutCache>>,
+}
+
+impl PartialEq for TabsSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows == other.rows
+            && self.active == other.active
+            && self.dragged == other.dragged
+            && Rc::ptr_eq(&self.reorder, &other.reorder)
+            && Rc::ptr_eq(&self.layout, &other.layout)
+    }
 }
 
 /// The sidebar's own state: its folder trees, scroll positions, keyboard, renames, highlights,
 /// the favorites' drag and the collapsed sidebar's peek, apart from the window's tabs and panes.
-/// An entity of its own, which the workspace holds and, for now, still draws; what the sidebar
-/// asks of the window comes as [`SidebarEvent`]s.
+/// A view of its own, which the workspace holds and puts in its left column: it draws from
+/// [`SidebarProps`], and what it asks of the window comes as [`SidebarEvent`]s or runs on the
+/// window ([`Sidebar::on_window`]).
 pub(crate) struct Sidebar {
     /// The window this sidebar is in: drops and the rows' keyboard actions go to it.
     pub(super) workspace: gpui::WeakEntity<Workspace>,
     /// What the sidebar draws from the window's state, kept current by the window.
     pub(super) props: SidebarProps,
+    /// Changes each time [`Self::props`] does: a cached sidebar would draw again then.
+    pub(super) props_rev: u64,
     /// The folder trees: open folders and listed children.
     pub(super) tree: Tree,
     /// The full sidebar open over the collapsed one (`rail.rs` keeps it).
@@ -826,7 +902,7 @@ pub(crate) struct Sidebar {
     /// The shelf's items are shown in the sidebar.
     pub(super) shelf_open: bool,
     /// Ctrl+B or the button just expanded the sidebar: it slides out from the column of icons
-    /// (see `Workspace::render_full_sidebar`).
+    /// (see `Sidebar::render_full_sidebar`).
     pub(super) expand_cue: crate::motion::Cue,
     /// The lists that scroll on their own: places (pins, This PC, Network) and tabs, in the full
     /// sidebar and in the column of icons.
@@ -879,8 +955,9 @@ pub(crate) struct Sidebar {
     pub(super) section_cue: (Option<crate::settings::SidebarSection>, crate::motion::Cue),
     /// The Shelf row was just clicked: the same for its items.
     pub(super) shelf_cue: crate::motion::Cue,
-    /// A cue drawn in the sidebar is still playing: `Workspace::render` asks for the next frame
-    /// (the sidebar's drawing code has no `Window`; see `Workspace::cue_progress`).
+    /// A cue drawn in the sidebar is still playing: the sidebar's `render` asks for the next
+    /// frame once it is drawn (the functions that draw its rows have no `Window`; see
+    /// `Sidebar::cue_progress`).
     pub(super) frame_wanted: std::cell::Cell<bool>,
     /// The keyboard in the sidebar (`sidebar_keys`).
     pub(super) keys: super::sidebar_keys::SidebarKeys,
@@ -896,6 +973,7 @@ impl Sidebar {
         Self {
             workspace,
             props: SidebarProps::default(),
+            props_rev: 0,
             tree: Tree::default(),
             peek: super::rail::Peek::default(),
             focus,
@@ -1151,7 +1229,7 @@ impl Sidebar {
     }
 
     /// Linear progress of `cue` for the sidebar's drawing code, which has no `Window`: while it
-    /// plays, the frame being drawn asks for the next one (see `Workspace::render`).
+    /// plays, the frame being drawn asks for the next one (see the sidebar's `render`).
     pub(super) fn cue_progress(&self, cue: &crate::motion::Cue) -> Option<f32> {
         let t = cue.progress();
         if t.is_some() {
@@ -2286,7 +2364,7 @@ impl Sidebar {
     }
 
     /// The favorites shown as tiles: the user's list, or six common folders by default.
-    fn favorites(&self, cx: &App) -> Vec<(PathBuf, String, Icon)> {
+    pub(super) fn favorites(&self, cx: &App) -> Vec<(PathBuf, String, Icon)> {
         // Read only: the settings exist by the time the sidebar draws (memory-only in tests).
         let store = SettingsStore::try_global(cx);
         let default = crate::settings::Settings::default();
@@ -2639,6 +2717,7 @@ impl Sidebar {
     pub(super) fn set_props(&mut self, props: SidebarProps, cx: &mut Context<Self>) {
         if self.props != props {
             self.props = props;
+            self.props_rev += 1;
             cx.notify();
         }
     }
@@ -3227,10 +3306,7 @@ fn scroll_shadow() -> AnyElement {
 }
 
 /// Toggles tabs between the sidebar and the top. `horizontal` is the current layout.
-pub(super) fn tab_layout_button(
-    horizontal: bool,
-    cx: &mut Context<Workspace>,
-) -> impl IntoElement + use<> {
+pub(super) fn tab_layout_button(horizontal: bool) -> Stateful<Div> {
     use crate::settings::TabLayout;
     let tip = if horizontal {
         t!("sidebar.tabs_to_side")
@@ -3250,14 +3326,14 @@ pub(super) fn tab_layout_button(
     .size(IconButtonSize::Compact)
     .icon_color(theme::text_subtle())
     .into_div()
-    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+    .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
         let layout = if horizontal {
             TabLayout::Vertical
         } else {
             TabLayout::Horizontal
         };
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.tab_layout = layout, cx));
-    }))
+    })
     .tooltip_below(tip)
 }
 
@@ -3347,11 +3423,6 @@ impl FileDropTarget for gpui::Stateful<gpui::Div> {
 }
 
 impl Workspace {
-    /// The current tab, which runs drops on the sidebar and its countdowns.
-    pub(super) fn current_tab_target(cx: &Context<Self>) -> crate::spring::Target {
-        Self::tab_target(&cx.entity().downgrade())
-    }
-
     /// The spring-loading target for a drag resting on a place of window `ws`: its current tab.
     pub(super) fn tab_target(ws: &gpui::WeakEntity<Self>) -> crate::spring::Target {
         crate::spring::Target::Workspace(ws.clone())
@@ -3699,103 +3770,6 @@ impl Workspace {
         items
     }
 
-    /// The sidebar's bottom row, Settings, and the "Removed from favorites" toast beside the
-    /// sidebar's bottom while it shows.
-    pub(super) fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .relative()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .child(self.render_settings_button(cx))
-            .into_any_element()
-    }
-
-    /// While a favorite is dragged: watches the pointer anywhere in the window. Outside the
-    /// sidebar (`bounds`, this element's) the dragged copy shows it would be removed, and letting
-    /// go there removes it, unless it is over a place that takes drops (any folder, the list's
-    /// background, the shelf, Back: the drop policy's [`crate::explorer::favorite_leaves_at`]).
-    /// Removing it there would look like the drop went wrong (#16), so it goes back where it was
-    /// instead. Nothing takes a dragged favorite, so that is all a drop outside does.
-    fn pin_out_watch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.sidebar.read(cx).favorite_drag.pin_dragging || !cx.has_active_drag() {
-            return None;
-        }
-        let workspace = cx.entity().downgrade();
-        let layout = Rc::clone(&self.tab_layout);
-        Some(
-            canvas(
-                |_, _, _| (),
-                move |sidebar, (), window, _| {
-                    // The mouse stays captured by the window during a drag: moves and the release
-                    // past its edge arrive here too. Heard in the capture phase, before anything
-                    // under the pointer could keep the event to itself.
-                    let mover = workspace.clone();
-                    let ender = workspace.clone();
-                    let tabs = Rc::clone(&layout);
-                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Capture {
-                            return;
-                        }
-                        let area = layout.borrow().area();
-                        let out = pin_removed(sidebar, area, e.position, window.viewport_size());
-                        // The folders under the pointer report themselves during this same move,
-                        // after this listener: once it has been handled, it is known whether one
-                        // is there.
-                        let (mover, at) = (mover.clone(), e.position);
-                        cx.defer(move |cx| {
-                            let out = out && crate::explorer::favorite_leaves_at(at, cx);
-                            let _ = mover.update(cx, |ws, cx| {
-                                if ws
-                                    .sidebar
-                                    .update(cx, |s, _| s.favorite_drag.set_pin_out(out))
-                                {
-                                    cx.notify();
-                                }
-                            });
-                        });
-                    });
-                    window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                        // A cancelled press (`press_guard.rs`) was released nowhere.
-                        if phase != DispatchPhase::Capture
-                            || e.button != MouseButton::Left
-                            || crate::press_guard::is_cancel(e)
-                            || !pin_removed(
-                                sidebar,
-                                tabs.borrow().area(),
-                                e.position,
-                                window.viewport_size(),
-                            )
-                            // Over a place that takes drops (as the last move found): the
-                            // favorite stays, as the drop policy says.
-                            || !crate::explorer::favorite_leaves_at(e.position, cx)
-                        {
-                            return;
-                        }
-                        let _ = workspace.update(cx, Self::drop_pin_outside);
-                    });
-                    // Let go anywhere else (in the sidebar, not on a place that takes it): once
-                    // the drops have run, the favorite goes back where it was and nothing the drag
-                    // showed stays behind.
-                    window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
-                        if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
-                            return;
-                        }
-                        let ender = ender.clone();
-                        cx.defer(move |cx| {
-                            let _ = ender.update(cx, Self::end_pin_drag_nowhere);
-                        });
-                    });
-                },
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .into_any_element(),
-        )
-    }
-
     /// A favorite dragged over the list at slot `at` (a row's place, the heading's first slot, the
     /// Recycle Bin's last): it goes there at once and its row is the gap where it would land, the
     /// rows making room, as tiles do among the tiles. A tile turns into a list entry on the way,
@@ -3982,416 +3956,6 @@ impl Workspace {
             .map(Path::to_path_buf)
     }
 
-    /// The tree follows the folder (#241). Drawing can't change the tree, so following runs right
-    /// after this frame, once per change of folder (or of This PC's places, which load later).
-    fn schedule_follow(&self, current: Option<&PathBuf>, places: &[Place], cx: &mut Context<Self>) {
-        // A favorite that is the current folder is selected as it is, nothing is to follow (#424).
-        let Some(here) = current.filter(|_| !self.sidebar.read(cx).fav_here.get()) else {
-            return;
-        };
-        let mapped = SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .is_hidden(SidebarSection::Network);
-        let count = this_pc_count(places, mapped);
-        let followed = self
-            .sidebar
-            .read(cx)
-            .followed
-            .as_ref()
-            .is_some_and(|(path, n)| path == here && *n == count);
-        if followed || self.sidebar.read(cx).follow_pending.replace(true) {
-            return;
-        }
-        #[cfg(test)]
-        self.sidebar
-            .read(cx)
-            .follows_scheduled
-            .set(self.sidebar.read(cx).follows_scheduled.get() + 1);
-        let this = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.sidebar.read(cx).follow_pending.set(false);
-                let here = this.sidebar_here(cx);
-                this.follow_tree(here, cx);
-            });
-        });
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the places, then the tabs with their heading, read top to bottom"
-    )]
-    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // What the sidebar draws from the window's state.
-        let props = SidebarProps {
-            home_open: self.home_open(),
-            recycle_open: self.recycle_open(),
-            view: Some(self.active_view().clone()),
-        };
-        self.sidebar
-            .update(cx, |sidebar, cx| sidebar.set_props(props, cx));
-        self.sidebar.read(cx).snap_tile_rows();
-        if let Some(row) = self.sidebar.read(cx).keys.start_frame() {
-            self.sidebar.read(cx).reveal_row(row);
-        }
-        let current = self.sidebar_here(cx);
-        let places = Arc::clone(&self.active_view().read(cx).places);
-        let (this_pc_collapsed, this_pc_hidden, network_collapsed, network_hidden) = {
-            let settings = &SettingsStore::global(cx).read(cx).settings;
-            (
-                settings.is_collapsed(SidebarSection::ThisPc),
-                settings.is_hidden(SidebarSection::ThisPc),
-                settings.is_collapsed(SidebarSection::Network),
-                settings.is_hidden(SidebarSection::Network),
-            )
-        };
-        // Places (pins, This PC, Network) and the vertical tab list each scroll on their own. When
-        // they don't both fit, the tab list gives way first, down to three tabs, so opening many
-        // tabs doesn't squeeze the places; only then do the places shrink too. The tabs never
-        // fall below the fold, where nothing showed they were there. With room to spare, nothing
-        // changes: the places take their height and the tabs follow right under them.
-        let horizontal = Self::horizontal_tabs(cx);
-        // The favorites, their list and the Shelf.
-        self.sidebar
-            .read(cx)
-            .favorite_drag
-            .tiles
-            .frame(self.sidebar.read(cx).favorite_drag.pin_dragging);
-        self.sidebar
-            .read(cx)
-            .favorite_drag
-            .rows
-            .frame(self.sidebar.read(cx).favorite_drag.pin_dragging);
-        // The current folder's highlight travels to its row (or tile) when it changes (#605).
-        self.sidebar.read(cx).places_glide.target(current.as_ref());
-        let (mut items, favorites_start) = self.sidebar.update(cx, |sidebar, cx| {
-            sidebar.render_pins(current.as_deref(), cx)
-        });
-        // The Shelf's rows, under the favorites unless they are folded (#648) or it is hidden
-        // (#323): the window draws them, as it keeps the Shelf.
-        if let Some(start) = favorites_start {
-            if !SettingsStore::global(cx)
-                .read(cx)
-                .settings
-                .is_hidden(SidebarSection::Shelf)
-            {
-                let shelf_rows = self.render_shelf(cx);
-                items.extend(shelf_rows.into_iter().enumerate().map(|(ix, row)| {
-                    self.sidebar
-                        .read(cx)
-                        .favorite_drag
-                        .rows
-                        .item(PlaceRow::Shelf(ix), row)
-                }));
-            }
-            self.sidebar
-                .read(cx)
-                .drop_in(SidebarSection::Favorites, &mut items, start);
-        }
-        let pins_end = items.len();
-        // After the favorites are drawn: whether the current folder is one of them is known.
-        if !this_pc_collapsed && !this_pc_hidden {
-            self.schedule_follow(current.as_ref(), &places, cx);
-        }
-        if this_pc_hidden {
-            // Hidden (#323): no row of the current folder to scroll to.
-            self.sidebar.read(cx).here_row.set(None);
-        } else {
-            if !items.is_empty() {
-                items.push(section_rule(section_id(SidebarSection::ThisPc).0));
-            }
-            items.push(
-                self.sidebar
-                    .update(cx, |sidebar, cx| {
-                        sidebar.section_header(
-                            SidebarSection::ThisPc,
-                            this_pc_collapsed,
-                            Vec::new(),
-                            cx,
-                        )
-                    })
-                    .into_any_element(),
-            );
-            if !this_pc_collapsed {
-                let start = items.len();
-                self.sidebar.update(cx, |sidebar, cx| {
-                    sidebar.render_this_pc(
-                        &places,
-                        current.as_deref(),
-                        network_hidden,
-                        &mut items,
-                        cx,
-                    );
-                    sidebar.drop_in(SidebarSection::ThisPc, &mut items, start);
-                });
-            }
-        }
-        // Hidden (#387): no heading, rows or add button.
-        if !network_hidden {
-            self.sidebar.update(cx, |sidebar, cx| {
-                sidebar.render_network(
-                    &places,
-                    current.as_deref(),
-                    network_collapsed,
-                    &mut items,
-                    cx,
-                );
-            });
-        }
-        // Under the favorites, rows move with them: a row more or less in the list moves them all.
-        if self.sidebar.read(cx).favorite_drag.rows.wanted() {
-            let after: Vec<AnyElement> = items.drain(pins_end..).collect();
-            items.extend(after.into_iter().enumerate().map(|(ix, row)| {
-                self.sidebar
-                    .read(cx)
-                    .favorite_drag
-                    .rows
-                    .item(PlaceRow::After(ix), row)
-            }));
-        }
-        // The tiles and rows went under the Home row: a shadow there says so.
-        let scrolled = self.sidebar.read(cx).places_scroll.offset().y < px(-0.5);
-        let places = div()
-            .id("sidebar-places")
-            .flex()
-            .flex_col()
-            .gap(theme::s_2());
-        // The line between the places and the tabs dragged (now, or before): the places take
-        // at most that height, as far as the tabs' three rows leave room.
-        let split = (!horizontal).then(|| self.places_split(cx)).flatten();
-        let places_area = scrolling_over(
-            Some(
-                self.sidebar
-                    .read(cx)
-                    .places_glide
-                    .layer(self.sidebar.read(cx).places_scroll.clone()),
-            ),
-            places,
-            items,
-            &self.sidebar.read(cx).places_scroll,
-            div()
-                .debug_selector(|| "sidebar-places-frame".to_owned())
-                // With tabs on top there is nothing below, so the places fill the sidebar.
-                .when(horizontal, gpui::Styled::flex_1)
-                .when(!horizontal, gpui::Styled::flex_initial)
-                // The dragged height is an upper limit: shorter places leave the line right under
-                // them (#453), and it goes back down as they grow. Style only, one layout pass.
-                .when_some(split, gpui::Styled::max_h)
-                // At least two rows stay visible, so it's clear this part scrolls too.
-                .min_h(theme::h_row_side() * 2.),
-        )
-        .relative()
-        .when(scrolled, |d| d.child(scroll_shadow()))
-        // A drag resting near the top or bottom scrolls the places.
-        .children(crate::explorer::edge_scroller(
-            self.sidebar.read(cx).places_scroll.clone(),
-            crate::explorer::ScrollAxis::Vertical,
-            cx,
-        ))
-        // The same scrollbar as the tab list's (#427), in the gutter beside the rows and only
-        // while the places don't fit.
-        .child(
-            crate::scrollbar::scrollbar(
-                self.sidebar.read(cx).places_scroll.clone(),
-                std::rc::Rc::clone(&self.sidebar.read(cx).places_bar),
-            )
-            .right(px(2.) - theme::s_8()),
-        );
-        let keys_here = self.sidebar.read(cx).keys.focused.get();
-        let sidebar = div().id("sidebar");
-        // Where nothing under the pointer takes a drop in the sidebar, the drop policy says so.
-        let sidebar = crate::explorer::report_nothing(sidebar, DropTarget::SidebarSpace)
-            .a11y(gpui::Role::Tree, t!("a11y.sidebar"))
-            .key_context("Sidebar")
-            // Only while the keyboard is here (F6): a click in the sidebar leaves it in the list.
-            .when(keys_here, |d| d.track_focus(&self.sidebar.read(cx).focus))
-            .on_action(cx.listener(Self::sidebar_up))
-            .on_action(cx.listener(Self::sidebar_down))
-            .on_action(cx.listener(Self::sidebar_first))
-            .on_action(cx.listener(Self::sidebar_last))
-            .on_action(cx.listener(Self::sidebar_in))
-            .on_action(cx.listener(Self::sidebar_out))
-            .on_action(cx.listener(Self::sidebar_open))
-            .on_action(cx.listener(Self::sidebar_leave))
-            .relative()
-            .children(self.pin_out_watch(cx))
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .pl(theme::s_12())
-            .pr(theme::s_8())
-            .pb(theme::s_8())
-            .gap(theme::s_2())
-            // A right click that no row, tab or heading takes (the space below the tabs, between
-            // rows, the Network and Tabs headings): shows hidden sections again (#323).
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                    let items = Self::sidebar_space_menu(cx);
-                    this.open_sidebar_menu(e.position, items, cx);
-                }),
-            )
-            .child(places_area);
-        if horizontal {
-            return sidebar;
-        }
-        let sidebar = sidebar.child(self.render_places_split(cx));
-        // The tabs don't collapse: they are what's open (hiding the whole sidebar makes room).
-        // New tab is a button in the heading, so the row it took goes to the tabs (#301).
-        let header = div()
-            .debug_selector(|| "tabs-header".to_owned())
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            // Fixed, so the pin zone taking its place doesn't move the tabs; a row tall in every
-            // density, like the other headings.
-            .h(theme::h_row_side())
-            .child(self.tab_area_recorder(super::tabmove::AreaPart::ListHead))
-            .map(|d| match self.pin_drop_zone(cx) {
-                // Dragging an unpinned tab: the heading turns into the pin zone.
-                Some(zone) => d.child(zone.flex_1().min_w_0()),
-                None => d
-                    // The saved workspace this window shows, muted after the heading (#269). The
-                    // line above is the split between the places and the tabs, so no rule here.
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .child(section_label(
-                                "tabs-header",
-                                Icon::TabsSide,
-                                t!("sidebar.tabs"),
-                            ))
-                            .children(
-                                self.workspace_label(cx).map(|label| label.pr(theme::s_8())),
-                            ),
-                    )
-                    .child(Self::new_tab_button(cx))
-                    .child(Self::workspaces_button(cx))
-                    .child(tab_layout_button(false, cx)),
-            });
-        let sidebar = sidebar.child(header);
-        let sidebar = {
-            let active = self.tabs.get(self.active).map(|t| t.id);
-            self.sidebar.read(cx).tabs_glide.target(active.as_ref());
-            let tabs: Vec<AnyElement> = (0..self.tabs.len())
-                .map(|ix| self.render_tab(ix, cx))
-                .collect();
-            let tab_count = tabs.len();
-            self.sidebar.read(cx).reveal_tab(self.active);
-            sidebar.child(
-                scrolling_over(
-                    Some(
-                        self.sidebar
-                            .read(cx)
-                            .tabs_glide
-                            .layer(self.sidebar.read(cx).tabs_scroll.clone()),
-                    ),
-                    div()
-                        .id("tab-list")
-                        .a11y(gpui::Role::TabList, self.tabs_label(cx))
-                        .flex()
-                        .flex_col()
-                        .gap(theme::s_2())
-                        // Dropping in the gaps between tabs moves the tab to the end.
-                        .on_drop(cx.listener(Self::drop_tab_at_end)),
-                    tabs,
-                    &self.sidebar.read(cx).tabs_scroll,
-                    // Keeps up to three tabs in view however short the window gets.
-                    div()
-                        .debug_selector(|| "sidebar-tabs-frame".to_owned())
-                        .flex_initial()
-                        .flex_shrink(TABS_GIVE_WAY)
-                        .min_h(Self::tab_list_min_height(tab_count)),
-                )
-                .relative()
-                // A drag resting near the top or bottom scrolls the tabs.
-                .children(crate::explorer::edge_scroller(
-                    self.sidebar.read(cx).tabs_scroll.clone(),
-                    crate::explorer::ScrollAxis::Vertical,
-                    cx,
-                ))
-                // The file list's scrollbar (#323), only while the tabs don't fit. It sits in the
-                // gutter between the tabs and the sidebar's edge, so it doesn't cover their close
-                // buttons.
-                .child(
-                    crate::scrollbar::scrollbar(
-                        self.sidebar.read(cx).tabs_scroll.clone(),
-                        std::rc::Rc::clone(&self.sidebar.read(cx).tabs_bar),
-                    )
-                    .right(px(2.) - theme::s_8()),
-                ),
-            )
-        };
-        // Dropping in the empty space below the last tab moves it to the end.
-        sidebar.child(
-            div()
-                .id("tab-list-end")
-                .debug_selector(|| "tab-list-end".to_owned())
-                .relative()
-                .child(self.tab_area_recorder(super::tabmove::AreaPart::ListEnd))
-                .flex_1()
-                .min_h(theme::s_32())
-                .on_drop(cx.listener(Self::drop_tab_at_end)),
-        )
-    }
-
-    /// The places' height set by dragging the line above the tabs: while dragged, else as saved.
-    /// `None`: the room is shared by itself.
-    fn places_split(&self, cx: &mut Context<Self>) -> Option<Pixels> {
-        if let Some((_, _, height)) = self.sidebar.read(cx).places_divider {
-            return Some(height);
-        }
-        let saved = SettingsStore::global(cx).read(cx).settings.sidebar_split;
-        (saved > 0.).then(|| px(saved * theme::scale_pct() as f32 / 100.))
-    }
-
-    /// The line between the places and the tabs (vertical tabs): dragged, it sets how tall the
-    /// places are, as the pinned tabs' line in Firefox does; double-clicked, the room is shared
-    /// by itself again. Always a faint line, so it can be found; brighter under the mouse.
-    fn render_places_split(&self, cx: &mut Context<Self>) -> AnyElement {
-        // Easy to take hold of: the whole strip, not only the line drawn in it.
-        let hit = div().flex_none().h(px(9.)).flex().items_center();
-        let line = div()
-            .w_full()
-            .mx(theme::s_8())
-            .h(px(2.))
-            .rounded(theme::R_FULL)
-            .bg(theme::line());
-        Splitter::new("sidebar-split", gpui::CursorStyle::ResizeRow)
-            .round(true)
-            .dragging(self.sidebar.read(cx).places_divider.is_some())
-            .on_start(cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                let height = this.sidebar.read(cx).places_scroll.bounds().size.height;
-                this.sidebar.update(cx, |s, _| {
-                    s.places_divider = Some((e.position.y, height, height));
-                });
-                cx.notify();
-            }))
-            .on_double_click(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.sidebar.update(cx, |s, _| s.places_divider = None);
-                SettingsStore::global(cx)
-                    .update(cx, |s, cx| s.update(|st| st.sidebar_split = 0., cx));
-                cx.notify();
-            }))
-            .on_drag(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                if let Some((from_y, from_h, _)) = this.sidebar.read(cx).places_divider {
-                    let height = (from_h + e.position.y - from_y).max(px(0.));
-                    this.sidebar
-                        .update(cx, |s, _| s.places_divider = Some((from_y, from_h, height)));
-                    cx.notify();
-                }
-            }))
-            .on_end(cx.listener(|this, _: &DragEnd, _, cx| this.finish_split_drag(cx)))
-            .render(hit, line)
-            .into_any_element()
-    }
-
     /// Height the vertical tab list keeps when the sidebar runs out of room: up to three tabs.
     fn tab_list_min_height(tabs: usize) -> Pixels {
         let shown = tabs.min(3) as f32;
@@ -4427,21 +3991,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<SidebarRow> {
         self.folder_menu(path, MenuFor::Tree { depth }, cx)
-    }
-
-    /// "+" in the Tabs heading, beside the workspaces and layout buttons: Ctrl+T's "go to" (#301).
-    /// It used to be a row of its own above the tabs.
-    fn new_tab_button(cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let tip = format!("{} (Ctrl+T)", t!("sidebar.new_tab"));
-        IconButton::new("new-tab", Icon::Plus, t!("sidebar.new_tab").into_owned())
-            .size(IconButtonSize::Compact)
-            .icon_color(theme::text_subtle())
-            .into_div()
-            .aria_keyshortcuts("Ctrl+T")
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.open_palette(&super::OpenPalette, window, cx);
-            }))
-            .tooltip_below(tip)
     }
 
     /// A drag rested on the tree row of `path` (`spring.rs`): it expands. Returns whether it was
@@ -5603,72 +5152,10 @@ impl Workspace {
         items
     }
 
-    /// Dual-pane tab: one row split in half, the active half tinted; clicking a half focuses that pane.
-    fn tab_halves(
-        ix: usize,
-        active_pane: Option<usize>,
-        titles: Vec<SharedString>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        titles
-            .into_iter()
-            .enumerate()
-            .map(|(pane, title)| {
-                div()
-                    .id(("tab-half", ix * 2 + pane))
-                    .flex_1()
-                    .min_w_0()
-                    .h(theme::h_ctl_sm())
-                    .px(theme::s_6())
-                    .flex()
-                    .items_center()
-                    .gap(theme::s_6())
-                    .rounded(theme::r_4())
-                    .when(active_pane == Some(pane), |d| d.bg(theme::signal_wash()))
-                    .child(kind_icon(FileKind::Folder, theme::icon()))
-                    .child(div().min_w_0().truncate().child(title))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.activate_pane(ix, pane, window, cx);
-                    }))
-                    .into_any_element()
-            })
-            .collect()
-    }
-
-    fn tab_pin_button(ix: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        IconButton::new(
-            ("tab-pin", ix),
-            Icon::Pin,
-            t!("sidebar.unpin_tab").into_owned(),
-        )
-        .size(IconButtonSize::Small)
-        .icon_color(theme::text_subtle())
-        .tooltip(crate::workspace::tooltip(
-            t!("sidebar.unpin_tab").to_string(),
-        ))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            cx.stop_propagation();
-            this.toggle_pin(ix, cx);
-        }))
-    }
-    fn tab_close_button(ix: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        IconButton::new(("tab-close", ix), Icon::Close, t!("sidebar.close_tab").into_owned())
-            .size(IconButtonSize::Small)
-            .icon_color(theme::text_subtle())
-            // Every icon-only button says what it does, as the pin beside it does.
-            .tooltip(crate::workspace::tooltip(
-                t!("sidebar.close_tab").to_string(),
-            ))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                this.close_tab(ix, window, cx);
-            }))
-    }
-
     /// A tab row's element id, keyed by the tab's identity rather than its place: GPUI keeps the
     /// hover and tooltip state per id, so a place-based id left a moved tab with the tooltip of
     /// the tab that used to sit there.
+    #[cfg(test)]
     pub(crate) fn tab_row_id(&self, ix: usize) -> gpui::ElementId {
         ("tab", self.tabs.get(ix).map_or(u64::MAX, |t| t.id)).into()
     }
@@ -5712,37 +5199,653 @@ impl Workspace {
             )
         })
     }
+}
 
-    /// One tab. `horizontal` uses the top tab strip style (wider, joined to the paper at the bottom).
+impl Workspace {
+    /// What the sidebar draws from the window's state this frame: the pages over the active tab,
+    /// the active pane, the tabs. The sidebar redraws only when it changed.
+    pub(super) fn sidebar_props(&self, cx: &mut App) -> SidebarProps {
+        let mut rows = Vec::with_capacity(self.tabs.len());
+        for (ix, tab) in self.tabs.iter().enumerate() {
+            // Tabs showing Home, Settings or the Recycle Bin use that page's name and icon.
+            let pages = self.pane_pages(tab);
+            let titles: Vec<SharedString> = tab
+                .panes
+                .iter()
+                .zip(&pages)
+                .map(|(p, page)| {
+                    page.as_ref().map_or_else(
+                        || p.view.read(cx).tab_title(),
+                        |(title, _)| title.clone().into(),
+                    )
+                })
+                .collect();
+            rows.push(TabRow {
+                id: tab.id,
+                page: pages
+                    .get(tab.active_pane)
+                    .and_then(Option::as_ref)
+                    .map(|&(_, icon)| icon),
+                tip: Self::tip_of(tab, &pages, cx),
+                titles,
+                pinned: tab.pinned,
+                active_pane: tab.active_pane,
+                flash: self.tab_flash(ix),
+                drop_folder: self.tab_drop_folder(ix, cx),
+                view: tab.view().downgrade(),
+            });
+        }
+        let tabs = TabsSnapshot {
+            rows,
+            active: self.active,
+            dragged: self.tab_drag.tab,
+            reorder: Rc::clone(&self.tab_drag.tabs),
+            layout: Rc::clone(&self.tab_layout),
+        };
+        SidebarProps {
+            home_open: self.home_open(),
+            recycle_open: self.recycle_open(),
+            settings_open: self.settings_open(),
+            whats_new_open: self.whats_new_open(),
+            view: Some(self.active_view().clone()),
+            nav_tips: (self.nav_tip(true, cx), self.nav_tip(false, cx)),
+            workspace_name: self.shown_workspace_name(cx),
+            tabs,
+        }
+    }
+}
+
+/// The sidebar draws itself: the places, the tabs, the rows above and below them. What it does
+/// to the window's tabs and panes goes through [`Sidebar::on_window`].
+impl Sidebar {
+    /// The folder the sidebar marks as the current location: none while a page (Home,
+    /// Settings...) covers the active tab, as the folder under it isn't where the user is (#98).
+    pub(super) fn here(&self, cx: &App) -> Option<PathBuf> {
+        if self.props.page_shown() {
+            return None;
+        }
+        self.props
+            .view
+            .as_ref()?
+            .read(cx)
+            .display_path()
+            .map(Path::to_path_buf)
+    }
+
+    /// The sidebar's bottom row, Settings.
+    pub(super) fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(self.render_settings_button(cx))
+            .into_any_element()
+    }
+
+    /// While a favorite is dragged: watches the pointer anywhere in the window. Outside the
+    /// sidebar (`bounds`, this element's) the dragged copy shows it would be removed, and letting
+    /// go there removes it, unless it is over a place that takes drops (any folder, the list's
+    /// background, the shelf, Back: the drop policy's [`crate::explorer::favorite_leaves_at`]).
+    /// Removing it there would look like the drop went wrong (#16), so it goes back where it was
+    /// instead. Nothing takes a dragged favorite, so that is all a drop outside does.
+    fn pin_out_watch(&self, cx: &App) -> Option<AnyElement> {
+        if !self.favorite_drag.pin_dragging || !cx.has_active_drag() {
+            return None;
+        }
+        let workspace = self.workspace.clone();
+        let layout = Rc::clone(&self.props.tabs.layout);
+        Some(
+            canvas(
+                |_, _, _| (),
+                move |sidebar, (), window, _| {
+                    // The mouse stays captured by the window during a drag: moves and the release
+                    // past its edge arrive here too. Heard in the capture phase, before anything
+                    // under the pointer could keep the event to itself.
+                    let mover = workspace.clone();
+                    let ender = workspace.clone();
+                    let tabs = Rc::clone(&layout);
+                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        let area = layout.borrow().area();
+                        let out = pin_removed(sidebar, area, e.position, window.viewport_size());
+                        // The folders under the pointer report themselves during this same move,
+                        // after this listener: once it has been handled, it is known whether one
+                        // is there.
+                        let (mover, at) = (mover.clone(), e.position);
+                        cx.defer(move |cx| {
+                            let out = out && crate::explorer::favorite_leaves_at(at, cx);
+                            let _ = mover.update(cx, |ws, cx| {
+                                if ws
+                                    .sidebar
+                                    .update(cx, |s, _| s.favorite_drag.set_pin_out(out))
+                                {
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    });
+                    window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                        // A cancelled press (`press_guard.rs`) was released nowhere.
+                        if phase != DispatchPhase::Capture
+                            || e.button != MouseButton::Left
+                            || crate::press_guard::is_cancel(e)
+                            || !pin_removed(
+                                sidebar,
+                                tabs.borrow().area(),
+                                e.position,
+                                window.viewport_size(),
+                            )
+                            // Over a place that takes drops (as the last move found): the
+                            // favorite stays, as the drop policy says.
+                            || !crate::explorer::favorite_leaves_at(e.position, cx)
+                        {
+                            return;
+                        }
+                        let _ = workspace.update(cx, Workspace::drop_pin_outside);
+                    });
+                    // Let go anywhere else (in the sidebar, not on a place that takes it): once
+                    // the drops have run, the favorite goes back where it was and nothing the drag
+                    // showed stays behind.
+                    window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                        if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
+                            return;
+                        }
+                        let ender = ender.clone();
+                        cx.defer(move |cx| {
+                            let _ = ender.update(cx, Workspace::end_pin_drag_nowhere);
+                        });
+                    });
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .into_any_element(),
+        )
+    }
+
+    /// The tree follows the folder (#241). Drawing can't change the tree, so following runs right
+    /// after this frame, once per change of folder (or of This PC's places, which load later).
+    fn schedule_follow(&self, current: Option<&PathBuf>, places: &[Place], cx: &mut Context<Self>) {
+        // A favorite that is the current folder is selected as it is, nothing is to follow (#424).
+        let Some(here) = current.filter(|_| !self.fav_here.get()) else {
+            return;
+        };
+        let mapped = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .is_hidden(SidebarSection::Network);
+        let count = this_pc_count(places, mapped);
+        let followed = self
+            .followed
+            .as_ref()
+            .is_some_and(|(path, n)| path == here && *n == count);
+        if followed || self.follow_pending.replace(true) {
+            return;
+        }
+        #[cfg(test)]
+        self.follows_scheduled.set(self.follows_scheduled.get() + 1);
+        let workspace = self.workspace.clone();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |this, cx| {
+                this.sidebar.read(cx).follow_pending.set(false);
+                let here = this.sidebar_here(cx);
+                this.follow_tree(here, cx);
+            });
+        });
+    }
+
+    /// The places, then the tabs with their heading (with tabs in the sidebar).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the places, then the tabs with their heading, read top to bottom"
+    )]
+    pub(super) fn render_places_and_tabs(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let Some(view) = self.props.view.clone() else {
+            return div().id("sidebar");
+        };
+        self.snap_tile_rows();
+        if let Some(row) = self.keys.start_frame() {
+            self.reveal_row(row);
+        }
+        let current = self.here(cx);
+        let places = Arc::clone(&view.read(cx).places);
+        let (this_pc_collapsed, this_pc_hidden, network_collapsed, network_hidden) = {
+            let settings = &SettingsStore::global(cx).read(cx).settings;
+            (
+                settings.is_collapsed(SidebarSection::ThisPc),
+                settings.is_hidden(SidebarSection::ThisPc),
+                settings.is_collapsed(SidebarSection::Network),
+                settings.is_hidden(SidebarSection::Network),
+            )
+        };
+        // Places (pins, This PC, Network) and the vertical tab list each scroll on their own. When
+        // they don't both fit, the tab list gives way first, down to three tabs, so opening many
+        // tabs doesn't squeeze the places; only then do the places shrink too. The tabs never
+        // fall below the fold, where nothing showed they were there. With room to spare, nothing
+        // changes: the places take their height and the tabs follow right under them.
+        let horizontal = Workspace::horizontal_tabs(cx);
+        // The favorites, their list and the Shelf.
+        self.favorite_drag
+            .tiles
+            .frame(self.favorite_drag.pin_dragging);
+        self.favorite_drag
+            .rows
+            .frame(self.favorite_drag.pin_dragging);
+        // The current folder's highlight travels to its row (or tile) when it changes (#605).
+        self.places_glide.target(current.as_ref());
+        let (mut items, favorites_start) = self.render_pins(current.as_deref(), cx);
+        // The Shelf's rows, under the favorites unless they are folded (#648) or it is hidden
+        // (#323).
+        if let Some(start) = favorites_start {
+            if !SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .is_hidden(SidebarSection::Shelf)
+            {
+                let shelf_rows = self.render_shelf(cx);
+                items.extend(
+                    shelf_rows
+                        .into_iter()
+                        .enumerate()
+                        .map(|(ix, row)| self.favorite_drag.rows.item(PlaceRow::Shelf(ix), row)),
+                );
+            }
+            self.drop_in(SidebarSection::Favorites, &mut items, start);
+        }
+        let pins_end = items.len();
+        // After the favorites are drawn: whether the current folder is one of them is known.
+        if !this_pc_collapsed && !this_pc_hidden {
+            self.schedule_follow(current.as_ref(), &places, cx);
+        }
+        if this_pc_hidden {
+            // Hidden (#323): no row of the current folder to scroll to.
+            self.here_row.set(None);
+        } else {
+            if !items.is_empty() {
+                items.push(section_rule(section_id(SidebarSection::ThisPc).0));
+            }
+            items.push(
+                self.section_header(SidebarSection::ThisPc, this_pc_collapsed, Vec::new(), cx)
+                    .into_any_element(),
+            );
+            if !this_pc_collapsed {
+                let start = items.len();
+                self.render_this_pc(&places, current.as_deref(), network_hidden, &mut items, cx);
+                self.drop_in(SidebarSection::ThisPc, &mut items, start);
+            }
+        }
+        // Hidden (#387): no heading, rows or add button.
+        if !network_hidden {
+            self.render_network(
+                &places,
+                current.as_deref(),
+                network_collapsed,
+                &mut items,
+                cx,
+            );
+        }
+        // Under the favorites, rows move with them: a row more or less in the list moves them all.
+        if self.favorite_drag.rows.wanted() {
+            let after: Vec<AnyElement> = items.drain(pins_end..).collect();
+            items.extend(
+                after
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, row)| self.favorite_drag.rows.item(PlaceRow::After(ix), row)),
+            );
+        }
+        // The tiles and rows went under the Home row: a shadow there says so.
+        let scrolled = self.places_scroll.offset().y < px(-0.5);
+        let places = div()
+            .id("sidebar-places")
+            .flex()
+            .flex_col()
+            .gap(theme::s_2());
+        // The line between the places and the tabs dragged (now, or before): the places take
+        // at most that height, as far as the tabs' three rows leave room.
+        let split = (!horizontal).then(|| self.places_split(cx)).flatten();
+        let places_area = scrolling_over(
+            Some(self.places_glide.layer(self.places_scroll.clone())),
+            places,
+            items,
+            &self.places_scroll,
+            div()
+                .debug_selector(|| "sidebar-places-frame".to_owned())
+                // With tabs on top there is nothing below, so the places fill the sidebar.
+                .when(horizontal, gpui::Styled::flex_1)
+                .when(!horizontal, gpui::Styled::flex_initial)
+                // The dragged height is an upper limit: shorter places leave the line right under
+                // them (#453), and it goes back down as they grow. Style only, one layout pass.
+                .when_some(split, gpui::Styled::max_h)
+                // At least two rows stay visible, so it's clear this part scrolls too.
+                .min_h(theme::h_row_side() * 2.),
+        )
+        .relative()
+        .when(scrolled, |d| d.child(scroll_shadow()))
+        // A drag resting near the top or bottom scrolls the places.
+        .children(crate::explorer::edge_scroller(
+            self.places_scroll.clone(),
+            crate::explorer::ScrollAxis::Vertical,
+            cx,
+        ))
+        // The same scrollbar as the tab list's (#427), in the gutter beside the rows and only
+        // while the places don't fit.
+        .child(
+            crate::scrollbar::scrollbar(self.places_scroll.clone(), Rc::clone(&self.places_bar))
+                .right(px(2.) - theme::s_8()),
+        );
+        let keys_here = self.keys.focused.get();
+        let sidebar = div().id("sidebar");
+        // Where nothing under the pointer takes a drop in the sidebar, the drop policy says so.
+        let sidebar = crate::explorer::report_nothing(sidebar, DropTarget::SidebarSpace)
+            .a11y(gpui::Role::Tree, t!("a11y.sidebar"))
+            .key_context("Sidebar")
+            // Only while the keyboard is here (F6): a click in the sidebar leaves it in the list.
+            .when(keys_here, |d| d.track_focus(&self.focus))
+            .on_action(self.on_window(Workspace::sidebar_up))
+            .on_action(self.on_window(Workspace::sidebar_down))
+            .on_action(self.on_window(Workspace::sidebar_first))
+            .on_action(self.on_window(Workspace::sidebar_last))
+            .on_action(self.on_window(Workspace::sidebar_in))
+            .on_action(self.on_window(Workspace::sidebar_out))
+            .on_action(self.on_window(Workspace::sidebar_open))
+            .on_action(self.on_window(Workspace::sidebar_leave))
+            .relative()
+            .children(self.pin_out_watch(cx))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .pl(theme::s_12())
+            .pr(theme::s_8())
+            .pb(theme::s_8())
+            .gap(theme::s_2())
+            // A right click that no row, tab or heading takes (the space below the tabs, between
+            // rows, the Network and Tabs headings): shows hidden sections again (#323).
+            .on_mouse_down(
+                MouseButton::Right,
+                self.on_window(|this, e: &MouseDownEvent, _, cx| {
+                    let items = Workspace::sidebar_space_menu(cx);
+                    this.open_sidebar_menu(e.position, items, cx);
+                }),
+            )
+            .child(places_area);
+        if horizontal {
+            return sidebar;
+        }
+        let sidebar = sidebar.child(self.render_places_split(cx));
+        let layout = &self.props.tabs.layout;
+        // The tabs don't collapse: they are what's open (hiding the whole sidebar makes room).
+        // New tab is a button in the heading, so the row it took goes to the tabs (#301).
+        let header = div()
+            .debug_selector(|| "tabs-header".to_owned())
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            // Fixed, so the pin zone taking its place doesn't move the tabs; a row tall in every
+            // density, like the other headings.
+            .h(theme::h_row_side())
+            .child(super::tabmove::area_recorder(
+                layout,
+                super::tabmove::AreaPart::ListHead,
+            ))
+            .map(|d| match self.pin_drop_zone() {
+                // Dragging an unpinned tab: the heading turns into the pin zone.
+                Some(zone) => d.child(zone.flex_1().min_w_0()),
+                None => d
+                    // The saved workspace this window shows, muted after the heading (#269). The
+                    // line above is the split between the places and the tabs, so no rule here.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .child(section_label(
+                                "tabs-header",
+                                Icon::TabsSide,
+                                t!("sidebar.tabs"),
+                            ))
+                            .children(
+                                super::saved::workspace_label_of(
+                                    self.props.workspace_name.clone(),
+                                )
+                                .map(|label| label.pr(theme::s_8())),
+                            ),
+                    )
+                    .child(self.new_tab_button())
+                    .child(Workspace::workspaces_button(self.workspace.clone()))
+                    .child(tab_layout_button(false)),
+            });
+        let sidebar = sidebar.child(header);
+        let sidebar = {
+            let tabs = &self.props.tabs;
+            let active = tabs.rows.get(tabs.active).map(|t| t.id);
+            self.tabs_glide.target(active.as_ref());
+            let rows: Vec<AnyElement> = (0..tabs.rows.len())
+                .map(|ix| self.render_tab(ix, false, cx))
+                .collect();
+            let tab_count = rows.len();
+            self.reveal_tab(tabs.active);
+            sidebar.child(
+                scrolling_over(
+                    Some(self.tabs_glide.layer(self.tabs_scroll.clone())),
+                    div()
+                        .id("tab-list")
+                        .a11y(
+                            gpui::Role::TabList,
+                            super::saved::tabs_label_of(self.props.workspace_name.clone()),
+                        )
+                        .flex()
+                        .flex_col()
+                        .gap(theme::s_2())
+                        // Dropping in the gaps between tabs moves the tab to the end.
+                        .on_drop(self.on_window(Workspace::drop_tab_at_end)),
+                    rows,
+                    &self.tabs_scroll,
+                    // Keeps up to three tabs in view however short the window gets.
+                    div()
+                        .debug_selector(|| "sidebar-tabs-frame".to_owned())
+                        .flex_initial()
+                        .flex_shrink(TABS_GIVE_WAY)
+                        .min_h(Workspace::tab_list_min_height(tab_count)),
+                )
+                .relative()
+                // A drag resting near the top or bottom scrolls the tabs.
+                .children(crate::explorer::edge_scroller(
+                    self.tabs_scroll.clone(),
+                    crate::explorer::ScrollAxis::Vertical,
+                    cx,
+                ))
+                // The file list's scrollbar (#323), only while the tabs don't fit. It sits in the
+                // gutter between the tabs and the sidebar's edge, so it doesn't cover their close
+                // buttons.
+                .child(
+                    crate::scrollbar::scrollbar(
+                        self.tabs_scroll.clone(),
+                        Rc::clone(&self.tabs_bar),
+                    )
+                    .right(px(2.) - theme::s_8()),
+                ),
+            )
+        };
+        // Dropping in the empty space below the last tab moves it to the end.
+        sidebar.child(
+            div()
+                .id("tab-list-end")
+                .debug_selector(|| "tab-list-end".to_owned())
+                .relative()
+                .child(super::tabmove::area_recorder(
+                    &self.props.tabs.layout,
+                    super::tabmove::AreaPart::ListEnd,
+                ))
+                .flex_1()
+                .min_h(theme::s_32())
+                .on_drop(self.on_window(Workspace::drop_tab_at_end)),
+        )
+    }
+
+    /// The places' height set by dragging the line above the tabs: while dragged, else as saved.
+    /// `None`: the room is shared by itself.
+    fn places_split(&self, cx: &App) -> Option<Pixels> {
+        if let Some((_, _, height)) = self.places_divider {
+            return Some(height);
+        }
+        let saved = SettingsStore::global(cx).read(cx).settings.sidebar_split;
+        (saved > 0.).then(|| px(saved * theme::scale_pct() as f32 / 100.))
+    }
+
+    /// The line between the places and the tabs (vertical tabs): dragged, it sets how tall the
+    /// places are, as the pinned tabs' line in Firefox does; double-clicked, the room is shared
+    /// by itself again. Always a faint line, so it can be found; brighter under the mouse.
+    fn render_places_split(&self, cx: &mut Context<Self>) -> AnyElement {
+        // Easy to take hold of: the whole strip, not only the line drawn in it.
+        let hit = div().flex_none().h(px(9.)).flex().items_center();
+        let line = div()
+            .w_full()
+            .mx(theme::s_8())
+            .h(px(2.))
+            .rounded(theme::R_FULL)
+            .bg(theme::line());
+        Splitter::new("sidebar-split", gpui::CursorStyle::ResizeRow)
+            .round(true)
+            .dragging(self.places_divider.is_some())
+            .on_start(cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                let height = this.places_scroll.bounds().size.height;
+                this.places_divider = Some((e.position.y, height, height));
+                cx.notify();
+            }))
+            .on_double_click(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.places_divider = None;
+                SettingsStore::global(cx)
+                    .update(cx, |s, cx| s.update(|st| st.sidebar_split = 0., cx));
+                cx.notify();
+            }))
+            .on_drag(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                if let Some((from_y, from_h, _)) = this.places_divider {
+                    let height = (from_h + e.position.y - from_y).max(px(0.));
+                    this.places_divider = Some((from_y, from_h, height));
+                    cx.notify();
+                }
+            }))
+            .on_end(self.on_window(|this, _: &DragEnd, _, cx| this.finish_split_drag(cx)))
+            .render(hit, line)
+            .into_any_element()
+    }
+
+    /// "+" in the Tabs heading, beside the workspaces and layout buttons: Ctrl+T's "go to" (#301).
+    /// It used to be a row of its own above the tabs.
+    fn new_tab_button(&self) -> Stateful<Div> {
+        let tip = format!("{} (Ctrl+T)", t!("sidebar.new_tab"));
+        IconButton::new("new-tab", Icon::Plus, t!("sidebar.new_tab").into_owned())
+            .size(IconButtonSize::Compact)
+            .icon_color(theme::text_subtle())
+            .into_div()
+            .aria_keyshortcuts("Ctrl+T")
+            .on_click(self.on_window(|this, _: &ClickEvent, window, cx| {
+                this.open_palette(&super::OpenPalette, window, cx);
+            }))
+            .tooltip_below(tip)
+    }
+
+    /// Dual-pane tab: one row split in half, the active half tinted; clicking a half focuses that pane.
+    fn tab_halves(
+        &self,
+        ix: usize,
+        active_pane: Option<usize>,
+        titles: Vec<SharedString>,
+    ) -> Vec<AnyElement> {
+        titles
+            .into_iter()
+            .enumerate()
+            .map(|(pane, title)| {
+                div()
+                    .id(("tab-half", ix * 2 + pane))
+                    .flex_1()
+                    .min_w_0()
+                    .h(theme::h_ctl_sm())
+                    .px(theme::s_6())
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_6())
+                    .rounded(theme::r_4())
+                    .when(active_pane == Some(pane), |d| d.bg(theme::signal_wash()))
+                    .child(kind_icon(FileKind::Folder, theme::icon()))
+                    .child(div().min_w_0().truncate().child(title))
+                    .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.activate_pane(ix, pane, window, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    fn tab_pin_button(&self, ix: usize) -> IconButton {
+        IconButton::new(
+            ("tab-pin", ix),
+            Icon::Pin,
+            t!("sidebar.unpin_tab").into_owned(),
+        )
+        .size(IconButtonSize::Small)
+        .icon_color(theme::text_subtle())
+        .tooltip(crate::workspace::tooltip(
+            t!("sidebar.unpin_tab").to_string(),
+        ))
+        .on_click(self.on_window(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.toggle_pin(ix, cx);
+        }))
+    }
+
+    fn tab_close_button(&self, ix: usize) -> IconButton {
+        IconButton::new(("tab-close", ix), Icon::Close, t!("sidebar.close_tab").into_owned())
+            .size(IconButtonSize::Small)
+            .icon_color(theme::text_subtle())
+            // Every icon-only button says what it does, as the pin beside it does.
+            .tooltip(crate::workspace::tooltip(
+                t!("sidebar.close_tab").to_string(),
+            ))
+            .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.close_tab(ix, window, cx);
+            }))
+    }
+
+    /// One tab, in the sidebar's list or on the strip on top (tabs on top: the strip's style,
+    /// wider, joined to the paper at the bottom). `strip_close` says the strip shows its close
+    /// button (it is the active tab, or under the pointer).
     #[expect(
         clippy::too_many_lines,
         reason = "one tab's look, drag and menu together"
     )]
-    pub(super) fn render_tab(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let tab: &Tab = &self.tabs[ix];
-        let active = ix == self.active;
+    pub(super) fn render_tab(
+        &self,
+        ix: usize,
+        strip_close: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tabs = &self.props.tabs;
+        let Some(tab) = tabs.rows.get(ix) else {
+            return div().into_any_element();
+        };
+        let active = ix == tabs.active;
         let split = tab.is_split();
         let group = SharedString::from(format!("tab-{ix}"));
-        // Tabs showing Home, Settings or the Recycle Bin use that page's name.
-        let pages = self.pane_pages(tab);
-        let titles: Vec<SharedString> = tab
-            .panes
-            .iter()
-            .zip(&pages)
-            .map(|(p, page)| {
-                page.as_ref().map_or_else(
-                    || p.view.read(cx).tab_title(),
-                    |(title, _)| title.clone().into(),
-                )
-            })
-            .collect();
-        let close_button = Self::tab_close_button(ix, cx);
-        let horizontal = Self::horizontal_tabs(cx);
+        let titles = tab.titles.clone();
+        let close_button = self.tab_close_button(ix);
+        let horizontal = Workspace::horizontal_tabs(cx);
         // Tabs on top: the close button sits over the end of the tab and takes its room from the
         // title only where it shows (the active tab, the one under the pointer), so the other
         // titles keep it (#533). The title doesn't move, its end is cut sooner.
         let floating_close = horizontal && !tab.pinned;
-        let close_shown = floating_close && self.strip_close_shown(ix);
+        let close_shown = floating_close && strip_close;
         // Sidebar tabs follow the density like the other sidebar rows (#438); the top strip's
         // tabs fill its bar and keep their height.
         let row_h = if horizontal {
@@ -5750,8 +5853,11 @@ impl Workspace {
         } else {
             theme::h_row_side()
         };
+        // Keyed by the tab's identity rather than its place: GPUI keeps the hover and tooltip
+        // state per id, so a place-based id left a moved tab with the tooltip of the tab that
+        // used to sit there.
         let row = div()
-            .id(self.tab_row_id(ix))
+            .id(gpui::ElementId::from(("tab", tab.id)))
             .debug_selector(|| format!("tab-{ix}"))
             .group(group.clone())
             .h(if split {
@@ -5780,13 +5886,13 @@ impl Workspace {
             // The active tab shares the paper surface with the list.
             .when(active, |d| {
                 // Drawn by the tab once its highlight has travelled here (#605).
-                let glide = &self.sidebar.read(cx).tabs_glide;
+                let glide = &self.tabs_glide;
                 d.when(!glide.moving(), |d| d.child(here_layer()))
                     .child(glide.mark(here_look()))
                     .text_color(theme::text())
             })
             // Asked for again in the background (middle click): fades out from the accent color.
-            .when_some(self.tab_flash(ix), |d, serial| {
+            .when_some(tab.flash, |d, serial| {
                 d.child(
                     div()
                         .absolute()
@@ -5806,16 +5912,16 @@ impl Workspace {
             // Dragging another tab over this one reorders live (workspace/tabdrag.rs); dropping on the right half
             // of the content area opens it side by side. Files dropped on a tab go into its current folder (#32).
             .map(|d| {
-                let place = self.tab_drop_place(ix, cx);
+                let place = self.tab_drop_place(ix);
                 d.children(place.spring_bar(cx)).drop_target(place)
             })
             // A tab let go over the tabs: its slot takes it (`Self::tab_drag_shell`).
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
                 this.activate(ix, window, cx);
             }))
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                self.on_window(move |this, _: &MouseDownEvent, window, cx| {
                     // Pinned tabs don't close by accident; unpin first.
                     if !this.tabs.get(ix).is_some_and(|t| t.pinned) {
                         this.close_tab(ix, window, cx);
@@ -5824,7 +5930,7 @@ impl Workspace {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                self.on_window(move |this, e: &MouseDownEvent, _, cx| {
                     let items = this.tab_menu(ix, cx);
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
@@ -5836,13 +5942,13 @@ impl Workspace {
             .collect::<Vec<_>>()
             .join(" | ")
             .into();
-        let workspace = cx.entity().downgrade();
+        let workspace = self.workspace.clone();
         let row = row
             .a11y(gpui::Role::Tab, drag_title.clone())
             .aria_selected(active)
             // A tab's title is only the folder's name (cut off in a narrow tab): the full path is
             // on hover, in the sidebar and on the strip alike.
-            .when_some(Self::tip_of(tab, &pages, cx), |d, tip| {
+            .when_some(tab.tip.clone(), |d, tip| {
                 d.aria_description(tip.clone()).tooltip(crate::workspace::tooltip(tip))
             });
         let row = row.on_drag(
@@ -5863,17 +5969,12 @@ impl Workspace {
             },
         );
         let row = if split {
-            row.children(Self::tab_halves(
-                ix,
-                active.then_some(tab.active_pane),
-                titles,
-                cx,
-            ))
+            row.children(self.tab_halves(ix, active.then_some(tab.active_pane), titles))
         } else {
             let title = titles.into_iter().next().unwrap_or_default();
             // Home, Settings and Recycle Bin use their own page icon.
-            let icon = match pages.get(tab.active_pane).and_then(Option::as_ref) {
-                Some(&(_, icon)) => svg()
+            let icon = match tab.page {
+                Some(icon) => svg()
                     .path(icon.path())
                     .size(theme::icon())
                     .flex_none()
@@ -5892,7 +5993,7 @@ impl Workspace {
         };
         let row = if tab.pinned {
             // Pinned: a pin instead of the close button, always shown; clicking it unpins.
-            row.child(Self::tab_pin_button(ix, cx))
+            row.child(self.tab_pin_button(ix))
         } else if floating_close {
             row.child(
                 div()
@@ -5920,9 +6021,9 @@ impl Workspace {
                     .child(close_button),
             )
         };
-        let last_pinned = tab.pinned && self.tabs.get(ix + 1).is_none_or(|t| !t.pinned);
-        let shell = self.tab_drag_shell(ix, row, cx);
-        if last_pinned && !horizontal && ix + 1 < self.tabs.len() {
+        let last_pinned = tab.pinned && tabs.rows.get(ix + 1).is_none_or(|t| !t.pinned);
+        let shell = self.tab_drag_shell(ix, row);
+        if last_pinned && !horizontal && ix + 1 < tabs.rows.len() {
             // A hairline under the pinned group sets it apart from the other tabs.
             div()
                 .flex()
@@ -5940,6 +6041,53 @@ impl Workspace {
         } else {
             shell
         }
+    }
+
+    /// The full sidebar in its column. Just expanded, it slides out from behind where the column of
+    /// icons was (its right edge starting at the column's) while it fades in; it is in place and
+    /// takes clicks from the first frame.
+    fn render_full_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .children(self.render_brand_row(cx))
+            .children(self.render_home_button(cx))
+            .child(self.render_places_and_tabs(cx))
+            .child(self.render_sidebar_footer(cx));
+        self.expand_cue.slide(
+            body,
+            window,
+            crate::motion::ease_out_soft,
+            -Workspace::drawer_travel(),
+            0.,
+        )
+    }
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let collapsed = theme::sidebar_collapsed();
+        // The column takes its new width at once (see `Workspace::slide_sidebar`): only the full
+        // sidebar slides, so the panes are laid out once, at their new size.
+        let column = div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .when(collapsed, |d| d.child(self.render_rail(cx)))
+            .children(self.render_peek(cx))
+            .when(!collapsed, |d| {
+                d.child(self.render_full_sidebar(window, cx))
+            });
+        // A transition drawn in the sidebar (rows dropping in, a tab just opened to scroll to) is
+        // still playing.
+        if self.frame_wanted.take() {
+            window.request_animation_frame();
+        }
+        column
     }
 }
 

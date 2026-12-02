@@ -16,7 +16,7 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::sidebar::{SidebarAction, display_name};
+use super::sidebar::{Sidebar, SidebarAction, display_name};
 use super::{OpenPalette, ToggleSidebar, TooltipBelowExt as _, Workspace};
 
 /// The full sidebar opened over the collapsed one: whether it is open, the hover changes that
@@ -58,7 +58,7 @@ impl Peek {
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::drop_policy::{Role, Target as DropTarget};
-use crate::explorer::{DropPlace, TakesDrops as _, kind_icon};
+use crate::explorer::{DropPlace, Explorer, TakesDrops as _, kind_icon};
 use crate::settings::{SettingsStore, SidebarSection};
 use crate::shell::PlaceKind;
 use crate::theme;
@@ -178,8 +178,8 @@ impl Workspace {
         f32::from(theme::sidebar_full_width() - theme::rail_w())
     }
 
-    /// The button that collapses or expands the sidebar.
-    pub(super) fn sidebar_toggle(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The button that collapses or expands the sidebar of window `ws`.
+    pub(super) fn sidebar_toggle(ws: gpui::WeakEntity<Self>) -> gpui::Stateful<gpui::Div> {
         let label = if theme::sidebar_collapsed() {
             t!("sidebar.expand")
         } else {
@@ -202,515 +202,11 @@ impl Workspace {
             .child(icon(Icon::Sidebar, false))
             // Below the button like Back and Forward beside it, not at the mouse (#246).
             .tooltip_below(format!("{label} (Ctrl+B)"))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.toggle_sidebar(&ToggleSidebar, window, cx);
-            }))
-    }
-
-    /// The collapsed sidebar.
-    pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let horizontal = Self::horizontal_tabs(cx);
-        let home_open = self.home_open();
-        let settings_open = self.settings_open();
-        let peek = SettingsStore::global(cx).read(cx).settings.sidebar_peek;
-        // Hidden sections (#323) leave the rail as they leave the full sidebar.
-        let hidden = |section| super::sidebar::section_hidden(section, cx);
-        let (home_hidden, this_pc_hidden) =
-            (hidden(SidebarSection::Home), hidden(SidebarSection::ThisPc));
-        let mut places = self.rail_tiles(cx);
-        if !places.is_empty() {
-            places.push(divider());
-        }
-        places.extend(self.rail_pins(cx));
-        let drives = if this_pc_hidden {
-            Vec::new()
-        } else {
-            self.rail_drives(cx)
-        };
-        if !drives.is_empty() {
-            places.push(divider());
-            places.extend(drives);
-        }
-        let tabs: Vec<AnyElement> = if horizontal {
-            Vec::new()
-        } else {
-            (0..self.tabs.len())
-                .map(|ix| self.rail_tab(ix, cx))
-                .collect()
-        };
-        let menu = vec![(
-            if peek {
-                t!("sidebar.peek_off")
-            } else {
-                t!("sidebar.peek_on")
-            }
-            .into_owned()
-            .into(),
-            SidebarAction::SetSidebarPeek(!peek),
-        )];
-        div()
-            .id("sidebar-rail")
-            .debug_selector(|| "sidebar-rail".to_owned())
-            .a11y(gpui::Role::Navigation, t!("a11y.sidebar"))
-            .w(theme::rail_w())
-            .h_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(theme::s_2())
-            // The last button's bottom lines up with the paper's.
-            .pb(theme::paper_gap())
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.rail_hovered(*hovered, cx)))
-            // The rest starts over with every move; a press is a pick, not a rest.
-            .on_mouse_move(cx.listener(|this, _: &gpui::MouseMoveEvent, _, cx| {
-                this.rail_hovered(true, cx);
-            }))
-            // Heard before the button under the pointer takes the press.
-            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.sidebar.update(cx, |s, _| s.peek.bump());
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                    this.open_sidebar_menu(e.position, menu.clone(), cx);
-                }),
-            )
-            // The toggle sits where the title row is.
-            .child(
-                div()
-                    .h(theme::h_bar())
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .child(Self::sidebar_toggle(cx)),
-            )
-            // Back and forward, which the full sidebar has in its title row.
-            .child(self.rail_nav(cx))
-            .when(!home_hidden, |d| d.child(Self::rail_home(home_open, cx)))
-            // Places and tabs each scroll on their own when the window is short, like the full
-            // sidebar.
-            .child(super::sidebar::scrolling(
-                div()
-                    .id("rail-places")
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(theme::s_2()),
-                places,
-                &self.sidebar.read(cx).rail_places_scroll,
-                div().w_full().flex_initial().min_h(buttons_h(2.)),
-            ))
-            .when(!horizontal, |d| {
-                let scroll = self.sidebar.read(cx).rail_tabs_scroll.clone();
-                d.children(Self::rail_tab_list(tabs, &scroll, cx))
+            .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let _ = ws.update(cx, |this, cx| {
+                    this.toggle_sidebar(&ToggleSidebar, window, cx);
+                });
             })
-            .child(div().flex_1().min_h(theme::s_8()))
-            .child(Self::rail_settings(settings_open, cx))
-    }
-
-    /// Home: open (Ctrl: in a new tab); while it is shown it stays, closing no tab (#581).
-    fn rail_home(home_open: bool, cx: &mut Context<Self>) -> AnyElement {
-        rail_button(
-            "rail-home",
-            icon(Icon::KfHome, home_open),
-            &t!("home.title"),
-            home_open,
-        )
-        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-            this.open_home(e.modifiers().control, window, cx);
-        }))
-        .on_mouse_down(
-            MouseButton::Middle,
-            cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                this.open_page_in_background(super::pages::PageKind::Home, window, cx);
-            }),
-        )
-        .into_any_element()
-    }
-
-    /// Settings, with a dot for a new version where the full sidebar shows "Update available".
-    fn rail_settings(settings_open: bool, cx: &mut Context<Self>) -> AnyElement {
-        rail_button(
-            "rail-settings",
-            icon(Icon::Settings, settings_open),
-            &t!("settings.title"),
-            settings_open,
-        )
-        .children(update_dot(cx))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            if settings_open {
-                this.close_settings(&super::settings_panel::CloseSettings, window, cx);
-            } else {
-                this.open_settings(&super::settings_panel::OpenSettings, window, cx);
-            }
-        }))
-        .on_mouse_down(
-            MouseButton::Middle,
-            cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                this.open_page_in_background(super::pages::PageKind::Settings, window, cx);
-            }),
-        )
-        .into_any_element()
-    }
-
-    /// The vertical tabs (scrolling on their own) and the New tab button.
-    fn rail_tab_list(
-        tabs: Vec<AnyElement>,
-        scroll: &gpui::ScrollHandle,
-        cx: &mut Context<Self>,
-    ) -> [AnyElement; 3] {
-        // Up to two tabs stay in view however short the window gets; one tab keeps only its own
-        // height, leaving the rest to the places above.
-        let keep = tabs.len().clamp(1, 2) as f32;
-        [
-            divider(),
-            super::sidebar::scrolling(
-                div()
-                    .id("rail-tabs")
-                    .a11y(gpui::Role::TabList, t!("sidebar.tabs"))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(theme::s_2()),
-                tabs,
-                scroll,
-                div()
-                    .w_full()
-                    .flex_initial()
-                    .flex_shrink(super::sidebar::TABS_GIVE_WAY)
-                    .min_h(buttons_h(keep)),
-            )
-            .into_any_element(),
-            rail_button(
-                "rail-new-tab",
-                icon(Icon::Plus, false),
-                &t!("sidebar.new_tab"),
-                false,
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.open_palette(&OpenPalette, window, cx);
-            }))
-            .into_any_element(),
-        ]
-    }
-
-    /// The quick access folders, the current one lit. Those the full sidebar draws as tiles go
-    /// with Favorites when it is hidden (#323, #463); hiding Home leaves them.
-    fn rail_tiles(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let current = self.rail_here(cx);
-        let list_hidden = super::sidebar::section_hidden(SidebarSection::Favorites, cx);
-        let favorites = if list_hidden {
-            Vec::new()
-        } else {
-            self.favorites(cx)
-        };
-        favorites
-            .into_iter()
-            .enumerate()
-            .map(|(ix, (path, label, kf_icon))| {
-                let here = current.as_deref() == Some(path.as_path());
-                let tint = crate::assets::tinted(
-                    kf_icon,
-                    theme::icon(),
-                    if here {
-                        theme::signal()
-                    } else {
-                        theme::text_muted()
-                    },
-                );
-                Self::rail_folder(
-                    ("rail-tile", ix),
-                    tint.into_any_element(),
-                    &label,
-                    path,
-                    here,
-                    cx,
-                )
-            })
-            .collect()
-    }
-
-    /// The folder the rail marks: none while a page covers the active tab (#98).
-    fn rail_here(&self, cx: &App) -> Option<PathBuf> {
-        if self.page_shown() {
-            return None;
-        }
-        self.active_view()
-            .read(cx)
-            .display_path()
-            .map(Path::to_path_buf)
-    }
-
-    /// A button that opens a folder here (middle click: in a new tab). Files dropped on it go
-    /// into the folder, and a drag resting on it opens it, as the drop policy says.
-    fn rail_folder(
-        id: impl Into<ElementId>,
-        icon_el: AnyElement,
-        label: &str,
-        path: PathBuf,
-        here: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let place = DropPlace::folder(path.as_path(), Role::Rail, Self::current_tab_target(cx))
-            .key(format!("rail:{}", path.display()));
-        let (open, background) = (path.clone(), path);
-        rail_button(id, icon_el, label, here)
-            .children(place.spring_bar(cx))
-            .drop_target(place)
-            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                this.open_clicked(open.clone(), e.modifiers(), window, cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    this.open_middle_clicked(background.clone(), e.modifiers, window, cx);
-                }),
-            )
-            .into_any_element()
-    }
-
-    /// The pinned list: pinned folders, then the Recycle Bin (when pinned) and the Shelf. With
-    /// Favorites hidden (#323) only the Shelf stays, as in the full sidebar, unless it is hidden
-    /// too.
-    fn rail_pins(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        // Named first, with the settings borrowed rather than the names copied on every frame:
-        // drawing the buttons needs `cx` to itself.
-        let hidden_shelf = SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .is_hidden(SidebarSection::Shelf);
-        let (pinned, recycle_pinned): (Vec<(PathBuf, String)>, bool) = {
-            let settings = &SettingsStore::global(cx).read(cx).settings;
-            if settings.is_hidden(SidebarSection::Favorites) {
-                (Vec::new(), false)
-            } else {
-                // A favorite's own name (#259) shows here too.
-                let named = settings
-                    .pinned
-                    .iter()
-                    .map(|path| {
-                        let label = settings
-                            .favorite_names
-                            .get(&crate::place_names::key(path))
-                            .cloned()
-                            .unwrap_or_else(|| display_name(path));
-                        (path.clone(), label)
-                    })
-                    .collect();
-                (named, settings.recycle_pinned)
-            }
-        };
-        let current = self.rail_here(cx);
-        let mut out = Vec::new();
-        for (ix, (path, label)) in pinned.into_iter().enumerate() {
-            let here = current.as_deref() == Some(path.as_path());
-            out.push(Self::rail_folder(
-                ("rail-pin", ix),
-                kind_icon(FileKind::Folder, theme::icon()),
-                &label,
-                path,
-                here,
-                cx,
-            ));
-        }
-        if recycle_pinned {
-            let open = self.recycle_open();
-            out.push(
-                rail_button(
-                    "rail-recycle",
-                    icon(Icon::Trash, open),
-                    &t!("recycle.title"),
-                    open,
-                )
-                // Files dropped on it are recycled (Shift: deleted permanently).
-                .drop_target(DropPlace::new(
-                    DropTarget::RecycleBin,
-                    Self::current_tab_target(cx),
-                ))
-                .on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
-                    this.open_recycle(e.modifiers().control, window, cx);
-                }))
-                .on_mouse_down(
-                    MouseButton::Middle,
-                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                        this.open_page_in_background(super::pages::PageKind::Recycle, window, cx);
-                    }),
-                )
-                .into_any_element(),
-            );
-        }
-        if !hidden_shelf {
-            out.push(Self::rail_shelf(cx));
-        }
-        out
-    }
-
-    /// The Shelf: files dropped on it join the shelf; a click opens the full sidebar with the
-    /// shelf's items, which need its width.
-    fn rail_shelf(cx: &mut Context<Self>) -> AnyElement {
-        let held = crate::shelf::ShelfStore::global(cx).read(cx).shelf().len();
-        rail_button(
-            "rail-shelf",
-            icon(Icon::Shelf, false),
-            &t!("shelf.title"),
-            false,
-        )
-        .when(held > 0, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top(px(2.))
-                    .right(px(1.))
-                    .min_w(crate::theme::scaled_px(14.))
-                    .h(crate::theme::scaled_px(14.))
-                    .px(crate::theme::scaled_px(3.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(theme::R_FULL)
-                    .bg(theme::wash_strong())
-                    .text_size(theme::fs_11())
-                    .text_color(theme::text_muted())
-                    .child(arke_core::format::format_count(held)),
-            )
-        })
-        // Files dropped on it join the shelf.
-        .drop_target(Self::shelf_drop_place("rail-shelf", cx.entity().downgrade()))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-            if !this.sidebar.read(cx).shelf_open {
-                this.toggle_shelf(cx);
-            }
-            this.sidebar.update(cx, |s, _| s.peek.bump());
-            this.sidebar.update(cx, |s, _| s.peek.open = true);
-            cx.notify();
-        }))
-        .into_any_element()
-    }
-
-    /// The drives, local and network, as their letters.
-    fn rail_drives(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let current = self.rail_here(cx);
-        // Named first, with the places and the names borrowed rather than copied on every frame:
-        // drawing the buttons needs `cx` to itself.
-        let drives: Vec<(PathBuf, String)> = {
-            let names = &SettingsStore::global(cx).read(cx).settings.place_names;
-            self.active_view()
-                .read(cx)
-                .places
-                .iter()
-                .filter(|p| matches!(p.kind, PlaceKind::Drive { .. }))
-                .map(|place| {
-                    let label = crate::place_names::place_label(names, place);
-                    (place.path.clone(), label)
-                })
-                .collect()
-        };
-        drives
-            .into_iter()
-            .enumerate()
-            .map(|(ix, (path, label))| {
-                let here = current.as_deref() == Some(path.as_path());
-                let letter = div()
-                    .text_size(theme::fs_12())
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(if here {
-                        theme::text()
-                    } else {
-                        theme::text_muted()
-                    })
-                    .child(drive_letter(&path))
-                    .into_any_element();
-                Self::rail_folder(("rail-drive", ix), letter, &label, path, here, cx)
-            })
-            .collect()
-    }
-
-    /// Back and forward for the active tab, dimmed when there is nowhere to go.
-    fn rail_nav(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        use crate::explorer::{GoBack, GoForward};
-        let (can_back, can_forward, _) = self.active_view().read(cx).nav_state();
-        let button = |id: &'static str, glyph: Icon, label: String, enabled: bool| {
-            div()
-                .id(id)
-                .a11y_button(label.clone())
-                .a11y_disabled(!enabled)
-                .size(px(BUTTON))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme::r_8())
-                .when(enabled, |d| {
-                    d.cursor_pointer().hover(|s| s.bg(theme::wash()))
-                })
-                .child(
-                    svg()
-                        .path(glyph.path())
-                        .size(theme::icon())
-                        .text_color(if enabled {
-                            theme::text_muted()
-                        } else {
-                            theme::text_disabled()
-                        }),
-                )
-                .tooltip(crate::workspace::tooltip(label))
-        };
-        let view = self.active_view().clone();
-        let forward_view = view.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme::s_2())
-            .child(
-                button(
-                    "rail-back",
-                    Icon::ArrowLeft,
-                    self.nav_tip(true, cx),
-                    can_back,
-                )
-                .on_click(move |_, window, cx| {
-                    view.update(cx, |e, cx| e.go_back(&GoBack, window, cx));
-                })
-                .on_mouse_down(MouseButton::Right, Self::history_menu_listener(true, cx)),
-            )
-            .child(
-                button(
-                    "rail-forward",
-                    Icon::ArrowRight,
-                    self.nav_tip(false, cx),
-                    can_forward,
-                )
-                .on_click(move |_, window, cx| {
-                    forward_view.update(cx, |e, cx| e.go_forward(&GoForward, window, cx));
-                })
-                .on_mouse_down(MouseButton::Right, Self::history_menu_listener(false, cx)),
-            )
-    }
-
-    /// One vertical tab in the rail: its folder or page icon, its name on hover.
-    fn rail_tab(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let tab = &self.tabs[ix];
-        let active = ix == self.active;
-        let (title, icon_el) = match self.page_title(tab.view().entity_id()) {
-            Some((title, page_icon)) => (title, icon(page_icon, active)),
-            None => (
-                tab.view().read(cx).tab_title().to_string(),
-                kind_icon(FileKind::Folder, theme::icon()),
-            ),
-        };
-        rail_button(("rail-tab", ix), icon_el, &title, active)
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.activate(ix, window, cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    // Pinned tabs don't close by accident, as in the full sidebar.
-                    if !this.tabs.get(ix).is_some_and(|t| t.pinned) {
-                        this.close_tab(ix, window, cx);
-                    }
-                }),
-            )
-            .into_any_element()
     }
 
     /// The pointer entered, moved over or left the column: open the full sidebar over the content
@@ -794,6 +290,630 @@ impl Workspace {
         });
     }
 
+    /// Right click on the column: turn opening on hover on or off.
+    pub(super) fn set_sidebar_peek(on: bool, cx: &mut App) {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.sidebar_peek = on, cx));
+    }
+}
+
+/// The column of icons, the full sidebar opened over it, and the title row of the full sidebar:
+/// drawn by the sidebar, what they do to the window going through [`Sidebar::on_window`].
+impl Sidebar {
+    /// Vertical tabs: the sidebar top row has the Arke mark, then back, forward and refresh for the
+    /// active pane (like Arc); the rest is window drag area. The mark sits on the sidebar's icon
+    /// column; no name, since the taskbar and Alt+Tab already show it.
+    pub(super) fn render_brand_row(&self, cx: &App) -> Option<gpui::Div> {
+        use crate::explorer::{GoBack, GoForward, Refresh, ghost_button, ghost_button_signal};
+        let view = self.props.view.clone()?;
+        let (can_back, can_forward, can_refresh) = view.read(cx).nav_state();
+        // With animations off, a refresh that just landed tints the button instead (#612).
+        let refreshed = view.read(cx).refresh_tinted();
+        let nav = move |run: fn(&mut Explorer, &mut Window, &mut Context<Explorer>)| {
+            let view = view.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                view.update(cx, |e, cx| run(e, window, cx));
+            }
+        };
+        let props = &self.props;
+        let (back_tip, forward_tip) = props.nav_tips.clone();
+        Some(
+            div()
+                .w(theme::sidebar_full_width())
+                .h(theme::h_bar())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(theme::s_2())
+                // Same left edge as the sidebar items below.
+                .pl(theme::s_12())
+                .child(crate::brand::sidebar_mark())
+                .child(
+                    if props.settings_open
+                        || props.whats_new_open
+                        || ((props.recycle_open || props.home_open) && !can_back)
+                    {
+                        // With Settings open, or a page with nothing before it, back closes the
+                        // page and shows the folder under it. Home and the Recycle Bin with a
+                        // history before them step through it like any other location.
+                        ghost_button(
+                            "back",
+                            Icon::ArrowLeft,
+                            true,
+                            t!("nav.back"),
+                            self.on_window(|this, _: &ClickEvent, window, cx| {
+                                this.close_settings(
+                                    &super::settings_panel::CloseSettings,
+                                    window,
+                                    cx,
+                                );
+                                this.close_recycle(window, cx);
+                                this.close_home(window, cx);
+                                this.close_whats_new(window, cx);
+                            }),
+                        )
+                        .into_any_element()
+                    } else {
+                        // Hovering here during a drag goes back after a countdown, an escape hatch
+                        // for a wrong spring-open.
+                        div()
+                            .on_mouse_down(MouseButton::Right, self.history_menu(true))
+                            .child(crate::spring::back_target(
+                                "sidebar",
+                                crate::spring::Target::Workspace(self.workspace.clone()),
+                                can_back,
+                                ghost_button(
+                                    "back",
+                                    Icon::ArrowLeft,
+                                    can_back,
+                                    back_tip,
+                                    nav(|e, w, cx| e.go_back(&GoBack, w, cx)),
+                                ),
+                                cx,
+                            ))
+                            .into_any_element()
+                    },
+                )
+                .child(
+                    div()
+                        .on_mouse_down(MouseButton::Right, self.history_menu(false))
+                        .child(ghost_button(
+                            "forward",
+                            Icon::ArrowRight,
+                            can_forward,
+                            forward_tip,
+                            nav(|e, w, cx| e.go_forward(&GoForward, w, cx)),
+                        )),
+                )
+                .child(ghost_button_signal(
+                    "refresh",
+                    Icon::Refresh,
+                    refreshed,
+                    can_refresh,
+                    t!("nav.refresh"),
+                    nav(|e, w, cx| e.refresh(&Refresh, w, cx)),
+                ))
+                .child(
+                    super::drag_area_of("brand", self.workspace.clone())
+                        .h_full()
+                        .flex_1()
+                        .min_w_0(),
+                )
+                .child(
+                    div()
+                        .pr(theme::s_8())
+                        .child(Workspace::sidebar_toggle(self.workspace.clone())),
+                ),
+        )
+    }
+
+    /// Right click on a back or forward button outside the panes: lists the active pane's
+    /// folders.
+    fn history_menu(
+        &self,
+        back: bool,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        self.on_window(move |this, e: &MouseDownEvent, _, cx| {
+            let view = this.active_view().clone();
+            this.open_history_menu(&view, back, e.position, cx);
+        })
+    }
+
+    /// The collapsed sidebar.
+    pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let horizontal = Workspace::horizontal_tabs(cx);
+        let home_open = self.props.home_open;
+        let settings_open = self.props.settings_open;
+        let peek = SettingsStore::global(cx).read(cx).settings.sidebar_peek;
+        // Hidden sections (#323) leave the rail as they leave the full sidebar.
+        let hidden = |section| super::sidebar::section_hidden(section, cx);
+        let (home_hidden, this_pc_hidden) =
+            (hidden(SidebarSection::Home), hidden(SidebarSection::ThisPc));
+        let mut places = self.rail_tiles(cx);
+        if !places.is_empty() {
+            places.push(divider());
+        }
+        places.extend(self.rail_pins(cx));
+        let drives = if this_pc_hidden {
+            Vec::new()
+        } else {
+            self.rail_drives(cx)
+        };
+        if !drives.is_empty() {
+            places.push(divider());
+            places.extend(drives);
+        }
+        let tabs: Vec<AnyElement> = if horizontal {
+            Vec::new()
+        } else {
+            (0..self.props.tabs.rows.len())
+                .map(|ix| self.rail_tab(ix))
+                .collect()
+        };
+        let menu = vec![(
+            if peek {
+                t!("sidebar.peek_off")
+            } else {
+                t!("sidebar.peek_on")
+            }
+            .into_owned()
+            .into(),
+            SidebarAction::SetSidebarPeek(!peek),
+        )];
+        div()
+            .id("sidebar-rail")
+            .debug_selector(|| "sidebar-rail".to_owned())
+            .a11y(gpui::Role::Navigation, t!("a11y.sidebar"))
+            .w(theme::rail_w())
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(theme::s_2())
+            // The last button's bottom lines up with the paper's.
+            .pb(theme::paper_gap())
+            .on_hover(self.on_window(|this, hovered: &bool, _, cx| {
+                this.rail_hovered(*hovered, cx);
+            }))
+            // The rest starts over with every move; a press is a pick, not a rest.
+            .on_mouse_move(self.on_window(|this, _: &gpui::MouseMoveEvent, _, cx| {
+                this.rail_hovered(true, cx);
+            }))
+            // Heard before the button under the pointer takes the press.
+            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, _| {
+                this.peek.bump();
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                self.on_window(move |this, e: &MouseDownEvent, _, cx| {
+                    this.open_sidebar_menu(e.position, menu.clone(), cx);
+                }),
+            )
+            // The toggle sits where the title row is.
+            .child(
+                div()
+                    .h(theme::h_bar())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(Workspace::sidebar_toggle(self.workspace.clone())),
+            )
+            // Back and forward, which the full sidebar has in its title row.
+            .children(self.rail_nav(cx))
+            .when(!home_hidden, |d| d.child(self.rail_home(home_open)))
+            // Places and tabs each scroll on their own when the window is short, like the full
+            // sidebar.
+            .child(super::sidebar::scrolling(
+                div()
+                    .id("rail-places")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(theme::s_2()),
+                places,
+                &self.rail_places_scroll,
+                div().w_full().flex_initial().min_h(buttons_h(2.)),
+            ))
+            .when(!horizontal, |d| {
+                d.children(self.rail_tab_list(tabs, &self.rail_tabs_scroll))
+            })
+            .child(div().flex_1().min_h(theme::s_8()))
+            .child(self.rail_settings(settings_open, cx))
+    }
+
+    /// Home: open (Ctrl: in a new tab); while it is shown it stays, closing no tab (#581).
+    fn rail_home(&self, home_open: bool) -> AnyElement {
+        rail_button(
+            "rail-home",
+            icon(Icon::KfHome, home_open),
+            &t!("home.title"),
+            home_open,
+        )
+        .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
+            this.open_home(e.modifiers().control, window, cx);
+        }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            self.on_window(|this, _: &MouseDownEvent, window, cx| {
+                this.open_page_in_background(super::pages::PageKind::Home, window, cx);
+            }),
+        )
+        .into_any_element()
+    }
+
+    /// Settings, with a dot for a new version where the full sidebar shows "Update available".
+    fn rail_settings(&self, settings_open: bool, cx: &App) -> AnyElement {
+        rail_button(
+            "rail-settings",
+            icon(Icon::Settings, settings_open),
+            &t!("settings.title"),
+            settings_open,
+        )
+        .children(update_dot(cx))
+        .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+            if settings_open {
+                this.close_settings(&super::settings_panel::CloseSettings, window, cx);
+            } else {
+                this.open_settings(&super::settings_panel::OpenSettings, window, cx);
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Middle,
+            self.on_window(|this, _: &MouseDownEvent, window, cx| {
+                this.open_page_in_background(super::pages::PageKind::Settings, window, cx);
+            }),
+        )
+        .into_any_element()
+    }
+
+    /// The vertical tabs (scrolling on their own) and the New tab button.
+    fn rail_tab_list(&self, tabs: Vec<AnyElement>, scroll: &gpui::ScrollHandle) -> [AnyElement; 3] {
+        // Up to two tabs stay in view however short the window gets; one tab keeps only its own
+        // height, leaving the rest to the places above.
+        let keep = tabs.len().clamp(1, 2) as f32;
+        [
+            divider(),
+            super::sidebar::scrolling(
+                div()
+                    .id("rail-tabs")
+                    .a11y(gpui::Role::TabList, t!("sidebar.tabs"))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(theme::s_2()),
+                tabs,
+                scroll,
+                div()
+                    .w_full()
+                    .flex_initial()
+                    .flex_shrink(super::sidebar::TABS_GIVE_WAY)
+                    .min_h(buttons_h(keep)),
+            )
+            .into_any_element(),
+            rail_button(
+                "rail-new-tab",
+                icon(Icon::Plus, false),
+                &t!("sidebar.new_tab"),
+                false,
+            )
+            .on_click(self.on_window(|this, _: &ClickEvent, window, cx| {
+                this.open_palette(&OpenPalette, window, cx);
+            }))
+            .into_any_element(),
+        ]
+    }
+
+    /// The quick access folders, the current one lit. Those the full sidebar draws as tiles go
+    /// with Favorites when it is hidden (#323, #463); hiding Home leaves them.
+    fn rail_tiles(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let current = self.here(cx);
+        let list_hidden = super::sidebar::section_hidden(SidebarSection::Favorites, cx);
+        let favorites = if list_hidden {
+            Vec::new()
+        } else {
+            self.favorites(cx)
+        };
+        favorites
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (path, label, kf_icon))| {
+                let here = current.as_deref() == Some(path.as_path());
+                let tint = crate::assets::tinted(
+                    kf_icon,
+                    theme::icon(),
+                    if here {
+                        theme::signal()
+                    } else {
+                        theme::text_muted()
+                    },
+                );
+                self.rail_folder(
+                    ("rail-tile", ix),
+                    tint.into_any_element(),
+                    &label,
+                    path,
+                    here,
+                    cx,
+                )
+            })
+            .collect()
+    }
+
+    /// A button that opens a folder here (middle click: in a new tab). Files dropped on it go
+    /// into the folder, and a drag resting on it opens it, as the drop policy says.
+    fn rail_folder(
+        &self,
+        id: impl Into<ElementId>,
+        icon_el: AnyElement,
+        label: &str,
+        path: PathBuf,
+        here: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let place = DropPlace::folder(
+            path.as_path(),
+            Role::Rail,
+            Workspace::tab_target(&self.workspace),
+        )
+        .key(format!("rail:{}", path.display()));
+        let (open, background) = (path.clone(), path);
+        rail_button(id, icon_el, label, here)
+            .children(place.spring_bar(cx))
+            .drop_target(place)
+            .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
+                this.open_clicked(open.clone(), e.modifiers(), window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                self.on_window(move |this, e: &MouseDownEvent, window, cx| {
+                    this.open_middle_clicked(background.clone(), e.modifiers, window, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// The pinned list: pinned folders, then the Recycle Bin (when pinned) and the Shelf. With
+    /// Favorites hidden (#323) only the Shelf stays, as in the full sidebar, unless it is hidden
+    /// too.
+    fn rail_pins(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        // Named first, with the settings borrowed rather than the names copied on every frame:
+        // drawing the buttons needs `cx` to itself.
+        let hidden_shelf = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .is_hidden(SidebarSection::Shelf);
+        let (pinned, recycle_pinned): (Vec<(PathBuf, String)>, bool) = {
+            let settings = &SettingsStore::global(cx).read(cx).settings;
+            if settings.is_hidden(SidebarSection::Favorites) {
+                (Vec::new(), false)
+            } else {
+                // A favorite's own name (#259) shows here too.
+                let named = settings
+                    .pinned
+                    .iter()
+                    .map(|path| {
+                        let label = settings
+                            .favorite_names
+                            .get(&crate::place_names::key(path))
+                            .cloned()
+                            .unwrap_or_else(|| display_name(path));
+                        (path.clone(), label)
+                    })
+                    .collect();
+                (named, settings.recycle_pinned)
+            }
+        };
+        let current = self.here(cx);
+        let mut out = Vec::new();
+        for (ix, (path, label)) in pinned.into_iter().enumerate() {
+            let here = current.as_deref() == Some(path.as_path());
+            out.push(self.rail_folder(
+                ("rail-pin", ix),
+                kind_icon(FileKind::Folder, theme::icon()),
+                &label,
+                path,
+                here,
+                cx,
+            ));
+        }
+        if recycle_pinned {
+            let open = self.props.recycle_open;
+            out.push(
+                rail_button(
+                    "rail-recycle",
+                    icon(Icon::Trash, open),
+                    &t!("recycle.title"),
+                    open,
+                )
+                // Files dropped on it are recycled (Shift: deleted permanently).
+                .drop_target(DropPlace::new(
+                    DropTarget::RecycleBin,
+                    Workspace::tab_target(&self.workspace),
+                ))
+                .on_click(self.on_window(|this, e: &ClickEvent, window, cx| {
+                    this.open_recycle(e.modifiers().control, window, cx);
+                }))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    self.on_window(|this, _: &MouseDownEvent, window, cx| {
+                        this.open_page_in_background(super::pages::PageKind::Recycle, window, cx);
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+        if !hidden_shelf {
+            out.push(self.rail_shelf(cx));
+        }
+        out
+    }
+
+    /// The Shelf: files dropped on it join the shelf; a click opens the full sidebar with the
+    /// shelf's items, which need its width.
+    fn rail_shelf(&self, cx: &App) -> AnyElement {
+        let held = crate::shelf::ShelfStore::global(cx).read(cx).shelf().len();
+        rail_button(
+            "rail-shelf",
+            icon(Icon::Shelf, false),
+            &t!("shelf.title"),
+            false,
+        )
+        .when(held > 0, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .right(px(1.))
+                    .min_w(crate::theme::scaled_px(14.))
+                    .h(crate::theme::scaled_px(14.))
+                    .px(crate::theme::scaled_px(3.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme::R_FULL)
+                    .bg(theme::wash_strong())
+                    .text_size(theme::fs_11())
+                    .text_color(theme::text_muted())
+                    .child(arke_core::format::format_count(held)),
+            )
+        })
+        // Files dropped on it join the shelf.
+        .drop_target(Workspace::shelf_drop_place(
+            "rail-shelf",
+            self.workspace.clone(),
+        ))
+        .on_click(self.on_window(|this, _: &ClickEvent, _, cx| {
+            if !this.sidebar.read(cx).shelf_open {
+                this.toggle_shelf(cx);
+            }
+            this.sidebar.update(cx, |s, _| s.peek.bump());
+            this.sidebar.update(cx, |s, _| s.peek.open = true);
+            cx.notify();
+        }))
+        .into_any_element()
+    }
+
+    /// The drives, local and network, as their letters.
+    fn rail_drives(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let current = self.here(cx);
+        let Some(view) = self.props.view.clone() else {
+            return Vec::new();
+        };
+        // Named first, with the places and the names borrowed rather than copied on every frame:
+        // drawing the buttons needs `cx` to itself.
+        let drives: Vec<(PathBuf, String)> = {
+            let names = &SettingsStore::global(cx).read(cx).settings.place_names;
+            view.read(cx)
+                .places
+                .iter()
+                .filter(|p| matches!(p.kind, PlaceKind::Drive { .. }))
+                .map(|place| {
+                    let label = crate::place_names::place_label(names, place);
+                    (place.path.clone(), label)
+                })
+                .collect()
+        };
+        drives
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (path, label))| {
+                let here = current.as_deref() == Some(path.as_path());
+                let letter = div()
+                    .text_size(theme::fs_12())
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(if here {
+                        theme::text()
+                    } else {
+                        theme::text_muted()
+                    })
+                    .child(drive_letter(&path))
+                    .into_any_element();
+                self.rail_folder(("rail-drive", ix), letter, &label, path, here, cx)
+            })
+            .collect()
+    }
+
+    /// Back and forward for the active tab, dimmed when there is nowhere to go.
+    fn rail_nav(&self, cx: &App) -> Option<gpui::Div> {
+        use crate::explorer::{GoBack, GoForward};
+        let view = self.props.view.clone()?;
+        let (can_back, can_forward, _) = view.read(cx).nav_state();
+        let button = |id: &'static str, glyph: Icon, label: String, enabled: bool| {
+            div()
+                .id(id)
+                .a11y_button(label.clone())
+                .a11y_disabled(!enabled)
+                .size(px(BUTTON))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::r_8())
+                .when(enabled, |d| {
+                    d.cursor_pointer().hover(|s| s.bg(theme::wash()))
+                })
+                .child(
+                    svg()
+                        .path(glyph.path())
+                        .size(theme::icon())
+                        .text_color(if enabled {
+                            theme::text_muted()
+                        } else {
+                            theme::text_disabled()
+                        }),
+                )
+                .tooltip(crate::workspace::tooltip(label))
+        };
+        let forward_view = view.clone();
+        let (back_tip, forward_tip) = self.props.nav_tips.clone();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme::s_2())
+                .child(
+                    button("rail-back", Icon::ArrowLeft, back_tip, can_back)
+                        .on_click(move |_, window, cx| {
+                            view.update(cx, |e, cx| e.go_back(&GoBack, window, cx));
+                        })
+                        .on_mouse_down(MouseButton::Right, self.history_menu(true)),
+                )
+                .child(
+                    button("rail-forward", Icon::ArrowRight, forward_tip, can_forward)
+                        .on_click(move |_, window, cx| {
+                            forward_view.update(cx, |e, cx| e.go_forward(&GoForward, window, cx));
+                        })
+                        .on_mouse_down(MouseButton::Right, self.history_menu(false)),
+                ),
+        )
+    }
+
+    /// One vertical tab in the rail: its folder or page icon, its name on hover.
+    fn rail_tab(&self, ix: usize) -> AnyElement {
+        let tabs = &self.props.tabs;
+        let Some(tab) = tabs.rows.get(ix) else {
+            return div().into_any_element();
+        };
+        let active = ix == tabs.active;
+        let title = tab.titles.get(tab.active_pane).cloned().unwrap_or_default();
+        let icon_el = match tab.page {
+            Some(page_icon) => icon(page_icon, active),
+            None => kind_icon(FileKind::Folder, theme::icon()),
+        };
+        rail_button(("rail-tab", ix), icon_el, &title, active)
+            .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                this.activate(ix, window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                self.on_window(move |this, _: &MouseDownEvent, window, cx| {
+                    // Pinned tabs don't close by accident, as in the full sidebar.
+                    if !this.tabs.get(ix).is_some_and(|t| t.pinned) {
+                        this.close_tab(ix, window, cx);
+                    }
+                }),
+            )
+            .into_any_element()
+    }
+
     /// The full sidebar over the content while the collapsed one is open (painted after the panes,
     /// so it covers them). It slides out from behind the column and back into it when the pointer
     /// leaves (or the sidebar was just collapsed), fading like the other panels over the content.
@@ -809,7 +929,7 @@ impl Workspace {
                 .h_full()
                 .w(theme::sidebar_full_width())
         };
-        if self.sidebar.read(cx).peek.open {
+        if self.peek.open {
             let body = self.peek_body(cx);
             return Some(
                 deferred(
@@ -819,7 +939,7 @@ impl Workspace {
                         .occlude()
                         // The window's own listener doesn't see moves over this cover: coming back
                         // here must still cancel a pending close.
-                        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                        .on_mouse_move(self.on_window(|this, e: &MouseMoveEvent, _, cx| {
                             this.peek_pointer_moved(e, cx);
                         }))
                         .child(Self::peek_entering(body)),
@@ -828,9 +948,9 @@ impl Workspace {
                 .into_any_element(),
             );
         }
-        let serial = self.sidebar.read(cx).peek.ghost?;
+        let serial = self.peek.ghost?;
         let body = self.peek_body(cx);
-        let travel = Self::drawer_travel();
+        let travel = Workspace::drawer_travel();
         Some(
             deferred(
                 frame()
@@ -863,7 +983,7 @@ impl Workspace {
         if !crate::motion::enabled() {
             return body.into_any_element();
         }
-        let travel = Self::drawer_travel();
+        let travel = Workspace::drawer_travel();
         gpui::AnimationExt::with_animation(
             body,
             "sidebar-peek-in",
@@ -882,15 +1002,10 @@ impl Workspace {
             .border_r_1()
             .border_color(theme::line())
             .shadow(theme::elev_float())
-            .child(self.render_brand_row(cx))
+            .children(self.render_brand_row(cx))
             .children(self.render_home_button(cx))
-            .child(self.render_sidebar(cx))
+            .child(self.render_places_and_tabs(cx))
             .child(self.render_sidebar_footer(cx))
-    }
-
-    /// Right click on the column: turn opening on hover on or off.
-    pub(super) fn set_sidebar_peek(on: bool, cx: &mut App) {
-        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.sidebar_peek = on, cx));
     }
 }
 

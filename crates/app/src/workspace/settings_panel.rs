@@ -321,6 +321,67 @@ pub(super) fn set(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx));
 }
 
+/// The Settings row at the bottom of the sidebar.
+impl super::sidebar::Sidebar {
+    /// Sidebar Settings button at the bottom; clicking it again closes Settings. While open its
+    /// text darkens but it gets no accent bar: the category list on the page is the one place
+    /// that shows where you are, and the tab already says Settings.
+    pub(super) fn render_settings_button(&self, cx: &App) -> gpui::Stateful<gpui::Div> {
+        let open = self.props.settings_open;
+        div()
+            .id("open-settings")
+            .debug_selector(|| "open-settings".to_owned())
+            .a11y(gpui::Role::Link, t!("settings.title"))
+            .relative()
+            .flex_none()
+            .h(theme::h_row_side())
+            .mx(theme::s_8())
+            // Its bottom lines up with the paper's.
+            .mb(theme::paper_gap())
+            .pl(theme::s_8())
+            .flex()
+            .items_center()
+            .gap(theme::s_8())
+            .rounded(theme::r_8())
+            .cursor_pointer()
+            .when(open, |d| {
+                d.text_color(theme::text())
+                    .hover(|s| s.bg(theme::wash()))
+            })
+            .when(!open, |d| {
+                d.text_color(theme::text_muted())
+                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+            })
+            .child(
+                svg()
+                    .path(Icon::Settings.path())
+                    .size(theme::icon())
+                    .text_color(if open {
+                        theme::text()
+                    } else {
+                        theme::text_subtle()
+                    }),
+            )
+            .child(t!("settings.title").into_owned())
+            // Update badge when a new version is available.
+            .children(super::update_page::sidebar_badge(cx))
+            .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                if open {
+                    this.close_settings(&CloseSettings, window, cx);
+                } else {
+                    this.open_settings(&OpenSettings, window, cx);
+                }
+            }))
+            // Middle click opens it in a new tab behind (#599).
+            .on_mouse_down(
+                gpui::MouseButton::Middle,
+                self.on_window(|this, _: &gpui::MouseDownEvent, window, cx| {
+                    this.open_page_in_background(super::pages::PageKind::Settings, window, cx);
+                }),
+            )
+    }
+}
+
 impl Workspace {
     pub(super) fn open_settings(
         &mut self,
@@ -1029,67 +1090,6 @@ impl Workspace {
         if !self.owner_alive(&page.owner, cx) {
             self.pages.settings = None;
         }
-    }
-
-    /// Sidebar Settings button at the bottom; clicking it again closes Settings. While open its
-    /// text darkens but it gets no accent bar: the category list on the page is the one place
-    /// that shows where you are, and the tab already says Settings.
-    pub(super) fn render_settings_button(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let open = self.settings_open();
-        div()
-            .id("open-settings")
-            .debug_selector(|| "open-settings".to_owned())
-            .a11y(gpui::Role::Link, t!("settings.title"))
-            .relative()
-            .flex_none()
-            .h(theme::h_row_side())
-            .mx(theme::s_8())
-            // Its bottom lines up with the paper's.
-            .mb(theme::paper_gap())
-            .pl(theme::s_8())
-            .flex()
-            .items_center()
-            .gap(theme::s_8())
-            .rounded(theme::r_8())
-            .cursor_pointer()
-            .when(open, |d| {
-                d.text_color(theme::text())
-                    .hover(|s| s.bg(theme::wash()))
-            })
-            .when(!open, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-            })
-            .child(
-                svg()
-                    .path(Icon::Settings.path())
-                    .size(theme::icon())
-                    .text_color(if open {
-                        theme::text()
-                    } else {
-                        theme::text_subtle()
-                    }),
-            )
-            .child(t!("settings.title").into_owned())
-            // Update badge when a new version is available.
-            .children(super::update_page::sidebar_badge(cx))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                if open {
-                    this.close_settings(&CloseSettings, window, cx);
-                } else {
-                    this.open_settings(&OpenSettings, window, cx);
-                }
-            }))
-            // Middle click opens it in a new tab behind (#599).
-            .on_mouse_down(
-                gpui::MouseButton::Middle,
-                cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                    this.open_page_in_background(super::pages::PageKind::Settings, window, cx);
-                }),
-            )
     }
 
     /// Settings page for the content area, or `None` when closed.

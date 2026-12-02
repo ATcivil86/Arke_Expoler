@@ -484,7 +484,7 @@ impl ShownWorkspace {
 impl Workspace {
     /// The name of the saved workspace this window shows, while one of its tabs is open and it
     /// is still saved.
-    fn shown_workspace_name(&self, cx: &mut App) -> Option<String> {
+    pub(super) fn shown_workspace_name(&self, cx: &mut App) -> Option<String> {
         let shown = self.saved.shown.as_ref()?;
         if !self.tabs.iter().any(|t| shown.tabs.contains(&t.id)) {
             return None;
@@ -500,29 +500,16 @@ impl Workspace {
     /// The workspace's name, small and muted, after the Tabs heading or before the Workspaces
     /// button of the tab strip.
     pub(super) fn workspace_label(&self, cx: &mut App) -> Option<gpui::Div> {
-        let name = self.shown_workspace_name(cx)?;
-        Some(
-            div()
-                .debug_selector(|| "tabs-workspace".to_owned())
-                .min_w_0()
-                .truncate()
-                .text_size(theme::fs_12())
-                .text_color(theme::text_subtle())
-                .child(name),
-        )
+        workspace_label_of(self.shown_workspace_name(cx))
     }
 
     /// The tab list's name for screen readers: "Tabs", then the workspace's name.
     pub(super) fn tabs_label(&self, cx: &mut App) -> String {
-        let tabs = t!("sidebar.tabs");
-        match self.shown_workspace_name(cx) {
-            Some(name) => crate::a11y::item_label(&tabs, &[name]),
-            None => tabs.into_owned(),
-        }
+        tabs_label_of(self.shown_workspace_name(cx))
     }
 
-    /// Tabs header and tab strip button that opens the Workspaces panel.
-    pub(super) fn workspaces_button(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Tabs header and tab strip button that opens the Workspaces panel of window `ws`.
+    pub(super) fn workspaces_button(ws: gpui::WeakEntity<Self>) -> gpui::Stateful<gpui::Div> {
         crate::components::IconButton::new(
             "open-workspaces",
             Icon::Workspaces,
@@ -531,15 +518,39 @@ impl Workspace {
         .size(crate::components::IconButtonSize::Compact)
         .icon_color(theme::text_subtle())
         .into_div()
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.open_workspaces(window, cx);
-        }))
+        .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let _ = ws.update(cx, |this, cx| this.open_workspaces(window, cx));
+        })
         .tooltip_below(t!("workspaces.title").into_owned())
     }
 
     #[cfg(test)]
     pub(crate) fn workspaces_panel_for_test(&self) -> Option<Entity<WorkspacesPanel>> {
         self.saved.panel()
+    }
+}
+
+/// The name of the saved workspace a window shows (`name`), small and muted, after the Tabs
+/// heading or before the Workspaces button of the tab strip.
+pub(super) fn workspace_label_of(name: Option<String>) -> Option<gpui::Div> {
+    let name = name?;
+    Some(
+        div()
+            .debug_selector(|| "tabs-workspace".to_owned())
+            .min_w_0()
+            .truncate()
+            .text_size(theme::fs_12())
+            .text_color(theme::text_subtle())
+            .child(name),
+    )
+}
+
+/// The tab list's name for screen readers: "Tabs", then the name of the saved workspace shown.
+pub(super) fn tabs_label_of(name: Option<String>) -> String {
+    let tabs = t!("sidebar.tabs");
+    match name {
+        Some(name) => crate::a11y::item_label(&tabs, &[name]),
+        None => tabs.into_owned(),
     }
 }
 

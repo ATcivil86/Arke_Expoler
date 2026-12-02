@@ -32,7 +32,7 @@ use crate::reorder::Reorder;
 use crate::theme;
 
 use super::pindrop::{self};
-use super::sidebar::DraggedPin;
+use super::sidebar::{DraggedPin, Sidebar};
 use super::{DraggedTab, Workspace};
 
 /// The key of tab `id`'s countdown while files rest over it.
@@ -53,8 +53,8 @@ pub(super) struct TabDrag {
     /// Tab being dragged; dropping on the right half of the content area splits, like Arc.
     pub(super) tab: Option<usize>,
     /// The tabs' drag to reorder, by tab id: the dragged tab's place stays empty, the others
-    /// slide.
-    pub(super) tabs: Reorder<u64>,
+    /// slide. Shared with the sidebar, which draws the tabs in its list (`TabsSnapshot`).
+    pub(super) tabs: std::rc::Rc<Reorder<u64>>,
     /// Already swapped during this mouse move; blocks further swaps until the next frame.
     moved: bool,
     /// The tabs (id, pinned) as they were when a tab drag started: the drag reorders them live,
@@ -351,23 +351,6 @@ impl Workspace {
         view.read(cx).current_path().map(Path::to_path_buf)
     }
 
-    /// Tab `ix` as a place that takes file drags (from Arke or from Windows): a tab showing a
-    /// folder drops into it, as a folder does, and one showing a page takes nothing. Either comes
-    /// forward after a pause when it isn't the active tab, so the list shows where they go.
-    pub(super) fn tab_drop_place(&self, ix: usize, cx: &Context<Self>) -> DropPlace {
-        let active = ix == self.active;
-        let tab = &self.tabs[ix];
-        let runs = crate::spring::Target::Tab {
-            workspace: cx.entity().downgrade(),
-            view: tab.view().downgrade(),
-        };
-        let place = match self.tab_drop_folder(ix, cx) {
-            Some(dest) => DropPlace::folder(dest, Role::Tab { active }, runs),
-            None => DropPlace::new(Target::TabPage { active }, runs),
-        };
-        place.key(tab_spring_key(tab.id)).tab_id(tab.id)
-    }
-
     /// While an unpinned tab is being dragged: the drop zone that pins it. The caller places it.
     pub(super) fn pin_drop_zone(
         &self,
@@ -377,41 +360,11 @@ impl Workspace {
         if self.tabs.get(from).is_none_or(|t| t.pinned) {
             return None;
         }
-        Some(
-            div()
-                .id("tab-pin-drop")
-                .debug_selector(|| "tab-pin-drop".to_owned())
-                .h(theme::h_row_side())
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(theme::s_8())
-                .px(theme::s_8())
-                .rounded(theme::r_8())
-                .border_1()
-                .border_dashed()
-                .border_color(theme::signal_line())
-                .bg(theme::signal_wash())
-                .text_color(theme::text())
-                .child(
-                    svg()
-                        .path(Icon::Pin.path())
-                        .size(theme::icon())
-                        .flex_none()
-                        .text_color(theme::signal()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(t!("sidebar.drop_to_pin_tab").into_owned()),
-                )
-                .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(theme::signal()))
-                .on_drop(cx.listener(|this, dragged: &DraggedTab, _, cx| {
-                    this.drop_tab_to_pin(dragged, cx);
-                })),
-        )
+        Some(pin_zone(cx.listener(
+            |this, dragged: &DraggedTab, _, cx| {
+                this.drop_tab_to_pin(dragged, cx);
+            },
+        )))
     }
 
     /// A tab dropped on the pin zone: pins it (at the end of the pinned group).
@@ -423,6 +376,81 @@ impl Workspace {
         }
         cx.notify();
     }
+}
+
+/// The drop zone that pins a dragged tab (`on_drop` pins it), in place of the Tabs heading or
+/// floating under the strip on top.
+fn pin_zone(
+    on_drop: impl Fn(&DraggedTab, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("tab-pin-drop")
+        .debug_selector(|| "tab-pin-drop".to_owned())
+        .h(theme::h_row_side())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(theme::s_8())
+        .px(theme::s_8())
+        .rounded(theme::r_8())
+        .border_1()
+        .border_dashed()
+        .border_color(theme::signal_line())
+        .bg(theme::signal_wash())
+        .text_color(theme::text())
+        .child(
+            svg()
+                .path(Icon::Pin.path())
+                .size(theme::icon())
+                .flex_none()
+                .text_color(theme::signal()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(t!("sidebar.drop_to_pin_tab").into_owned()),
+        )
+        .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(theme::signal()))
+        .on_drop(on_drop)
+}
+
+/// The tabs in the sidebar: the drag that reorders them and the drops they take. The tabs' order
+/// and drag stay with the window, which the strip on top shares.
+impl Sidebar {
+    /// Tab `ix` as a place that takes file drags (from Arke or from Windows): a tab showing a
+    /// folder drops into it, as a folder does, and one showing a page takes nothing. Either comes
+    /// forward after a pause when it isn't the active tab, so the list shows where they go.
+    pub(super) fn tab_drop_place(&self, ix: usize) -> DropPlace {
+        let tabs = &self.props.tabs;
+        let active = ix == tabs.active;
+        let tab = &tabs.rows[ix];
+        let runs = crate::spring::Target::Tab {
+            workspace: self.workspace.clone(),
+            view: tab.view.clone(),
+        };
+        let place = match tab.drop_folder.clone() {
+            Some(dest) => DropPlace::folder(dest, Role::Tab { active }, runs),
+            None => DropPlace::new(Target::TabPage { active }, runs),
+        };
+        place.key(tab_spring_key(tab.id)).tab_id(tab.id)
+    }
+
+    /// While an unpinned tab is being dragged: the drop zone that pins it, in place of the Tabs
+    /// heading.
+    pub(super) fn pin_drop_zone(&self) -> Option<gpui::Stateful<gpui::Div>> {
+        let tabs = &self.props.tabs;
+        let from = tabs.dragged?;
+        if tabs.rows.get(from).is_none_or(|t| t.pinned) {
+            return None;
+        }
+        Some(pin_zone(self.on_window(
+            |this, dragged: &DraggedTab, _, cx| {
+                this.drop_tab_to_pin(dragged, cx);
+            },
+        )))
+    }
 
     /// Wraps a tab: reports drag bounds, slides recently moved tabs from their old position, and
     /// leaves the dragged tab's place empty (its copy follows the pointer), as the favorites do.
@@ -430,28 +458,30 @@ impl Workspace {
         &self,
         ix: usize,
         row: impl IntoElement + Styled + 'static,
-        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = self.tabs[ix].id;
-        let lifted = self.tab_drag.tabs.is_lifted(&id);
+        let tabs = &self.props.tabs;
+        let id = tabs.rows[ix].id;
+        let lifted = tabs.reorder.is_lifted(&id);
         // Sliding from its old place: only the drawing moves, so the row is the same element
         // while it slides and afterwards (a click across the end of the slide still lands), and
         // the slot around it reports where the tab is laid out.
-        let inner = self.tab_drag.tabs.item(
+        let inner = tabs.reorder.item(
             id,
             crate::reorder::draggable(row, lifted).into_any_element(),
         );
         div()
             .id(("tab-slot", ix))
             .relative()
-            .child(self.tab_slot_recorder(id))
-            .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<DraggedTab>, _: &mut Window, cx| {
-                this.on_tab_drag_move(id, e, cx);
-            }))
+            .child(super::tabmove::slot_recorder(&tabs.layout, id))
+            .on_drag_move(self.on_window(
+                move |this, e: &DragMoveEvent<DraggedTab>, _: &mut Window, cx| {
+                    this.on_tab_drag_move(id, e, cx);
+                },
+            ))
             // Let go over the tabs: its position was already updated during the drag, so it only
             // glides into its place. Taken by the slot, which is there for its own tab too (the
             // dragged tab is hidden, and a hidden tab takes no drop).
-            .on_drop(cx.listener(|this, _: &DraggedTab, window, cx| {
+            .on_drop(self.on_window(|this, _: &DraggedTab, window, cx| {
                 if let Some(tab) = this.tab_drag.tab.take().and_then(|ix| this.tabs.get(ix)) {
                     this.tab_drag
                         .tabs

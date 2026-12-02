@@ -3198,8 +3198,12 @@ impl Render for Workspace {
         self.save_session_if_changed(window, cx);
         self.refresh_compare(cx);
         let horizontal = Self::horizontal_tabs(cx);
+        // What the sidebar draws from the window, as of this frame: it redraws only if that
+        // changed.
+        let props = self.sidebar_props(cx);
+        self.sidebar.update(cx, |s, cx| s.set_props(props, cx));
         // Left column: title row (window drag area) and sidebar, or the column of icons it
-        // collapses to.
+        // collapses to. The sidebar draws itself, as a view of its own.
         let left = div()
             .id("sidebar-column")
             .debug_selector(|| "sidebar-column".to_owned())
@@ -3208,17 +3212,8 @@ impl Render for Workspace {
             .h_full()
             .relative()
             .flex()
-            .flex_col();
-        // The column takes its new width at once (see `slide_sidebar`): only the full sidebar
-        // slides, so the panes are laid out once, at their new size.
-        let left = left
-            .when(theme::sidebar_collapsed(), |d| {
-                d.child(self.render_rail(cx))
-            })
-            .children(self.render_peek(cx))
-            .when(!theme::sidebar_collapsed(), |d| {
-                d.child(self.render_full_sidebar(window, cx))
-            });
+            .flex_col()
+            .child(self.sidebar.clone());
         let body = div()
             .relative()
             .flex()
@@ -3244,10 +3239,6 @@ impl Render for Workspace {
                 },
             })
             .children(self.render_sidebar_edge(cx));
-        // A transition drawn in the sidebar (rows dropping in) is still playing.
-        if self.sidebar.read(cx).frame_wanted.take() {
-            window.request_animation_frame();
-        }
         let root = div().id("workspace").key_context("Workspace");
         // Where no place under the pointer takes a drop, the drag card and the cursor of a drag
         // from another program say so.
@@ -3482,117 +3473,6 @@ impl Render for Workspace {
 }
 
 impl Workspace {
-    /// The full sidebar in its column. Just expanded, it slides out from behind where the column of
-    /// icons was (its right edge starting at the column's) while it fades in; it is in place and
-    /// takes clicks from the first frame.
-    fn render_full_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(self.render_brand_row(cx))
-            .children(self.render_home_button(cx))
-            .child(self.render_sidebar(cx))
-            .child(self.render_sidebar_footer(cx));
-        self.sidebar.read(cx).expand_cue.slide(
-            body,
-            window,
-            crate::motion::ease_out_soft,
-            -Self::drawer_travel(),
-            0.,
-        )
-    }
-
-    /// Vertical tabs: the sidebar top row has the Arke mark, then back, forward and refresh for the
-    /// active pane (like Arc); the rest is window drag area. The mark sits on the sidebar's icon
-    /// column; no name, since the taskbar and Alt+Tab already show it.
-    fn render_brand_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::assets::Icon;
-        use crate::explorer::{GoBack, GoForward, Refresh, ghost_button, ghost_button_signal};
-        let (can_back, can_forward, can_refresh) = self.active_view().read(cx).nav_state();
-        // With animations off, a refresh that just landed tints the button instead (#612).
-        let refreshed = self.active_view().read(cx).refresh_tinted();
-        let view = self.active_view().clone();
-        let nav = move |run: fn(&mut Explorer, &mut Window, &mut Context<Explorer>)| {
-            let view = view.clone();
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                view.update(cx, |e, cx| run(e, window, cx));
-            }
-        };
-        div()
-            .w(theme::sidebar_full_width())
-            .h(theme::h_bar())
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(theme::s_2())
-            // Same left edge as the sidebar items below.
-            .pl(theme::s_12())
-            .child(crate::brand::sidebar_mark())
-            .child(if self.settings_open()
-                || self.whats_new_open()
-                || ((self.recycle_open() || self.home_open()) && !can_back)
-            {
-                // With Settings open, or a page with nothing before it, back closes the page and
-                // shows the folder under it. Home and the Recycle Bin with a history before them
-                // step through it like any other location.
-                ghost_button(
-                    "back",
-                    Icon::ArrowLeft,
-                    true,
-                    t!("nav.back"),
-                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.close_settings(&settings_panel::CloseSettings, window, cx);
-                        this.close_recycle(window, cx);
-                        this.close_home(window, cx);
-                        this.close_whats_new(window, cx);
-                    }),
-                )
-                .into_any_element()
-            } else {
-                // Hovering here during a drag goes back after a countdown, an escape hatch for a wrong spring-open.
-                div()
-                    .on_mouse_down(MouseButton::Right, Self::history_menu_listener(true, cx))
-                    .child(crate::spring::back_target(
-                        "sidebar",
-                        crate::spring::Target::Workspace(cx.entity().downgrade()),
-                        can_back,
-                        ghost_button(
-                            "back",
-                            Icon::ArrowLeft,
-                            can_back,
-                            self.nav_tip(true, cx),
-                            nav(|e, w, cx| e.go_back(&GoBack, w, cx)),
-                        ),
-                        cx,
-                    ))
-                    .into_any_element()
-            })
-            .child(
-                div()
-                    .on_mouse_down(MouseButton::Right, Self::history_menu_listener(false, cx))
-                    .child(ghost_button(
-                        "forward",
-                        Icon::ArrowRight,
-                        can_forward,
-                        self.nav_tip(false, cx),
-                        nav(|e, w, cx| e.go_forward(&GoForward, w, cx)),
-                    )),
-            )
-            .child(ghost_button_signal(
-                "refresh",
-                Icon::Refresh,
-                refreshed,
-                can_refresh,
-                t!("nav.refresh"),
-                nav(|e, w, cx| e.refresh(&Refresh, w, cx)),
-            ))
-            .child(drag_area("brand", cx).h_full().flex_1().min_w_0())
-            .child(div().pr(theme::s_8()).child(Self::sidebar_toggle(cx)))
-    }
-
     /// Horizontal tabs: tabs on the top row like a browser, caption buttons on the far right.
     /// Tabs on top: the strip under the title row (of the panes, or of the page shown instead).
     pub(super) fn tab_strip_under_bar(
@@ -3624,7 +3504,11 @@ impl Workspace {
                             .min_w(crate::theme::scaled_px(tabstrip::TAB_MIN_W))
                             .flex_shrink(1.)
                     })
-                    .child(self.render_tab(ix, cx))
+                    .child({
+                        let strip_close = self.strip_close_shown(ix);
+                        self.sidebar
+                            .update(cx, |s, cx| s.render_tab(ix, strip_close, cx))
+                    })
                     .into_any_element()
             })
             .collect();
@@ -3721,8 +3605,8 @@ impl Workspace {
                 self.workspace_label(cx)
                     .map(|label| label.max_w(crate::theme::scaled_px(160.))),
             )
-            .child(Self::workspaces_button(cx))
-            .child(sidebar::tab_layout_button(true, cx))
+            .child(Self::workspaces_button(cx.entity().downgrade()))
+            .child(sidebar::tab_layout_button(true))
             // After the tabs, so it reads their layout of this frame.
             .child(self.strip_watch(edges))
     }
@@ -3730,22 +3614,32 @@ impl Workspace {
 
 /// Window drag area (the system handles double click to maximize); right click opens Arke's window menu.
 fn drag_area(id: &'static str, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
+    drag_area_of(id, cx.entity().downgrade())
+}
+
+/// [`drag_area`] of window `ws`, for what draws itself apart from the window (the sidebar).
+fn drag_area_of(id: &'static str, ws: gpui::WeakEntity<Workspace>) -> gpui::Stateful<gpui::Div> {
+    let up = ws.clone();
     div()
         .id(id)
         .window_control_area(WindowControlArea::Drag)
         // Clicking empty title bar space ends path editing without blocking the window drag.
         .on_mouse_down(
             gpui::MouseButton::Left,
-            cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                let view = this.active_view().clone();
-                view.update(cx, |v, cx| v.cancel_path_edit(window, cx));
-            }),
+            move |_: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
+                let _ = ws.update(cx, |this, cx| {
+                    let view = this.active_view().clone();
+                    view.update(cx, |v, cx| v.cancel_path_edit(window, cx));
+                });
+            },
         )
         .on_mouse_up(
             gpui::MouseButton::Right,
-            cx.listener(|this, e: &gpui::MouseUpEvent, window, cx| {
-                this.open_window_menu(e.position, window, cx);
-            }),
+            move |e: &gpui::MouseUpEvent, window: &mut Window, cx: &mut App| {
+                let _ = up.update(cx, |this, cx| {
+                    this.open_window_menu(e.position, window, cx);
+                });
+            },
         )
 }
 
