@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use super::{MASK_NON_ASCII, NAME_MAX, Needle, char_mask};
+use super::NAME_MAX;
+use super::search::{MASK_NON_ASCII, Needle, char_mask};
 
 /// First prefix byte of a name of 127 bytes or more: two bytes of 7 bits each follow with its
 /// length. Shorter names take one byte, their length. Every prefix byte is ASCII, so the pool
