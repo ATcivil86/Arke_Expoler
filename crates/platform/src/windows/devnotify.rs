@@ -402,7 +402,11 @@ fn on_folder_renamed(wparam: WPARAM, lparam: LPARAM) {
     if !pidls.is_null() {
         // SAFETY: a rename notice carries two lists, the old item and the new one, valid while
         // the notice is locked.
-        let (old, new) = unsafe { (*pidls, *pidls.add(1)) };
+        let old = unsafe { *pidls };
+        // SAFETY: as above, the second of the two.
+        let second = unsafe { pidls.add(1) };
+        // SAFETY: as above.
+        let new = unsafe { *second };
         let (from, to) = (path_of(old), path_of(new));
         if let (Some(from), Some(to)) = (from, to) {
             WATCHER.with(|cell| {
