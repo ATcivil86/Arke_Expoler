@@ -333,12 +333,12 @@ const STAYS_LOCAL: &[&str] = &[
     "net_dialog.rs chip",
     // Properties' cards report their height for the window's two-column layout, and their
     // rows are aligned label and value columns.
-    "properties.rs card",
-    "properties.rs general_card",
-    "properties.rs time_card",
-    "properties.rs security_card",
-    "properties.rs space_card",
-    "properties.rs space_card_counting",
+    "properties/cards.rs card",
+    "properties/cards.rs general_card",
+    "properties/cards.rs time_card",
+    "properties/cards.rs security_card",
+    "properties/cards.rs space_card",
+    "properties/cards.rs space_card_counting",
     // Navigation rows at the sidebar's foot (Home, Settings): a sidebar row's look, with the
     // current place's selection.
     "workspace/home_page.rs render_home_button",
