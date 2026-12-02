@@ -135,7 +135,11 @@ fn adds_an_sftp_location_and_works_in_it(cx: &mut TestAppContext) {
     wait(cx, "host key prompt", &|cx| host_key(cx).is_some());
     let (title, fingerprint) = host_key(cx).unwrap();
     assert!(fingerprint.starts_with("SHA256:"), "{fingerprint}");
-    assert_eq!(title, t!("net.key_new_title"), "a new key, not a changed one");
+    assert_eq!(
+        title,
+        t!("net.key_new_title"),
+        "a new key, not a changed one"
+    );
     assert_eq!(
         view.update(cx, |v, _| v.current_path().map(Path::to_path_buf)),
         Some(PathBuf::from(r"C:\o"))
@@ -272,7 +276,9 @@ fn plain_http_sign_in_asks_before_sending_the_password(cx: &mut TestAppContext) 
     type_in(cx, &t!("net.password"), "pw");
     cx.simulate_keystrokes("enter");
     let warning = t!("net.insecure_title").into_owned();
-    wait(cx, "plain http warning", &|cx| alerts(cx).contains(&warning));
+    wait(cx, "plain http warning", &|cx| {
+        alerts(cx).contains(&warning)
+    });
     // The warning only: no error.
     assert_eq!(alerts(cx), [warning.clone()]);
 
@@ -366,9 +372,7 @@ fn a_url_in_the_server_field_shows_its_port_and_path(cx: &mut TestAppContext) {
     // The Port and folder fields as shown: what they hold while they can be typed in, else the
     // URL's values, dimmed in their place.
     let shown = |cx: &mut VisualTestContext, value: &str| {
-        Screen::read(cx)
-            .find(&format!("{port}, {value}"))
-            .is_some()
+        Screen::read(cx).find(&format!("{port}, {value}")).is_some()
     };
     press(cx, &t!("net.proto_dav"));
     type_in(cx, &t!("net.host"), "nas");
@@ -378,13 +382,13 @@ fn a_url_in_the_server_field_shows_its_port_and_path(cx: &mut TestAppContext) {
     assert_eq!(field_text(cx, &folder).as_deref(), Some("/mine"));
 
     type_in(cx, &t!("net.host"), "http://nas:8080/dav");
-    assert_eq!(field_text(cx, &port), None, "the URL's port is shown instead");
-    assert!(shown(cx, "8080"));
-    assert!(
-        Screen::read(cx)
-            .find(&format!("{folder}, /dav"))
-            .is_some()
+    assert_eq!(
+        field_text(cx, &port),
+        None,
+        "the URL's port is shown instead"
     );
+    assert!(shown(cx, "8080"));
+    assert!(Screen::read(cx).find(&format!("{folder}, /dav")).is_some());
     let url = dialog
         .update(cx, |d, cx| d.remote_url_for_test(cx))
         .unwrap();
