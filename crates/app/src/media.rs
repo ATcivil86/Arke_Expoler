@@ -28,8 +28,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use arke_core::Entry;
 use arke_core::filetype::{
-    MAX_THUMBNAIL_SOURCE, can_audio_thumbnail, can_design_thumbnail, can_pdf_thumbnail,
-    can_thumbnail, can_video_thumbnail, design_file, wants_system_icon, wants_type_icon,
+    MAX_THUMBNAIL_SOURCE, TS_SNIFF, can_audio_thumbnail, can_design_thumbnail, can_pdf_thumbnail,
+    can_thumbnail, can_video_thumbnail, design_file, is_transport_stream, maybe_transport_stream,
+    wants_system_icon, wants_type_icon,
 };
 use arke_core::loader::Loader;
 use arke_core::thumb_cache::{ThumbCache, ThumbKey};
@@ -235,7 +236,12 @@ impl MediaKey {
         }
         let (kind, px) = if wants_system_icon(entry) {
             (MediaKind::SystemIcon, 0)
-        } else if can_video_thumbnail(entry) || can_audio_thumbnail(entry) {
+        } else if can_video_thumbnail(entry)
+            || can_audio_thumbnail(entry)
+            || maybe_transport_stream(entry)
+        {
+            // A `.ts` file is a video only if its first bytes say so, which the loader reads
+            // (D703): TypeScript keeps its icon.
             (MediaKind::Video, thumbnail_px?)
         } else if can_pdf_thumbnail(entry) {
             (MediaKind::Pdf, thumbnail_px?)
@@ -668,6 +674,7 @@ impl MediaStore {
         };
         let videos = {
             let shell = Arc::clone(&services.shell);
+            let fs = Arc::clone(&services.fs);
             let tx = tx.clone();
             // Videos Windows had no thumbnail for: not asked again this run (each try can take
             // seconds, and a broken file stays broken). A changed file has a new key. Not when the
@@ -677,6 +684,14 @@ impl MediaStore {
             Loader::new("video-thumbnail", 1, move |key: &MediaKey| {
                 let thumb_key = key.thumb_key();
                 let thumb = if failed.lock().contains(&thumb_key) {
+                    None
+                } else if is_ts_path(&key.path)
+                    && !fs
+                        .read_head(&key.path, TS_SNIFF)
+                        .is_ok_and(|head| is_transport_stream(&head))
+                {
+                    // TypeScript, not a recording: Windows isn't asked.
+                    failed.lock().insert(thumb_key);
                     None
                 } else {
                     let mut unavailable = false;
@@ -1030,6 +1045,11 @@ impl MediaStore {
             self.decoded.touch(key);
         }
     }
+}
+
+/// Whether `path` ends in `.ts` (any case): a video only if its content says so.
+fn is_ts_path(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ts"))
 }
 
 fn image_bytes(image: &RenderImage) -> usize {

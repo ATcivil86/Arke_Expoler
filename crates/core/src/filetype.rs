@@ -143,6 +143,31 @@ pub fn can_video_thumbnail(entry: &Entry) -> bool {
         && kind_for_extension(entry.extension()) == FileKind::Video
 }
 
+/// MPEG transport stream packets are this long; each starts with [`TS_SYNC`].
+const TS_PACKET: usize = 188;
+/// The sync byte that starts every transport stream packet.
+const TS_SYNC: u8 = 0x47;
+/// Bytes read to tell a transport stream: the start of the first three packets.
+pub const TS_SNIFF: u64 = (2 * TS_PACKET + 1) as u64;
+
+/// A `.ts` file may be TypeScript source or a video (an MPEG transport stream, as TV recorders
+/// and screen recorders save): only its first bytes tell ([`is_transport_stream`]). Like
+/// [`can_video_thumbnail`], never an online-only file. Big enough to hold three packets' starts.
+pub fn maybe_transport_stream(entry: &Entry) -> bool {
+    entry.kind == EntryKind::File
+        && !entry.is_cloud_placeholder()
+        && entry.size >= TS_SNIFF
+        && entry.extension() == "ts"
+}
+
+/// Whether a file's first [`TS_SNIFF`] bytes are an MPEG transport stream's: the sync byte at the
+/// start of the first three packets (TypeScript source would need a `G` at exactly those three
+/// places).
+pub fn is_transport_stream(head: &[u8]) -> bool {
+    head.len() >= TS_SNIFF as usize
+        && (0..3).all(|packet| head[packet * TS_PACKET] == TS_SYNC)
+}
+
 /// Audio files get the cover art they hold as their thumbnail, from Windows like a video's frame
 /// (in the same separate process); one without cover art keeps its icon. Not cloud placeholders:
 /// reading the cover would download the file.
@@ -243,6 +268,35 @@ mod tests {
 
     fn file(name: &str, size: u64) -> Entry {
         Entry::new(name, EntryKind::File, size, None, 0)
+    }
+
+    /// `.ts` is TypeScript or a video: only big enough local files are looked at, and only a
+    /// sync byte at the start of each of the first three packets makes it a video.
+    #[test]
+    fn transport_streams_are_told_from_typescript() {
+        assert!(maybe_transport_stream(&file("Recording.TS", 10_000)));
+        assert!(!maybe_transport_stream(&file("app.ts", 100)));
+        assert!(!maybe_transport_stream(&file("clip.mp4", 10_000)));
+        assert!(!maybe_transport_stream(&Entry::new(
+            "rec.ts",
+            EntryKind::File,
+            10_000,
+            None,
+            0x40_0000
+        )));
+
+        let mut stream = vec![0xff; 3 * 188];
+        for packet in 0..3 {
+            stream[packet * 188] = 0x47;
+        }
+        assert!(is_transport_stream(&stream));
+        assert!(is_transport_stream(&stream[..TS_SNIFF as usize]));
+        assert!(!is_transport_stream(&stream[..TS_SNIFF as usize - 1]));
+        stream[376] = 0;
+        assert!(!is_transport_stream(&stream));
+
+        let source = "import { a } from './a';\n".repeat(20);
+        assert!(!is_transport_stream(source.as_bytes()));
     }
 
     /// OneDrive online-only files: no thumbnail and no system icon (both read the content,
