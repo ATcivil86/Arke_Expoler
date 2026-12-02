@@ -3491,13 +3491,20 @@ fn back_and_forward_tooltips_name_the_destination(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "a", loaded(r"C:\a"));
+    screen::connect(cx);
+    // The buttons are named by their tooltips, which end with their key.
     let tips = |cx: &mut VisualTestContext| {
-        ws.update(cx, |ws, cx| {
-            (
-                ws.nav_tip_for_test(true, cx),
-                ws.nav_tip_for_test(false, cx),
-            )
-        })
+        let screen = screen::Screen::read(cx);
+        let named = |key: &str| {
+            let found: Vec<String> = screen
+                .with_role("Button")
+                .map(|b| b.label().to_owned())
+                .filter(|label| label.ends_with(key))
+                .collect();
+            assert_eq!(found.len(), 1, "one button with {key}: {found:?}");
+            found[0].clone()
+        };
+        (named("(Alt+←)"), named("(Alt+→)"))
     };
     assert_eq!(
         tips(cx),

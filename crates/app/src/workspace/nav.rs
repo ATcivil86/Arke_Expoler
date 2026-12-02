@@ -297,12 +297,6 @@ impl Workspace {
         })
     }
 
-    /// Tooltip of the active pane's back (or forward) button, for tests.
-    #[cfg(test)]
-    pub(crate) fn nav_tip_for_test(&self, back: bool, cx: &mut App) -> String {
-        self.nav_tip(back, cx)
-    }
-
     /// The step back (or forward) across tabs takes first, when it isn't one in `pane`'s own
     /// history: a menu row for the folder it goes to.
     fn timeline_entry(
