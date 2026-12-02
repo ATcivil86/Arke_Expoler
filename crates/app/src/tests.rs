@@ -2294,6 +2294,7 @@ fn saved_tab(path: &str, home: bool) -> crate::settings::SessionTab {
         synced: false,
         home,
         page: None,
+        other: serde_json::Map::new(),
     }
 }
 

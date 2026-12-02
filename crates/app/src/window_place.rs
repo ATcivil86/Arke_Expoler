@@ -160,6 +160,7 @@ mod tests {
             width: 1000.,
             height: 700.,
             maximized,
+            other: serde_json::Map::new(),
         }
     }
 
@@ -240,7 +241,10 @@ mod tests {
             height: 100.,
             ..place(0., 0., false)
         };
-        assert_eq!(remembered_size(tiny, usable), size(px(720.), px(480.)));
+        assert_eq!(
+            remembered_size(tiny.clone(), usable),
+            size(px(720.), px(480.))
+        );
         // A screen smaller than the minimum wins over the minimum.
         assert_eq!(
             remembered_size(tiny, size(px(640.), px(400.))),

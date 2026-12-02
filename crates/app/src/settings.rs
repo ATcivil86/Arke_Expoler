@@ -377,6 +377,10 @@ pub(crate) struct SessionTab {
         deserialize_with = "lenient::page"
     )]
     pub(crate) page: Option<SessionPage>,
+    /// Keys this version doesn't know, such as a later version's: kept and written back as they
+    /// were, as [`Settings::other`] is.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A page other than Home that a saved tab was showing.
@@ -400,6 +404,11 @@ pub(crate) struct Session {
     /// The saved workspace the window showed (#269), so its name comes back with the tabs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) workspace: Option<SessionWorkspace>,
+    /// Keys this version doesn't know, such as a later version's: kept and written back as they
+    /// were, as [`Settings::other`] is. In a [`SessionWindow`] these are the window's own unknown
+    /// keys too, since the session is flattened into it.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The saved workspace a window showed: its name and which of the session's tabs came from it.
@@ -408,12 +417,18 @@ pub(crate) struct SessionWorkspace {
     pub(crate) name: String,
     /// Indices into [`Session::tabs`].
     pub(crate) tabs: Vec<usize>,
+    /// Keys this version doesn't know, such as a later version's: kept and written back as they
+    /// were, as [`Settings::other`] is.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// One window of the last session: its tabs and where it was.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct SessionWindow {
+    /// Holds the window's unknown keys too ([`Session::other`]): a flattened map takes every key
+    /// the fields don't, so a second one here would get the session's keys over again.
     #[serde(flatten)]
     pub(crate) session: Session,
     pub(crate) place: Option<WindowPlace>,
@@ -428,7 +443,7 @@ impl SessionWindow {
 
 /// Where the Properties window was last, in logical pixels. The height is only kept when the user
 /// sized the window; otherwise it fits its content.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PropertiesPlace {
     pub(crate) x: f32,
     pub(crate) y: f32,
@@ -438,10 +453,14 @@ pub(crate) struct PropertiesPlace {
     /// Scale of the monitor the size was saved on; absent in older files (then used as is).
     #[serde(default)]
     pub(crate) scale: Option<f32>,
+    /// Keys this version doesn't know, such as a later version's: kept and written back as they
+    /// were, as [`Settings::other`] is.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Last window position and size in logical pixels. When maximized this is the restored size.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct WindowPlace {
     pub(crate) x: f32,
     pub(crate) y: f32,
@@ -449,6 +468,10 @@ pub(crate) struct WindowPlace {
     pub(crate) height: f32,
     #[serde(default)]
     pub(crate) maximized: bool,
+    /// Keys this version doesn't know, such as a later version's: kept and written back as they
+    /// were, as [`Settings::other`] is.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// What back and forward move through.
@@ -512,10 +535,14 @@ pub(crate) struct RemotePlace {
     pub(crate) url: PathBuf,
     /// SFTP private key file; `None` signs in with a password or an SSH agent.
     pub(crate) key_file: Option<PathBuf>,
+    /// Keys this version doesn't know, such as a later version's: kept and written back as they
+    /// were, as [`Settings::other`] is.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// User-resized column widths in pixels (`None` is the default). For Name this is a cap; it still shrinks in narrow windows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct ColumnWidths {
     pub(crate) name: Option<u16>,
@@ -528,6 +555,10 @@ pub(crate) struct ColumnWidths {
     pub(crate) attributes: Option<u16>,
     pub(crate) link_target: Option<u16>,
     pub(crate) location: Option<u16>,
+    /// Keys this version doesn't know, such as a later version's: kept and written back as they
+    /// were, as [`Settings::other`] is.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
 
 impl ColumnWidths {
@@ -565,7 +596,7 @@ impl ColumnWidths {
 
 /// Column view widths the user dragged or fitted, in pixels (`None`: the default). One set for
 /// every folder, so the columns don't jump while browsing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct ColumnViewWidths {
     /// The parent folder's column.
@@ -573,6 +604,10 @@ pub(crate) struct ColumnViewWidths {
     /// The current folder's column; the preview takes the rest. `None`: it fills what the
     /// preview leaves.
     pub(crate) current: Option<u16>,
+    /// Keys this version doesn't know, such as a later version's: kept and written back as they
+    /// were, as [`Settings::other`] is.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Where folders sort.
@@ -626,7 +661,7 @@ impl Language {
 pub(crate) use arke_ui::theme::Density;
 
 /// How long reading a drive's whole file table through the index service took (Properties).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct TableTime {
     pub(crate) ms: u64,
     /// Read to the end. Otherwise it was stopped: a walk that had run `ms` (the read starting
@@ -634,6 +669,10 @@ pub(crate) struct TableTime {
     /// under twice the table's time: the read started no later than the table takes, and hadn't
     /// ended.
     pub(crate) done: bool,
+    /// Keys this version doesn't know, such as a later version's: kept and written back as they
+    /// were, as [`Settings::other`] is.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
 
 impl TableTime {
@@ -1727,7 +1766,7 @@ impl Settings {
         if self.session_windows.is_empty() && !self.session.tabs.is_empty() {
             self.session_windows = vec![SessionWindow {
                 session: self.session.clone(),
-                place: self.window,
+                place: self.window.clone(),
             }];
         }
     }
@@ -1863,6 +1902,7 @@ impl Settings {
             tabs,
             active: 0,
             workspace: None,
+            other: serde_json::Map::new(),
         }
     }
 
@@ -1952,7 +1992,7 @@ impl Settings {
     pub(crate) fn imported(&self, mut from: Self) -> Self {
         from.session.clone_from(&self.session);
         from.session_windows.clone_from(&self.session_windows);
-        from.window = self.window;
+        from.window.clone_from(&self.window);
         from.recent.clone_from(&self.recent);
         from.redirection_guard_by_policy = self.redirection_guard_by_policy;
         from.taskbar_pins_id.clone_from(&self.taskbar_pins_id);
@@ -2154,12 +2194,14 @@ mod tests {
             synced: false,
             home: false,
             page: None,
+            other: serde_json::Map::new(),
         };
         let window = |path: &str| SessionWindow {
             session: Session {
                 tabs: vec![tab(path)],
                 active: 0,
                 workspace: None,
+                other: serde_json::Map::new(),
             },
             place: None,
         };
@@ -2357,6 +2399,7 @@ mod tests {
             synced: false,
             home: false,
             page: None,
+            other: serde_json::Map::new(),
         });
         mine.session_windows.push(SessionWindow {
             session: mine.session.clone(),
@@ -2725,6 +2768,7 @@ mod tests {
         let place = |url: &str, key: Option<&str>| RemotePlace {
             url: PathBuf::from(url),
             key_file: key.map(PathBuf::from),
+            other: serde_json::Map::new(),
         };
         s.save_remote_place(place("sftp://a@nas", None));
         s.save_remote_place(place("https://dav.example.com/files", None));
@@ -2836,7 +2880,7 @@ mod tests {
 
     /// A file from a later version: unknown enum values (also nested, and a value of another
     /// shape), unknown top-level keys (one holding nested objects), unknown keys inside known
-    /// structs (which load, but only top-level keys are kept) and a higher version.
+    /// structs (kept in their objects) and a higher version.
     const FUTURE: &str = r##"{
         "version": 99,
         "material": "glass",
@@ -2858,11 +2902,15 @@ mod tests {
 
     /// The keys of [`FUTURE`] this version doesn't know, kept as they were.
     fn future_keys() -> serde_json::Map<String, serde_json::Value> {
-        serde_json::from_value(serde_json::json!({
+        object(serde_json::json!({
             "future_switch": true,
             "future_look": {"glow": {"strength": 3, "colors": ["#fff", "#000"]}}
         }))
-        .unwrap()
+    }
+
+    /// The map of a JSON object, as a struct's kept keys hold it.
+    fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        serde_json::from_value(value).unwrap()
     }
 
     /// A later version's file loads with every setting this version knows, falls back to the
@@ -2883,6 +2931,7 @@ mod tests {
             hidden_sections: vec![SidebarSection::Shelf],
             column_widths: ColumnWidths {
                 name: Some(300),
+                other: object(serde_json::json!({"rating": 80})),
                 ..ColumnWidths::default()
             },
             session_windows: vec![SessionWindow {
@@ -2895,9 +2944,11 @@ mod tests {
                         synced: false,
                         home: false,
                         page: None,
+                        other: object(serde_json::json!({"color": "red"})),
                     }],
                     active: 0,
                     workspace: None,
+                    other: serde_json::Map::new(),
                 },
                 place: None,
             }],
@@ -2913,6 +2964,8 @@ mod tests {
         assert_eq!(saved["version"], 99, "a later version's number is kept");
         assert_eq!(saved["future_switch"], true);
         assert_eq!(saved["future_look"], future_keys()["future_look"]);
+        assert_eq!(saved["column_widths"]["rating"], 80);
+        assert_eq!(saved["session_windows"][0]["tabs"][0]["color"], "red");
         assert_eq!(saved["show_hidden"], true);
         assert_eq!(saved["density"], "compact");
         assert_eq!(saved["material"], "mica");
@@ -2922,6 +2975,233 @@ mod tests {
             "0.10 reads it"
         );
         assert_eq!(load(&path), Some(loaded), "and it reads back the same");
+    }
+
+    /// A later version's keys inside each nested object of the file: a session tab, the session
+    /// and its saved workspace, a session window and its place, the window place, the Properties
+    /// window's place, a remote place, the column widths, the column view widths and a drive's
+    /// table time.
+    const FUTURE_NESTED: &str = r##"{
+        "show_hidden": true,
+        "session": {
+            "tabs": [{"panes": ["C:\\a"], "tab_color": "red"}],
+            "active": 0,
+            "workspace": {"name": "Work", "tabs": [0], "workspace_icon": "star"},
+            "session_mark": 1
+        },
+        "session_windows": [
+            {
+                "tabs": [{"panes": ["C:\\b"], "tab_color": "blue"}],
+                "active": 0,
+                "place": {"x": 10, "y": 20, "width": 900, "height": 700, "monitor": "DISPLAY2"},
+                "window_mark": {"a": [1, 2]}
+            }
+        ],
+        "window": {"x": 10, "y": 20, "width": 900, "height": 700, "snapped": "left"},
+        "properties_window": {"x": 5, "y": 6, "width": 500, "pane": "details"},
+        "remote_places": [{"url": "sftp://a@nas", "port_knock": [1, 2, 3]}],
+        "column_widths": {"name": 300, "rating": 80},
+        "column_view_widths": {"parent": 200, "preview": 400},
+        "mft_list": {"C:\\": {"ms": 900, "done": true, "method": "usn"}}
+    }"##;
+
+    /// Where each of [`FUTURE_NESTED`]'s unknown keys is (a JSON pointer).
+    const FUTURE_NESTED_KEYS: [&str; 12] = [
+        "/session/tabs/0/tab_color",
+        "/session/workspace/workspace_icon",
+        "/session/session_mark",
+        "/session_windows/0/tabs/0/tab_color",
+        "/session_windows/0/window_mark",
+        "/session_windows/0/place/monitor",
+        "/window/snapped",
+        "/properties_window/pane",
+        "/remote_places/0/port_knock",
+        "/column_widths/rating",
+        "/column_view_widths/preview",
+        "/mft_list/C:\\/method",
+    ];
+
+    /// A later version's keys inside nested objects load into the object they were in and are
+    /// written back there when an unrelated setting changes: going back to an older version (a
+    /// nightly or rc to stable) and forward again loses nothing.
+    #[test]
+    fn a_later_versions_keys_inside_nested_settings_are_kept() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let path = tmp_dir.path().join("settings.json");
+        std::fs::write(&path, FUTURE_NESTED).unwrap();
+        let mut loaded = load(&path).expect("a later version's file loads");
+        let keys = |map: &serde_json::Map<String, serde_json::Value>| {
+            map.keys().cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&loaded.session.tabs[0].other), ["tab_color"]);
+        assert_eq!(keys(&loaded.session.other), ["session_mark"]);
+        let workspace = loaded.session.workspace.as_ref().unwrap();
+        assert_eq!(keys(&workspace.other), ["workspace_icon"]);
+        let window = &loaded.session_windows[0];
+        assert_eq!(keys(&window.session.tabs[0].other), ["tab_color"]);
+        assert_eq!(
+            keys(&window.session.other),
+            ["window_mark"],
+            "the window's own unknown keys, not its place"
+        );
+        assert_eq!(keys(&window.place.as_ref().unwrap().other), ["monitor"]);
+        assert_eq!(keys(&loaded.window.as_ref().unwrap().other), ["snapped"]);
+        assert_eq!(
+            keys(&loaded.properties_window.as_ref().unwrap().other),
+            ["pane"]
+        );
+        assert_eq!(keys(&loaded.remote_places[0].other), ["port_knock"]);
+        assert_eq!(keys(&loaded.column_widths.other), ["rating"]);
+        assert_eq!(loaded.column_widths.name, Some(300));
+        assert_eq!(keys(&loaded.column_view_widths.other), ["preview"]);
+        assert_eq!(keys(&loaded.mft_list[r"C:\"].other), ["method"]);
+        assert!(loaded.other.is_empty(), "none of them at the top level");
+
+        // An unrelated change is saved.
+        loaded.show_hidden = false;
+        save(&path, &loaded).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let future: serde_json::Value = serde_json::from_str(FUTURE_NESTED).unwrap();
+        for pointer in FUTURE_NESTED_KEYS {
+            assert!(saved.pointer(pointer).is_some(), "{pointer} is lost");
+            assert_eq!(saved.pointer(pointer), future.pointer(pointer), "{pointer}");
+        }
+        assert_eq!(saved["show_hidden"], false);
+        assert!(
+            serde_json::from_slice::<Look010>(&bytes).is_ok(),
+            "0.10 reads it"
+        );
+        assert_eq!(load(&path), Some(loaded), "and it reads back the same");
+    }
+
+    /// A file of this version with nothing unknown in it saves byte for byte as it was, and its
+    /// nested objects hold their fields and nothing more: an empty map of kept keys writes
+    /// nothing.
+    #[test]
+    fn a_current_file_saves_byte_for_byte_as_it_was() {
+        let place = WindowPlace {
+            x: 10.,
+            y: 20.,
+            width: 1200.,
+            height: 800.,
+            maximized: true,
+            other: serde_json::Map::new(),
+        };
+        let session = Session {
+            tabs: vec![SessionTab {
+                panes: vec![PathBuf::from(r"D:\projects"), PathBuf::from(r"D:\notes")],
+                active_pane: 1,
+                ratio: 0.4,
+                pinned: true,
+                synced: true,
+                home: false,
+                page: Some(SessionPage::Recycle),
+                other: serde_json::Map::new(),
+            }],
+            active: 0,
+            workspace: Some(SessionWorkspace {
+                name: "Work".to_owned(),
+                tabs: vec![0],
+                other: serde_json::Map::new(),
+            }),
+            other: serde_json::Map::new(),
+        };
+        let settings = Settings {
+            show_hidden: true,
+            session: session.clone(),
+            session_windows: vec![SessionWindow {
+                session,
+                place: Some(place.clone()),
+            }],
+            window: Some(place),
+            properties_window: Some(PropertiesPlace {
+                x: 5.,
+                y: 6.,
+                width: 500.,
+                height: Some(400.),
+                scale: Some(1.5),
+                other: serde_json::Map::new(),
+            }),
+            remote_places: vec![RemotePlace {
+                url: PathBuf::from("sftp://a@nas"),
+                key_file: Some(PathBuf::from(r"C:\k\id_ed25519")),
+                other: serde_json::Map::new(),
+            }],
+            column_widths: ColumnWidths {
+                name: Some(300),
+                ..ColumnWidths::default()
+            },
+            column_view_widths: ColumnViewWidths {
+                parent: Some(200),
+                ..ColumnViewWidths::default()
+            },
+            mft_list: [(
+                r"C:\".to_owned(),
+                TableTime {
+                    ms: 900,
+                    done: true,
+                    other: serde_json::Map::new(),
+                },
+            )]
+            .into(),
+            ..Settings::default()
+        };
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let path = tmp_dir.path().join("settings.json");
+        save(&path, &settings).unwrap();
+        let first = std::fs::read(&path).unwrap();
+
+        let value: serde_json::Value = serde_json::from_slice(&first).unwrap();
+        let keys = |pointer: &str| -> Vec<String> {
+            let mut keys: Vec<String> = value
+                .pointer(pointer)
+                .and_then(serde_json::Value::as_object)
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect();
+            keys.sort();
+            keys
+        };
+        let tab = ["active_pane", "page", "panes", "pinned", "ratio", "synced"];
+        let place = ["height", "maximized", "width", "x", "y"];
+        assert_eq!(keys("/session"), ["active", "tabs", "workspace"]);
+        assert_eq!(keys("/session/tabs/0"), tab);
+        assert_eq!(keys("/session/workspace"), ["name", "tabs"]);
+        assert_eq!(
+            keys("/session_windows/0"),
+            ["active", "place", "tabs", "workspace"]
+        );
+        assert_eq!(keys("/session_windows/0/tabs/0"), tab);
+        assert_eq!(keys("/session_windows/0/place"), place);
+        assert_eq!(keys("/window"), place);
+        assert_eq!(
+            keys("/properties_window"),
+            ["height", "scale", "width", "x", "y"]
+        );
+        assert_eq!(keys("/remote_places/0"), ["key_file", "url"]);
+        assert_eq!(
+            keys("/column_widths"),
+            [
+                "attributes",
+                "created",
+                "extension",
+                "link_target",
+                "location",
+                "modified",
+                "name",
+                "size",
+                "type"
+            ]
+        );
+        assert_eq!(keys("/column_view_widths"), ["current", "parent"]);
+        assert_eq!(keys("/mft_list/C:\\"), ["done", "ms"]);
+
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded, settings);
+        save(&path, &loaded).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), first, "byte for byte");
     }
 
     /// The keys read or written by code of their own are not kept unread: `backdrop` is written
@@ -3049,6 +3329,7 @@ mod tests {
             width: 1200.,
             height: 800.,
             maximized: true,
+            other: serde_json::Map::new(),
         };
         let session = Session {
             tabs: vec![SessionTab {
@@ -3059,9 +3340,11 @@ mod tests {
                 synced: false,
                 home: false,
                 page: Some(SessionPage::Settings),
+                other: serde_json::Map::new(),
             }],
             active: 0,
             workspace: None,
+            other: serde_json::Map::new(),
         };
         let v0_11 = Settings {
             material: Material::Acrylic,
@@ -3096,7 +3379,7 @@ mod tests {
             session: session.clone(),
             session_windows: vec![SessionWindow {
                 session,
-                place: Some(place),
+                place: Some(place.clone()),
             }],
             window: Some(place),
             ..Settings::default()

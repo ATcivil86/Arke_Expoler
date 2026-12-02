@@ -62,6 +62,7 @@ fn saved(cx: &mut VisualTestContext) -> ColumnViewWidths {
             .read(cx)
             .settings
             .column_view_widths
+            .clone()
     })
 }
 

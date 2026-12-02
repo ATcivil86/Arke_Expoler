@@ -215,7 +215,7 @@ pub(crate) fn open_explorer_window(
         // Window position: the first window uses the last one; later windows are centered instead
         // of stacking.
         let place = (first_window && bench.is_none())
-            .then_some(store.settings.window)
+            .then(|| store.settings.window.clone())
             .flatten();
         if store.loaded {
             update::start_handled();
@@ -225,7 +225,7 @@ pub(crate) fn open_explorer_window(
             sessions,
             pinned,
             place,
-            store.settings.window,
+            store.settings.window.clone(),
             store.settings.single_window,
             store.loaded,
         )
@@ -276,7 +276,7 @@ pub(crate) fn open_explorer_window(
     let path = last
         .or_else(|| front.as_ref().and_then(|w| w.first_folder().cloned()))
         .unwrap_or_else(home_folder);
-    let place = front.as_ref().and_then(|w| w.place).or(place);
+    let place = front.as_ref().and_then(|w| w.place.clone()).or(place);
     let restored = place.and_then(|p| restored_bounds(p, cx));
     let start = WindowStart {
         path,

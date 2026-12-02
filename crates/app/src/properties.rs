@@ -293,13 +293,16 @@ pub(crate) fn start_bounds(
     let saved = SettingsStore::global(cx)
         .read(cx)
         .settings
-        .properties_window;
+        .properties_window
+        .clone();
     let height = saved
+        .as_ref()
         .and_then(|p| p.height)
         .unwrap_or_else(|| sc(START_HEIGHT));
     // A width saved by the old, narrow window would only give a single column: start afresh.
-    let narrow = saved.is_some_and(|p| p.width < sc(MIN_WIDTH));
+    let narrow = saved.as_ref().is_some_and(|p| p.width < sc(MIN_WIDTH));
     let width = saved
+        .as_ref()
         .filter(|p| !narrow && p.width >= sc(MIN_WIDTH))
         .map_or_else(|| sc(WIDTH), |p| p.width.min(sc(1200.)));
     let fresh = size(px(width), px(height));
@@ -430,6 +433,7 @@ impl Properties {
             .read(cx)
             .settings
             .properties_window
+            .as_ref()
             .is_some_and(|p| p.height.is_some());
         let mut subscriptions = vec![
             cx.subscribe_in(
@@ -525,6 +529,7 @@ impl Properties {
             width: f32::from(bounds.size.width),
             height: self.user_sized.then_some(height),
             scale: Some(window.scale_factor()),
+            other: serde_json::Map::new(),
         };
         SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(|s| s.properties_window = Some(place), cx);
@@ -630,7 +635,7 @@ impl Properties {
             }
             Msg::TableTime(volume, time) => {
                 use crate::settings::TableTime;
-                TableTime::learn(&mut self.table_times, volume.clone(), time);
+                TableTime::learn(&mut self.table_times, volume.clone(), time.clone());
                 crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
                     store.update(|s| TableTime::learn(&mut s.mft_list, volume, time), cx);
                 });
@@ -1839,17 +1844,19 @@ fn count_folder_by(
             Some(TableTime {
                 ms: ms(started),
                 done: true,
+                other: serde_json::Map::new(),
             })
         } else if stopped {
             Some(TableTime {
                 ms: ms(since),
                 done: false,
+                other: serde_json::Map::new(),
             })
         } else {
             None
         };
         if let Some(time) = time {
-            TableTime::learn(&mut times.lock(), key.clone(), time);
+            TableTime::learn(&mut times.lock(), key.clone(), time.clone());
             let _ = tx.send(Msg::TableTime(key.clone(), time));
         }
         result
@@ -1868,8 +1875,10 @@ fn count_folder_by(
         );
         return (space, how.get());
     }
-    let known = times.lock().get(&key).copied();
-    let overtake = known.map(|t| std::time::Duration::from_millis(t.ms));
+    let overtake = times
+        .lock()
+        .get(&key)
+        .map(|t| std::time::Duration::from_millis(t.ms));
     let stop_walk = AtomicBool::new(false);
     let stop_table = AtomicBool::new(false);
     let (done_tx, done_rx) = flume::bounded::<std::io::Result<Space>>(1);
@@ -3354,7 +3363,14 @@ mod count_folder_tests {
     }
 
     fn known(ms: u64, done: bool) -> BTreeMap<String, TableTime> {
-        BTreeMap::from([(r"C:\".to_owned(), TableTime { ms, done })])
+        BTreeMap::from([(
+            r"C:\".to_owned(),
+            TableTime {
+                ms,
+                done,
+                other: serde_json::Map::new(),
+            },
+        )])
     }
 
     /// A drive is counted from its file table, and how long that took is remembered.
@@ -3417,7 +3433,7 @@ mod count_folder_tests {
         let (bytes, learned) = count(&fs, &slow, &known(1, false), ssd, r"C:\w");
         assert_eq!(bytes, 100);
         assert!(
-            matches!(learned[..], [TableTime { ms, done: false }] if ms >= 120),
+            matches!(learned[..], [TableTime { ms, done: false, .. }] if ms >= 120),
             "{learned:?}"
         );
     }
@@ -3559,7 +3575,14 @@ mod count_folder_tests {
         let counted = |bytes, counting| Msg::Space(space_of(bytes), counting);
         let kept = coalesce(vec![
             counted(1, Counting::Running),
-            Msg::TableTime(r"C:\".to_owned(), TableTime { ms: 5, done: true }),
+            Msg::TableTime(
+                r"C:\".to_owned(),
+                TableTime {
+                    ms: 5,
+                    done: true,
+                    other: serde_json::Map::new(),
+                },
+            ),
             counted(2, Counting::Running),
             Msg::Hash(HashState::Running(10)),
             counted(3, Counting::Done),
@@ -3582,8 +3605,16 @@ mod count_folder_tests {
     fn table_times_keep_what_is_known_best() {
         let mut times = BTreeMap::new();
         let c = || r"C:\".to_owned();
-        let at_least = |ms| TableTime { ms, done: false };
-        let took = |ms| TableTime { ms, done: true };
+        let at_least = |ms| TableTime {
+            ms,
+            done: false,
+            other: serde_json::Map::new(),
+        };
+        let took = |ms| TableTime {
+            ms,
+            done: true,
+            other: serde_json::Map::new(),
+        };
         TableTime::learn(&mut times, c(), at_least(30));
         TableTime::learn(&mut times, c(), at_least(10));
         assert_eq!(times[r"C:\"], at_least(30));

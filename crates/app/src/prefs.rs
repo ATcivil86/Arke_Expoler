@@ -343,6 +343,7 @@ pub(crate) fn stored_view_column_widths() -> crate::settings::ColumnViewWidths {
     crate::settings::ColumnViewWidths {
         parent: get(ViewColumn::Parent),
         current: get(ViewColumn::Current),
+        other: serde_json::Map::new(),
     }
 }
 
@@ -436,7 +437,7 @@ pub(crate) fn apply(settings: &Settings, cx: &mut App) {
         u32::from(v).clamp(PREVIEW_SPLIT_RANGE.0, PREVIEW_SPLIT_RANGE.1)
     });
     changed |= PREVIEW_SPLIT.swap(split, Ordering::Relaxed) != split;
-    let view_columns = settings.column_view_widths;
+    let view_columns = &settings.column_view_widths;
     for (col, width) in [
         (ViewColumn::Parent, view_columns.parent),
         (ViewColumn::Current, view_columns.current),

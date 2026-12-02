@@ -91,6 +91,7 @@ fn tab(path: &str) -> SessionTab {
         synced: false,
         home: false,
         page: None,
+        other: serde_json::Map::new(),
     }
 }
 
@@ -158,6 +159,7 @@ fn saved_window(paths: &[&str], place: Option<WindowPlace>) -> SessionWindow {
             workspace: None,
             tabs: paths.iter().map(|path| tab(path)).collect(),
             active: 0,
+            other: serde_json::Map::new(),
         },
         place,
     }
@@ -562,6 +564,7 @@ fn last_tabs_restores_every_window(cx: &mut TestAppContext) {
         width: 900.,
         height: 700.,
         maximized: false,
+        other: serde_json::Map::new(),
     };
     settings(cx, |s| {
         s.start_location = StartLocation::LastSession;
@@ -591,7 +594,10 @@ fn last_tabs_restores_every_window(cx: &mut TestAppContext) {
     // Saved again in the same order, the front window first.
     assert_eq!(saved_firsts(cx), [p(r"C:\a"), p(r"C:\c"), p(r"C:\d")]);
     let saved = saved_windows(cx);
-    assert_eq!(saved[1].place.map(|p| (p.x, p.width)), Some((40., 900.)));
+    assert_eq!(
+        saved[1].place.as_ref().map(|p| (p.x, p.width)),
+        Some((40., 900.))
+    );
 }
 
 /// Settings read only after the first window opened (a slow disk): that window takes the window
@@ -892,6 +898,7 @@ fn saved_window_with_pins(paths: &[&str], pinned: &[&str]) -> SessionWindow {
                 })
                 .collect(),
             active: 0,
+            other: serde_json::Map::new(),
         },
         place: None,
     }

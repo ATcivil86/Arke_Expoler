@@ -68,6 +68,7 @@ impl Workspace {
                 home: self.tab_has_home(ix),
                 page: self.tab_page(ix),
                 panes,
+                other: serde_json::Map::new(),
             });
         }
         let workspace =
@@ -76,11 +77,13 @@ impl Workspace {
                 .map(|s| crate::settings::SessionWorkspace {
                     name: s.name().to_owned(),
                     tabs: shown_tabs,
+                    other: serde_json::Map::new(),
                 });
         crate::settings::Session {
             active: self.active.min(tabs.len().saturating_sub(1)),
             tabs,
             workspace,
+            other: serde_json::Map::new(),
         }
     }
 
@@ -192,7 +195,7 @@ impl Workspace {
                 .await;
             cx.update(|cx| {
                 SettingsStore::global(cx).update(cx, |s, cx| {
-                    s.update(|st| st.window = Some(place), cx);
+                    s.update(|st| st.window = Some(place.clone()), cx);
                 });
                 crate::session::save_place(id, place, cx);
             });
@@ -212,5 +215,6 @@ fn window_place(window: &Window) -> crate::settings::WindowPlace {
         width: f32::from(bounds.size.width),
         height: f32::from(bounds.size.height),
         maximized,
+        other: serde_json::Map::new(),
     }
 }
