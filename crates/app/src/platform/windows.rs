@@ -25,10 +25,10 @@ use windows::Win32::System::Time::{
     FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
-    FOLDERID_Profile, FOLDERID_Videos, KF_FLAG_DONT_VERIFY, SEE_MASK_FLAG_HINST_IS_SITE,
-    SEE_MASK_FLAG_LOG_USAGE, SEE_MASK_NOASYNC, SHARD_PATHW, SHAddToRecentDocs, SHELLEXECUTEINFOW,
-    SHGetKnownFolderPath, ShellExecuteExW,
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_NetHood,
+    FOLDERID_Pictures, FOLDERID_Profile, FOLDERID_Videos, KF_FLAG_DONT_VERIFY,
+    SEE_MASK_FLAG_HINST_IS_SITE, SEE_MASK_FLAG_LOG_USAGE, SEE_MASK_NOASYNC, SHARD_PATHW,
+    SHAddToRecentDocs, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{GUID, Interface, PCWSTR};
@@ -762,6 +762,7 @@ impl Shell for WinShell {
             });
         }
         log_hidden_drives(hidden);
+        places.extend(network_shortcuts());
         places.extend(wsl_distros().into_iter().map(|name| Place {
             path: PathBuf::from(format!(r"\\wsl.localhost\{name}")),
             label: name,
@@ -2892,6 +2893,60 @@ pub(crate) fn read_shortcut(path: &Path) -> Option<(PathBuf, bool)> {
     ))
 }
 
+/// Reads Windows Explorer's "Network locations" (`FOLDERID_NetHood`).
+fn network_shortcuts() -> Vec<Place> {
+    let Some(root) = known_folder(&FOLDERID_NetHood) else {
+        return Vec::new();
+    };
+    read_network_shortcuts(&root, read_shortcut)
+}
+
+fn read_network_shortcuts(
+    root: &Path,
+    resolve: impl Fn(&Path) -> Option<(PathBuf, bool)>,
+) -> Vec<Place> {
+    use std::io::Read as _;
+
+    const MAX_INI: u64 = 64 * 1024;
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let folder = entry.path();
+        let Ok(file) = std::fs::File::open(folder.join("desktop.ini")) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if file.take(MAX_INI).read_to_end(&mut bytes).is_err()
+            || !arke_core::folder_shortcut::is_folder_shortcut_bytes(&bytes)
+        {
+            continue;
+        }
+        let lnk = folder.join("target.lnk");
+        if !lnk.is_file() {
+            continue;
+        }
+        let Some((target, _)) = resolve(&lnk) else {
+            continue;
+        };
+        let label = entry.file_name().to_string_lossy().into_owned();
+        found.push(Place {
+            label,
+            path: target,
+            kind: PlaceKind::Drive {
+                remote: true,
+                space: None,
+            },
+        });
+    }
+    found.sort_by_key(|p| p.label.to_lowercase());
+    found
+}
+
 #[cfg(test)]
 mod floppy_tests {
     use super::*;
@@ -2914,5 +2969,93 @@ mod floppy_tests {
         let device = dos_device('C').expect("C: is mapped");
         assert!(device.starts_with(r"\Device\"), "{device}");
         assert!(!looks_like_floppy('C', Some(&device)));
+    }
+}
+
+#[cfg(test)]
+mod network_shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn imports_valid_folder_shortcuts_and_skips_incomplete_or_unresolvable_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        // Valid shortcut #1 (sorted second).
+        let nas = root.join("NAS Share");
+        std::fs::create_dir(&nas).unwrap();
+        std::fs::write(
+            nas.join("desktop.ini"),
+            "[.ShellClassInfo]\r\nCLSID2={0AFACED1-E828-11D1-9187-B532F1E9575D}\r\nFlags=2\r\n",
+        )
+        .unwrap();
+        std::fs::write(nas.join("target.lnk"), b"lnk").unwrap();
+
+        // Valid shortcut #2 (sorted first by lowercase label).
+        let docs = root.join("alpha Docs");
+        std::fs::create_dir(&docs).unwrap();
+        std::fs::write(
+            docs.join("desktop.ini"),
+            "[.ShellClassInfo]\r\nCLSID2={0afaced1-e828-11d1-9187-b532f1e9575d}\r\n",
+        )
+        .unwrap();
+        std::fs::write(docs.join("target.lnk"), b"lnk").unwrap();
+
+        // Missing CLSID2 -> skipped.
+        let plain = root.join("PlainFolder");
+        std::fs::create_dir(&plain).unwrap();
+        std::fs::write(plain.join("desktop.ini"), "[.ShellClassInfo]\r\nFlags=2\r\n").unwrap();
+        std::fs::write(plain.join("target.lnk"), b"lnk").unwrap();
+
+        // Missing target.lnk -> skipped.
+        let no_lnk = root.join("NoTargetLnk");
+        std::fs::create_dir(&no_lnk).unwrap();
+        std::fs::write(
+            no_lnk.join("desktop.ini"),
+            "[.ShellClassInfo]\r\nCLSID2={0AFACED1-E828-11D1-9187-B532F1E9575D}\r\n",
+        )
+        .unwrap();
+
+        // Unresolvable target.lnk (e.g. non-filesystem URL) -> skipped.
+        let ftp = root.join("FtpSite");
+        std::fs::create_dir(&ftp).unwrap();
+        std::fs::write(
+            ftp.join("desktop.ini"),
+            "[.ShellClassInfo]\r\nCLSID2={0AFACED1-E828-11D1-9187-B532F1E9575D}\r\n",
+        )
+        .unwrap();
+        std::fs::write(ftp.join("target.lnk"), b"lnk").unwrap();
+
+        // Plain file at root -> skipped.
+        std::fs::write(root.join("stray.txt"), b"x").unwrap();
+
+        let places = read_network_shortcuts(root, |lnk| {
+            let folder = lnk.parent()?.file_name()?.to_str()?;
+            match folder {
+                "NAS Share" => Some((PathBuf::from(r"\\nas\share"), true)),
+                "alpha Docs" => Some((PathBuf::from(r"\\server\docs"), true)),
+                _ => None,
+            }
+        });
+
+        assert_eq!(places.len(), 2);
+        assert_eq!(places[0].label, "alpha Docs");
+        assert_eq!(places[0].path, PathBuf::from(r"\\server\docs"));
+        assert_eq!(
+            places[0].kind,
+            PlaceKind::Drive {
+                remote: true,
+                space: None,
+            }
+        );
+        assert_eq!(places[1].label, "NAS Share");
+        assert_eq!(places[1].path, PathBuf::from(r"\\nas\share"));
+        assert_eq!(
+            places[1].kind,
+            PlaceKind::Drive {
+                remote: true,
+                space: None,
+            }
+        );
     }
 }

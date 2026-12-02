@@ -91,6 +91,14 @@ pub enum IoEvent {
         /// The file.
         path: PathBuf,
     },
+    /// The folder is a Windows folder shortcut (`desktop.ini` + `target.lnk`). The UI resolves
+    /// `target.lnk` and navigates to (or shells) its target instead.
+    FolderShortcut {
+        /// Request this answers.
+        generation: Gen,
+        /// The shortcut folder.
+        path: PathBuf,
+    },
     /// Changes in the listed directory, found by watching.
     Delta {
         /// Listing these changes apply to.
@@ -512,6 +520,8 @@ impl Job {
                 .spawn(move || job.watch_dir(&dir, opts.show_hidden));
         }
 
+        let mut has_desktop_ini = false;
+        let mut has_target_lnk = false;
         let mut entries: Vec<Entry> = Vec::new();
         // Entries up to here have their name order keys (made before each snapshot is cloned, so
         // each key is made once).
@@ -523,6 +533,11 @@ impl Job {
                 return;
             }
             let Ok(entry) = item else { continue };
+            if entry.name.eq_ignore_ascii_case("desktop.ini") {
+                has_desktop_ini = true;
+            } else if entry.name.eq_ignore_ascii_case("target.lnk") {
+                has_target_lnk = true;
+            }
             if entry.concealed(opts.show_hidden) {
                 hidden_count += 1;
                 continue;
@@ -553,6 +568,24 @@ impl Job {
                     cached: false,
                 });
             }
+        }
+        // Windows folder shortcuts (`desktop.ini` with folder-shortcut CLSID2 + `target.lnk`):
+        // only read `desktop.ini` when both marker filenames appeared in this folder.
+        if !shares
+            && has_desktop_ini
+            && has_target_lnk
+            && let Ok(bytes) = self.fs.read(&path.join("desktop.ini"), 64 * 1024)
+            && crate::folder_shortcut::is_folder_shortcut_bytes(&bytes)
+        {
+            if let Some(id) = self.watch_stop.lock().take()
+                && let Some(hub) = watch_hub::hub()
+            {
+                let _ = hub.send(watch_hub::Msg::Stop(id));
+            }
+            if !self.is_stale() {
+                self.send(IoEvent::FolderShortcut { generation, path });
+            }
+            return;
         }
         let enumerate = start.elapsed();
         let sort_start = Instant::now();
@@ -1716,5 +1749,63 @@ mod tests {
                 dir.display()
             );
         }
+    }
+
+    #[test]
+    fn folder_shortcut_emits_folder_shortcut_instead_of_listing() {
+        let fs = FakeFs::new();
+        let dir = PathBuf::from(r"C:\NetHood\share");
+        let hidden_system = 0x02 | 0x04;
+        fs.insert_dir(
+            &dir,
+            vec![
+                Entry::new(
+                    "desktop.ini",
+                    crate::entry::EntryKind::File,
+                    64,
+                    None,
+                    hidden_system,
+                ),
+                Entry::new("target.lnk", crate::entry::EntryKind::File, 128, None, 0),
+            ],
+        );
+        fs.set_content(
+            dir.join("desktop.ini"),
+            b"[.ShellClassInfo]\r\nCLSID2={0AFACED1-E828-11D1-9187-B532F1E9575D}\r\nFlags=2\r\n"
+                .to_vec(),
+        );
+        let (svc, events) = service(Arc::clone(&fs) as Arc<dyn Fs>);
+        let generation = svc.navigate(dir.clone(), opts(false));
+        assert!(wait_for(&events, Duration::from_secs(2), |e| matches!(
+            e,
+            IoEvent::FolderShortcut { generation: g, path } if *g == generation && *path == dir
+        )));
+        assert!(!events.lock().iter().any(|e| matches!(
+            e,
+            IoEvent::Listing { generation: g, .. } if *g == generation
+        )));
+    }
+
+    #[test]
+    fn folder_without_clsid2_lists_normally() {
+        let fs = FakeFs::new();
+        let dir = PathBuf::from(r"C:\NormalFolder");
+        fs.insert_dir(
+            &dir,
+            vec![
+                Entry::new("desktop.ini", crate::entry::EntryKind::File, 32, None, 0x02),
+                Entry::new("target.lnk", crate::entry::EntryKind::File, 128, None, 0),
+            ],
+        );
+        fs.set_content(
+            dir.join("desktop.ini"),
+            b"[.ShellClassInfo]\r\nLocalizedResourceName=Custom\r\n".to_vec(),
+        );
+        let (svc, events) = service(Arc::clone(&fs) as Arc<dyn Fs>);
+        let generation = svc.navigate(dir, opts(false));
+        assert!(wait_for(&events, Duration::from_secs(2), |e| matches!(
+            e,
+            IoEvent::Listing { generation: g, complete: true, .. } if *g == generation
+        )));
     }
 }
