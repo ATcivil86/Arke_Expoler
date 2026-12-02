@@ -308,9 +308,7 @@ fn f2_renames_the_open_mapped_drive(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_mapped_drive_is_renamed_on_home(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     assert!(cx.debug_bounds(r"home-card docs (\\nas) (Z:)").is_some());
     ws.update_in(cx, |ws, window, cx| {
@@ -536,10 +534,8 @@ fn a_mapped_drive_moves_under_this_pc_while_network_is_hidden(cx: &mut TestAppCo
 #[gpui::test]
 fn home_follows_hidden_network(cx: &mut TestAppContext) {
     use crate::settings::SidebarSection;
-    let (ws, cx) = window(cx);
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    let (_ws, cx) = window(cx);
+    open_home(cx, false);
     refresh(cx);
     let share_drawn =
         |cx: &mut VisualTestContext| cx.debug_bounds(r"home-card \\nas\docs").is_some();

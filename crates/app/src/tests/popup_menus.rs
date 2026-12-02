@@ -307,13 +307,11 @@ fn the_tab_menu_opens_in_a_window_of_its_own(cx: &mut TestAppContext) {
 fn a_settings_dropdown_closes_on_a_press_beside_it(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.simulate_resize(size(px(1400.), px(3000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
     for id in ["update", "update-channel"] {
         let at = cx.debug_bounds(id).expect(id).center();
@@ -678,7 +676,7 @@ fn the_path_bar_lists_the_drives_before_the_first_segment(cx: &mut TestAppContex
     cx.simulate_keystrokes("up up up enter");
     cx.run_until_parked();
     assert!(
-        ws.update(cx, |ws, cx| ws.home_favorites_for_test(cx).is_some()),
+        shown_page(cx) == Some(t!("home.title").into_owned()),
         "Home opens"
     );
 }

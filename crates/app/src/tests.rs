@@ -1901,6 +1901,142 @@ fn tab_paths(ws: &Workspace, cx: &App) -> Vec<Option<PathBuf>> {
         .collect()
 }
 
+/// The folders of every pane of every tab, as the session saves them.
+fn all_pane_paths(ws: &Workspace, cx: &App) -> Vec<Vec<PathBuf>> {
+    ws.session_snapshot(cx)
+        .tabs
+        .into_iter()
+        .map(|t| t.panes)
+        .collect()
+}
+
+/// Whether each tab is pinned, in order, as the session saves them.
+fn pinned_tabs(ws: &Workspace, cx: &App) -> Vec<bool> {
+    ws.session_snapshot(cx)
+        .tabs
+        .iter()
+        .map(|t| t.pinned)
+        .collect()
+}
+
+/// The window's tabs as a screen reader reads them, in order: each one's name (a split tab's
+/// titles joined, `a | b`) and whether it is the tab shown.
+fn tabs_read(cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    let tabs = t!("sidebar.tabs");
+    let Some(list) = screen
+        .with_role("TabList")
+        .find(|l| l.label().starts_with(&*tabs))
+    else {
+        return Vec::new();
+    };
+    list.descendants()
+        .into_iter()
+        .filter(|n| n.role() == "Tab")
+        .map(|n| (n.label().to_owned(), n.selected() == Some(true)))
+        .collect()
+}
+
+/// The names of the window's tabs, in order, as a screen reader reads them. A tab showing a page
+/// is named after the page (Home, Settings...).
+fn tab_names(cx: &mut VisualTestContext) -> Vec<String> {
+    tabs_read(cx).into_iter().map(|(name, _)| name).collect()
+}
+
+/// The page the shown tab shows (Home, Settings, the Recycle Bin, What's new), read from the
+/// tab's name; `None` while it shows a folder.
+fn shown_page(cx: &mut VisualTestContext) -> Option<String> {
+    let pages = [
+        t!("home.title"),
+        t!("settings.title"),
+        t!("recycle.title"),
+        t!("whats_new.title"),
+    ];
+    tabs_read(cx)
+        .into_iter()
+        .find(|(_, shown)| *shown)
+        .map(|(name, _)| name)
+        .filter(|name| pages.iter().any(|p| p == name))
+}
+
+/// Presses the control with `role` named `name`, as a screen reader's "click" does. For a name
+/// that controls of other roles share (a folder's tab, its tree row and its Home card).
+fn press_as(cx: &mut VisualTestContext, role: &str, name: &str) {
+    screen::connect(cx);
+    let id = screen::Screen::read(cx)
+        .with_role(role)
+        .find(|n| n.label() == name)
+        .unwrap_or_else(|| panic!("no {role} named {name:?} is shown"))
+        .id();
+    cx.simulate_a11y_action(id, gpui::AccessibleAction::Click);
+    cx.run_until_parked();
+}
+
+/// Opens the Settings card `title` that expands, as a screen reader does with its header.
+fn expand_card(cx: &mut VisualTestContext, title: &str) {
+    screen::connect(cx);
+    let id = screen::Screen::read(cx)
+        .with_role("Button")
+        .find(|n| n.label() == title)
+        .unwrap_or_else(|| panic!("no card named {title:?} is shown"))
+        .id();
+    cx.simulate_a11y_action(id, gpui::AccessibleAction::Expand);
+    cx.run_until_parked();
+}
+
+/// Shows the Settings category `title`, pressed in the category list.
+fn settings_category(cx: &mut VisualTestContext, title: &str) {
+    press_as(cx, "Tab", title);
+}
+
+/// Clicks the element drawn as `selector` with `modifiers` held.
+fn click_drawn_with(
+    cx: &mut VisualTestContext,
+    selector: &'static str,
+    modifiers: gpui::Modifiers,
+) {
+    cx.run_until_parked();
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should be drawn"));
+    cx.simulate_click(bounds.center(), modifiers);
+    cx.run_until_parked();
+}
+
+/// A middle click on the element drawn as `selector` (opens a page in a tab behind).
+fn middle_click_drawn(cx: &mut VisualTestContext, selector: &'static str) {
+    use gpui::{Modifiers, MouseButton};
+    cx.run_until_parked();
+    let at = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should be drawn"))
+        .center();
+    cx.simulate_mouse_down(at, MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Middle, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Opens Home from the sidebar's Home row; `new_tab`: with Ctrl held, in a new tab.
+fn open_home(cx: &mut VisualTestContext, new_tab: bool) {
+    let modifiers = if new_tab {
+        gpui::Modifiers::control()
+    } else {
+        gpui::Modifiers::none()
+    };
+    click_drawn_with(cx, "open-home", modifiers);
+}
+
+/// Opens the Recycle Bin from its row in the sidebar.
+fn open_recycle(cx: &mut VisualTestContext) {
+    press_as(cx, "TreeItem", &t!("recycle.title"));
+}
+
+/// Closes Settings from the sidebar's Settings row, which closes it while it is shown.
+fn close_settings(cx: &mut VisualTestContext) {
+    click_drawn(cx, "open-settings");
+}
+
 /// A fake bin with `names` (deleted from `C:\o`, newest first in the list), and the open
 /// Recycle Bin page once they are listed, read by a screen reader.
 fn open_recycle_page<'a>(
@@ -1926,9 +2062,7 @@ fn open_recycle_page<'a>(
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
     recycle_bin::read_bin(cx);
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
-    });
+    open_recycle(cx);
     assert!(
         ws.update(cx, |ws, _| ws.recycle_for_test()).is_some(),
         "page should be open"
@@ -2193,22 +2327,6 @@ fn read_settings<R>(
 ) -> Option<R> {
     let panel = ws.read_with(cx, |ws, _| ws.settings_panel_for_test())?;
     Some(panel.read_with(cx, f))
-}
-
-/// Acts on the Settings page, which must be open.
-fn update_settings<R>(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-    f: impl FnOnce(
-        &mut crate::workspace::SettingsPanel,
-        &mut gpui::Window,
-        &mut gpui::Context<crate::workspace::SettingsPanel>,
-    ) -> R,
-) -> R {
-    let panel = ws
-        .read_with(cx, |ws, _| ws.settings_panel_for_test())
-        .expect("Settings should be open");
-    panel.update_in(cx, f)
 }
 
 fn settings(cx: &mut VisualTestContext) -> crate::settings::Settings {

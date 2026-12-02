@@ -275,20 +275,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// What a folder tile on Home does (tests drive it without the page's own events).
-    #[cfg(test)]
-    pub(super) fn home_opens_folder(
-        &mut self,
-        path: std::path::PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(page) = self.home_here() {
-            let view = page.view.clone();
-            self.on_home_event(&view, &HomeEvent::OpenFolder(path), window, cx);
-        }
-    }
-
     pub(super) fn close_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = self.take_home_here() {
             self.dismiss_page(&page.owner, window, cx);

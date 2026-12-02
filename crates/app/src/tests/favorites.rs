@@ -1154,7 +1154,7 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
 fn the_tab_menu_shows_its_keys_on_the_right(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     // Home in a tab of its own, the active one.
-    ws.update_in(cx, |ws, window, cx| ws.open_home_for_test(true, window, cx));
+    open_home(cx, true);
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
     let close = t!("sidebar.close_tab").into_owned();

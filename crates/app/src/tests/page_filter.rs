@@ -38,12 +38,13 @@ fn one_selected() -> String {
     .into_owned()
 }
 
-/// The page's search box has the keyboard.
-fn in_page_box(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    let search = ws
-        .update(cx, |ws, cx| ws.page_search_for_test(cx))
-        .expect("the page has a search box");
-    cx.update(|window, cx| search.read(cx).is_focused(window, cx))
+/// A page's search box, named by its placeholder `name`, has the keyboard: a screen reader reads
+/// it as the focused text box.
+fn in_page_box(cx: &mut VisualTestContext, name: &str) -> bool {
+    screen::connect(cx);
+    screen::Screen::read(cx)
+        .focused()
+        .is_some_and(|n| n.role() == "TextInput" && n.label() == name)
 }
 
 /// #559: Ctrl+F on the Recycle Bin goes to its own search box (not to the folder under it), which
@@ -63,7 +64,7 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
     read_bin(cx);
-    ws.update_in(cx, crate::workspace::Workspace::open_recycle_for_test);
+    open_recycle(cx);
     assert!(
         ws.update(cx, |ws, _| ws.recycle_for_test()).is_some(),
         "page should be open"
@@ -75,14 +76,12 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
 
     cx.simulate_keystrokes("ctrl-f");
     cx.run_until_parked();
-    assert_eq!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()),
-        bin,
-        "the bin stays"
+    assert_eq!(shown_page(cx), bin, "the bin stays");
+    assert!(
+        in_page_box(cx, &t!("recycle.search_placeholder")),
+        "Ctrl+F is in the bin's own box, which says what it searches"
     );
-    assert!(in_page_box(&ws, cx), "Ctrl+F is in the bin's own box");
     assert!(!cx.update(|window, cx| view.read(cx).filter_focused_for_test(window, cx)));
-    assert_eq!(focused_box(cx), t!("recycle.search_placeholder"));
 
     // By name, fuzzily as in a folder.
     cx.simulate_input("rpt");
@@ -115,7 +114,7 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert_eq!(shown(cx), all, "clearing the filter restores the list");
-    assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), bin);
+    assert_eq!(shown_page(cx), bin);
 
     // Nothing matches: no rows; Esc in the box clears it and goes back to the list.
     cx.simulate_keystrokes("ctrl-f");
@@ -151,7 +150,7 @@ fn a_long_recycle_bin_filters_in_the_background(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
     read_bin(cx);
-    ws.update_in(cx, crate::workspace::Workspace::open_recycle_for_test);
+    open_recycle(cx);
     assert!(ws.update(cx, |ws, _| ws.recycle_for_test()).is_some());
     wait_screen(cx, "items not listed", |cx| bin_count(cx) == count as u64);
     cx.simulate_keystrokes("ctrl-f");
@@ -177,21 +176,21 @@ fn ctrl_f_on_home_searches_this_pc(cx: &mut TestAppContext) {
     let home = Some(t!("home.title").into_owned());
 
     for new_tab in [false, true] {
-        ws.update_in(cx, |ws, window, cx| {
-            ws.open_home_for_test(new_tab, window, cx);
-        });
+        open_home(cx, new_tab);
         cx.run_until_parked();
         let tabs = ws.update(cx, |ws, _| ws.tab_views().count());
         let tab = ws.update(cx, |ws, _| ws.active_view().clone());
         cx.simulate_keystrokes("ctrl-f");
         cx.run_until_parked();
-        assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), home);
-        assert!(in_page_box(&ws, cx), "Ctrl+F is in Home's box");
-        assert_eq!(focused_box(cx), t!("filter.computer_placeholder"));
+        assert_eq!(shown_page(cx), home);
+        assert!(
+            in_page_box(cx, &t!("filter.computer_placeholder")),
+            "Ctrl+F is in Home's box, which names this PC"
+        );
 
         cx.simulate_input("a");
         cx.run_until_parked();
-        assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), None);
+        assert_eq!(shown_page(cx), None);
         assert_eq!(
             ws.update(cx, |ws, _| ws.tab_views().count()),
             tabs,
@@ -221,21 +220,30 @@ fn ctrl_f_elsewhere_is_unchanged(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-f");
     cx.run_until_parked();
     assert!(cx.update(|window, cx| view.read(cx).filter_focused_for_test(window, cx)));
+    screen::connect(cx);
+    let page_boxes = [
+        t!("filter.computer_placeholder").into_owned(),
+        t!("recycle.search_placeholder").into_owned(),
+    ];
     assert!(
-        ws.update(cx, |ws, cx| ws.page_search_for_test(cx))
-            .is_none()
+        !screen::Screen::read(cx)
+            .with_role("TextInput")
+            .any(|n| page_boxes.iter().any(|b| b == n.label())),
+        "no page's search box is shown"
     );
     cx.simulate_keystrokes("escape");
 
-    ws.update_in(cx, crate::workspace::Workspace::open_settings_for_test);
+    cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    let settings = ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let settings = shown_page(cx);
     assert!(settings.is_some());
     cx.simulate_keystrokes("ctrl-f");
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), settings);
-    let input = read_settings(&ws, cx, |p, _| p.search_for_test()).unwrap();
-    assert!(cx.update(|window, cx| gpui::Focusable::focus_handle(&input, cx).is_focused(window)));
+    assert_eq!(shown_page(cx), settings);
+    assert!(
+        in_page_box(cx, &t!("settings.find_setting")),
+        "Ctrl+F is in Settings' own search box"
+    );
 }
 
 /// #562: while search results show in a tab, the tab, the window title and the path bar say so
@@ -252,7 +260,7 @@ fn search_results_name_the_search_in_the_tab_and_path_bar(cx: &mut TestAppContex
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\t"));
-    let titles = |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx));
+    let titles = tab_names;
     let tagged = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         cx.debug_bounds("path-search-tag").is_some()

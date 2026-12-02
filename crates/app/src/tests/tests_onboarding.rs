@@ -300,19 +300,23 @@ fn opens_again_from_the_palette(cx: &mut TestAppContext) {
 fn opens_again_from_settings_about(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
     change(cx, |s| s.onboarding_done = true);
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
     assert!(!shown(cx));
     click(cx, "setup-guide-open");
     assert!(shown(cx));
     assert_eq!(step(cx), Some(0));
+}
+
+/// Whether a tab of the window shows What's new.
+fn whats_new_tab(cx: &mut VisualTestContext) -> bool {
+    let title = t!("whats_new.title");
+    tab_names(cx).iter().any(|name| *name == title)
 }
 
 /// Someone who updates gets an entry in What's new, not the guide itself; the entry opens it,
@@ -327,7 +331,7 @@ fn an_update_offers_the_guide_in_whats_new(cx: &mut TestAppContext) {
     });
     ws.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    assert!(ws.update(cx, |ws, _| ws.whats_new_for_test().is_some()));
+    assert!(whats_new_tab(cx));
     assert!(!shown(cx), "not the guide itself");
     click(cx, "whats-new-guide-open");
     assert!(shown(cx));
@@ -347,10 +351,7 @@ fn the_whats_new_entry_shows_once(cx: &mut TestAppContext) {
         });
         ws.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
-        assert!(
-            ws.update(cx, |ws, _| ws.whats_new_for_test().is_some()),
-            "{version}: What's new opens"
-        );
+        assert!(whats_new_tab(cx), "{version}: What's new opens");
         assert_eq!(
             cx.debug_bounds("whats-new-guide").is_some(),
             entry,

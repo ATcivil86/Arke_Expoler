@@ -105,9 +105,7 @@ fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, Arc<FakeShell>, &mut V
             );
         });
     });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     settle(cx, "the recent files", |cx| {
         ws.update(cx, |ws, cx| ws.home_recent_for_test(cx))
             .is_some_and(|r| r.len() == 2)
@@ -219,11 +217,7 @@ fn enter_opens_the_home_card(cx: &mut TestAppContext) {
     key(cx, "home");
     key(cx, "enter");
     wait_until(cx, &view, "the folder", loaded(r"C:\music"));
-    assert!(
-        ws.update(cx, |ws, cx| ws.home_favorites_for_test(cx))
-            .is_none(),
-        "Home gave way to the folder"
-    );
+    assert!(shown_page(cx).is_none(), "Home gave way to the folder");
 }
 
 /// With nothing picked and no ring showing (Home opened with the mouse), the first key only
@@ -233,8 +227,7 @@ fn the_first_key_shows_the_ring(cx: &mut TestAppContext) {
     let (ws, _shell, cx) = window(cx);
     key(cx, "enter");
     assert!(
-        ws.update(cx, |ws, cx| ws.home_favorites_for_test(cx))
-            .is_some(),
+        shown_page(cx) == Some(t!("home.title").into_owned()),
         "Home is still open"
     );
     assert_eq!(cursor(&ws, cx).as_deref(), Some(MUSIC));
