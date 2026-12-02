@@ -18,7 +18,7 @@ use arke_core::filetype::FileKind;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, KeyBinding, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window,
-    WindowAppearance, WindowControlArea, actions, div, prelude::*, px,
+    WindowControlArea, actions, div, prelude::*, px,
 };
 use rust_i18n::t;
 
@@ -35,6 +35,7 @@ use crate::theme::{self, UiFont as _};
 
 mod dialogs;
 mod home_page;
+mod look;
 pub(crate) mod menuprefs;
 mod nav;
 mod pages;
@@ -60,6 +61,7 @@ mod uninstall_page;
 pub(crate) mod update_page;
 mod welcome;
 pub(crate) mod whats_new_page;
+pub(crate) use look::{apply_theme, chosen_accent};
 pub(crate) use report_page::{ReportDraft, ReportNote};
 // Tests read the Settings page's own state.
 #[cfg(test)]
@@ -566,90 +568,6 @@ pub(crate) fn reopen_path_after_sign_in(asked: PathBuf, signed_in: &Path) -> Pat
     .to_path()
 }
 
-/// Actual accent color for the setting; `None` is the default Arke orange.
-pub(crate) fn chosen_accent(accent: crate::settings::Accent) -> Option<u32> {
-    match accent {
-        crate::settings::Accent::Arke => None,
-        // Fall back to the default if the system color cannot be read.
-        crate::settings::Accent::Windows => crate::platform::sys::system_accent(),
-        crate::settings::Accent::Color(color) => Some(color),
-    }
-}
-
-/// Applies light/dark mode and accent. Mode priority: ARKE_THEME, then settings, then system.
-/// With Mica the window frame follows too, so Mica picks up the same color.
-pub(crate) fn apply_theme(window: &mut Window, cx: &mut App) {
-    let forced = std::env::var("ARKE_THEME")
-        .ok()
-        .and_then(|v| match v.as_str() {
-            "light" => Some(false),
-            "dark" => Some(true),
-            _ => None,
-        });
-    let look = SettingsStore::global(cx).read(cx).settings.clone();
-    let accent = chosen_accent(look.accent);
-    // Before the accent and tint: they are worked out against the dark palette.
-    theme::set_dark_gray(look.dark_shade == crate::settings::DarkShade::Gray);
-    theme::set_sidebar_collapsed(look.sidebar_collapsed);
-    theme::set_accent(accent);
-    theme::set_tint(match look.tint {
-        crate::settings::Tint::None | crate::settings::Tint::Paper => None,
-        crate::settings::Tint::Accent => Some(accent.unwrap_or(theme::ARKE_ACCENT)),
-        crate::settings::Tint::Color(color) => Some(color),
-    });
-    // The sidebar and top bar in the file list's color (#576).
-    theme::set_frame_paper(look.tint == crate::settings::Tint::Paper);
-    crate::prefs::apply(&look, cx);
-    theme::set_font(&look.font);
-    theme::set_scale(look.ui_scale);
-    theme::set_sidebar_base(look.sidebar_width);
-    theme::set_density(look.density);
-    theme::set_backdrop(look.background_image.clone().map(|path| {
-        (
-            path,
-            f32::from(look.background_opacity.clamp(5, 100)) / 100.,
-        )
-    }));
-    // Material follows the setting; machines without Mica always get solid (Acrylic included).
-    theme::set_mica(look.material != crate::settings::Material::Solid);
-    theme::set_acrylic(look.material == crate::settings::Material::Acrylic);
-    window.set_background_appearance(if theme::mica() {
-        match look.material {
-            crate::settings::Material::MicaAlt => gpui::WindowBackgroundAppearance::MicaAltBackdrop,
-            crate::settings::Material::Acrylic => gpui::WindowBackgroundAppearance::AcrylicBackdrop,
-            crate::settings::Material::Mica | crate::settings::Material::Solid => {
-                gpui::WindowBackgroundAppearance::MicaBackdrop
-            }
-        }
-    } else {
-        gpui::WindowBackgroundAppearance::Opaque
-    });
-    let chosen = match SettingsStore::global(cx).read(cx).settings.theme {
-        crate::settings::ThemeMode::Light => Some(false),
-        crate::settings::ThemeMode::Dark => Some(true),
-        crate::settings::ThemeMode::System => None,
-    };
-    let dark = forced
-        .or(chosen)
-        .unwrap_or_else(|| is_dark(window.appearance()));
-    if dark != theme::is_dark() {
-        theme::set_dark(dark);
-        window.refresh();
-    }
-    if theme::mica()
-        && let Some(hwnd) = Explorer::owner_from(window)
-    {
-        crate::platform::sys::set_dark_frame(hwnd, dark);
-    }
-}
-
-const fn is_dark(appearance: WindowAppearance) -> bool {
-    matches!(
-        appearance,
-        WindowAppearance::Dark | WindowAppearance::VibrantDark
-    )
-}
-
 impl Workspace {
     #[expect(
         clippy::too_many_lines,
@@ -807,17 +725,6 @@ impl Workspace {
         // The first switch to another tab is a step back to this one.
         this.note_active(cx);
         this
-    }
-
-    /// Applies the configured mode and accent, and repaints everything if it differs from what this
-    /// window last drew. The look is app-wide, so another window may have applied it first.
-    fn sync_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        apply_theme(window, cx);
-        let look = theme::look();
-        if look != self.look_seen {
-            self.look_seen = look;
-            window.refresh();
-        }
     }
 
     /// Restores the last session. The first tab is already open on the first pane of `session.tabs[0]`.
