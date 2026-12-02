@@ -374,6 +374,14 @@ fn save_workspace_as(cx: &mut VisualTestContext, name: &str) {
 fn click_row_button(cx: &mut VisualTestContext, selector: &'static str) {
     use gpui::Modifiers;
     cx.run_until_parked();
+    let row: &'static str = format!("ws-row-{}", selector.rsplit('-').next().unwrap()).leak();
+    let over = cx
+        .debug_bounds(row)
+        .unwrap_or_else(|| panic!("{row} should be laid out"))
+        .center();
+    cx.simulate_mouse_move(over, None, Modifiers::none());
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
     let at = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} should be laid out"))
@@ -1716,7 +1724,13 @@ fn back_to_a_page_from_the_other_side_of_a_split_shows_it_there(cx: &mut TestApp
     });
     cx.run_until_parked();
     assert_eq!(active(cx), left.entity_id(), "the left side came forward");
-    assert_eq!(shown_page(cx), Some(t!("home.title").into_owned()));
+    // The split tab is named after both sides ("Home | b"): the left one shows Home.
+    let names = tab_names(cx);
+    assert_eq!(
+        names.first().and_then(|n| n.split(" | ").next()),
+        Some(&*t!("home.title")),
+        "{names:?}"
+    );
 }
 
 /// #490: Home where the tab starts has nothing before it, so Back stops there.
@@ -4065,14 +4079,16 @@ fn middle_click_on_home_and_settings_opens_a_background_tab(cx: &mut TestAppCont
         (false, "open-home".to_owned(), "open-settings".to_owned()),
         (true, format!("rail {home}"), format!("rail {settings}")),
     ] {
+        // The tabs are read where the open sidebar lists them.
+        let before = tab_names(cx).len();
         set_collapsed(cx, collapsed);
         // The selectors are leaked: a test's few strings, and `debug_bounds` wants 'static.
         let home_at: &'static str = Box::leak(home_at.into_boxed_str());
         let settings_at: &'static str = Box::leak(settings_at.into_boxed_str());
-        let before = tab_names(cx).len();
         middle_click(cx, home_at);
         middle_click(cx, settings_at);
         assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
+        set_collapsed(cx, false);
         let titles = tab_names(cx);
         assert!(
             titles.len() > before && titles.contains(&settings),

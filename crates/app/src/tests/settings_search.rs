@@ -271,7 +271,7 @@ fn a_category_ends_the_search(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(typed(cx), "");
     assert!(cx.debug_bounds("settings-search-results").is_none());
-    assert_eq!(target(&ws, cx), (2, None));
+    assert_eq!(target(&ws, cx), (1, None), "the Files page is shown");
 }
 
 /// What a drag with no key does is found by its name, on the Files page.

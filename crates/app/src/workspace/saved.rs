@@ -741,6 +741,7 @@ impl WorkspacesPanel {
         let spoken = (saved.name.clone(), detail.clone());
         div()
             .id(("ws-row", ix))
+            .debug_selector(move || format!("ws-row-{ix}"))
             .a11y_lazy(gpui::Role::ListItem, move || {
                 crate::a11y::item_label(&spoken.0, &[&spoken.1])
             })
