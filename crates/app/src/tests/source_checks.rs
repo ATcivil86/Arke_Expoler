@@ -316,7 +316,7 @@ const STAYS_LOCAL: &[&str] = &[
     "explorer/scope.rs render_scope_chip",
     "page_filter.rs scope_chip",
     // A list of failures in a toast, not a card component.
-    "explorer/view.rs failure_list_card",
+    "explorer/view/toasts.rs failure_list_card",
     // The other pane's button carries that pane's accent edge (signal_line and signal_wash)
     // to say which pane it acts on.
     "explorer/view/context_bar.rs peer_button",
