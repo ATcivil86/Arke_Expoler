@@ -35,7 +35,8 @@ use std::time::Duration;
 
 use gpui::Context;
 
-use super::{ContextMenu, MenuEntry, find_pinned, pin_key};
+use super::windows_menu::{find_pinned, pin_key};
+use super::{ContextMenu, MenuEntry};
 use crate::explorer::{AppEvent, Explorer, spawn_thread};
 use crate::settings::SettingsStore;
 use crate::shell::{COMMAND_OWNER, HandlerKind, MenuHandler, VERB_OWNER, kind_matches};

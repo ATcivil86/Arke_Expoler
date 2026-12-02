@@ -20,9 +20,8 @@ use std::sync::Arc;
 use gpui::Context;
 use rust_i18n::t;
 
-use super::{
-    ContextMenu, MenuEntry, ShellMenuEvent, error_line, find_pinned, pin_key, placeholder,
-};
+use super::windows_menu::{find_pinned, pin_key};
+use super::{ContextMenu, MenuEntry, ShellMenuEvent, error_line, placeholder};
 use crate::explorer::{AppEvent, Explorer, spawn_thread};
 use crate::settings::SettingsStore;
 use crate::shell::{ShellError, ShellMenuEntry};

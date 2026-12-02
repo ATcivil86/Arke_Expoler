@@ -4,7 +4,7 @@
 //!
 //! Core entries (open, cut, copy, rename, delete, paste, new) cannot be hidden.
 //! Stores stable keys in `Settings::menu_hidden` and `Settings::menu_order` (`menu_order.rs`);
-//! `explorer/menu.rs` applies them.
+//! `explorer/menu/build.rs` applies them.
 
 use std::cell::Cell;
 
@@ -974,7 +974,7 @@ mod tests {
     /// list and the menu can't drift apart (#655), and reads as them in every language.
     #[test]
     fn rows_are_named_as_the_menu_names_them() {
-        let menu = include_str!("../explorer/menu.rs");
+        let menu = include_str!("../explorer/menu/build.rs");
         for pref in super::MENU_PREFS {
             assert!(!pref.label.is_empty(), "{}", pref.key);
             for key in pref.label {
