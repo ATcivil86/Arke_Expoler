@@ -587,8 +587,7 @@ impl Explorer {
 
     /// Esc leaves the video's fullscreen before it closes Quick Look.
     pub(super) fn video_leave_fullscreen(&mut self, cx: &mut Context<Self>) -> bool {
-        self.preview
-            .update(cx, PreviewPane::video_leave_fullscreen)
+        self.preview.update(cx, PreviewPane::video_leave_fullscreen)
     }
 
     /// Space: the external preview program when that setting is set (it toggles its own preview,
