@@ -129,6 +129,8 @@ impl Overlay {
 
     /// After [`Index::merged`]: drops records up to `seq` except `keep` (the ones it couldn't
     /// place).
+    ///
+    /// [`Index::merged`]: super::Index::merged
     pub fn prune_merged(&mut self, seq: u64, keep: &[PathBuf]) {
         let keep: HashSet<&PathBuf> = keep.iter().collect();
         self.added.retain(|p, (_, s)| *s > seq || keep.contains(p));

@@ -24,6 +24,8 @@ pub struct IndexedDirSize {
     /// when it was built from a whole-volume listing, with what they held then (space on disk for
     /// [`SKIPPED_CLUSTER`]-byte clusters). Not in `size` or `usage`: add them, or walk the ones
     /// changed since ([`crate::index_service::IndexService::usage_below`] does).
+    ///
+    /// [`SKIPPED_CLUSTER`]: super::SKIPPED_CLUSTER
     pub skipped: Vec<(PathBuf, crate::dirsize::Usage)>,
 }
 

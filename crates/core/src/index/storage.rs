@@ -107,6 +107,8 @@ fn put_len(out: &mut [u8; 3], len: usize) -> usize {
 /// the pool stays valid UTF-8. `None` when the entry isn't well formed (only in a corrupt file,
 /// which [`validate`] rejects). Mask, prefix and name sit together, so this reads no other
 /// memory than the name itself (and its spellings, which only names with Han characters have).
+///
+/// [`validate`]: super::persist::validate
 pub(super) fn pool_entry(pool: &str, at: usize) -> Option<PoolEntry<'_>> {
     let (name, spelled, next) = entry_parts(pool, at)?;
     let mask = mask_at(pool.as_bytes(), at)?;
@@ -236,6 +238,8 @@ pub(super) fn push_name(names: &mut Names, marks: &mut Column<u32>, count: &mut 
 }
 
 /// Distinct names per piece of a query's first pass ([`Index::match_names`]).
+///
+/// [`Index::match_names`]: super::Index::match_names
 pub(super) const NAME_CHUNK: usize = 4096;
 
 /// Bytes of a pool entry's char mask: 7 bits each (ASCII, so the pool stays valid UTF-8), enough
@@ -251,6 +255,8 @@ fn grow_by(capacity: usize, needed: usize) -> usize {
 }
 
 /// One index column: on the heap when built, mapped from the file when loaded ([`Index::open`]).
+///
+/// [`Index::open`]: super::Index::open
 pub(super) enum Column<T: Copy + 'static> {
     Owned(Vec<T>),
     /// A span of the saved file. `offset` is a multiple of 8 and the mapping starts on a page

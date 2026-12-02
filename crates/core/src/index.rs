@@ -488,6 +488,8 @@ pub struct Index {
     names: Names,
     /// Where every [`NAME_CHUNK`]-th entry of `names` starts: a query's first pass splits the
     /// pool there ([`Index::match_names`]).
+    ///
+    /// [`NAME_CHUNK`]: storage::NAME_CHUNK
     name_marks: Column<u32>,
     /// Entries in `names`.
     name_count: usize,

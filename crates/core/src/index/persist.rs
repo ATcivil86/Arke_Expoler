@@ -19,6 +19,9 @@ use crate::journal::Cursor;
 /// doesn't know them, so it is rebuilt. Names with Han characters carry their pinyin spellings
 /// in the pool (#217, [`SPELLED`]), and the folders the rules skip have their totals when the
 /// index was built from a listing (`skipped_ids`).
+///
+/// [`FLAG_CLOUD`]: super::FLAG_CLOUD
+/// [`SPELLED`]: super::storage::SPELLED
 pub(super) const MAGIC: &[u8; 8] = b"ARKEIDX8";
 
 impl Index {
@@ -30,6 +33,8 @@ impl Index {
     /// of 4 GiB - 1 and more, the name marks, the attribute bytes, and the ids and totals of the
     /// skipped folders ([`SKIPPED_WORDS`] 8-byte words each). That lets [`Index::open`] map the
     /// file without copying.
+    ///
+    /// [`pool_entry`]: super::storage::pool_entry
     pub fn write_to(&self, w: &mut impl Write) -> io::Result<()> {
         let mut w = Counting { w, pos: 0 };
         w.put(MAGIC)?;
@@ -330,6 +335,8 @@ pub struct IndexHeader {
     /// Whether build folders were skipped.
     pub skipped_build_dirs: bool,
     /// Exclusion list fingerprint ([`BuildRules::fingerprint`]).
+    ///
+    /// [`BuildRules::fingerprint`]: super::BuildRules::fingerprint
     pub excluded_hash: u32,
 }
 
