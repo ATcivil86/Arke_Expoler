@@ -135,6 +135,8 @@ impl Shared {
 
     /// Takes possibly changed paths and stats them in the background. A change inside a folder
     /// the index skips only marks that folder changed ([`SkippedChanges`]).
+    ///
+    /// [`SkippedChanges`]: super::SkippedChanges
     pub(super) fn enqueue(self: &Arc<Self>, paths: impl Iterator<Item = (PathBuf, bool)>) {
         let roots = &self.opts.roots;
         let mut skipped: Vec<PathBuf> = Vec::new();

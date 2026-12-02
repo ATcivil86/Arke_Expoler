@@ -274,6 +274,8 @@ impl Shared {
     /// built with other rules, cut off at the item limit (folders it never got to would look
     /// empty and unchanged), or no full walk for [`FULL_WALK_EVERY`] (a refresh never sees files
     /// changed in place in folders it takes over).
+    ///
+    /// [`IndexOptions::incremental`]: super::IndexOptions::incremental
     fn refresh_base(
         &self,
         current: Option<&Arc<Index>>,
