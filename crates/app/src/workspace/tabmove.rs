@@ -243,7 +243,8 @@ impl Workspace {
                     })
                     .is_ok(),
                 (None, Some(bounds)) => {
-                    crate::open_moved_tab_window(cx, &services, moved, bounds).is_some()
+                    crate::app_windows::open_moved_tab_window(cx, &services, moved, bounds)
+                        .is_some()
                 }
                 (None, None) => false,
             };

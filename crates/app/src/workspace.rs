@@ -1012,7 +1012,9 @@ impl Workspace {
             if !others.is_empty() {
                 let services = self.services.clone();
                 let handle = window.window_handle();
-                cx.defer(move |cx| crate::open_session_windows(cx, &services, others, handle));
+                cx.defer(move |cx| {
+                    crate::app_windows::open_session_windows(cx, &services, others, handle)
+                });
             }
             return;
         }
@@ -1057,7 +1059,9 @@ impl Workspace {
                 if !others.is_empty() {
                     let services = self.services.clone();
                     let handle = window.window_handle();
-                    cx.defer(move |cx| crate::open_session_windows(cx, &services, others, handle));
+                    cx.defer(move |cx| {
+                        crate::app_windows::open_session_windows(cx, &services, others, handle)
+                    });
                 }
             }
         }
