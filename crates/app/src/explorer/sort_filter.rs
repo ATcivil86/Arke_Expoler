@@ -11,7 +11,7 @@ use arke_core::service::resort;
 use arke_core::{Entry, SortColumn, SortSpec};
 #[cfg(test)]
 use gpui::App;
-use gpui::{Context, Entity, ScrollStrategy, Window};
+use gpui::{Context, Entity, Focusable, ScrollStrategy, Window};
 
 use super::filters::{FilterKey, Filtered};
 use super::{

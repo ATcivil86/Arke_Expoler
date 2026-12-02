@@ -5,7 +5,7 @@ use rust_i18n::t;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{App, Context, Entity, FocusHandle, Window};
+use gpui::{App, Context, Entity, FocusHandle, Focusable, Window};
 
 use super::{AppEvent, Explorer, FocusPathBar, TypingIn, spawn_thread};
 use crate::text_input::{InputEvent, TextInput};
