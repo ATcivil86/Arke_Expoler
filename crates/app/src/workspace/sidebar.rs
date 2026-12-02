@@ -790,6 +790,10 @@ pub(super) struct RemovedFavorite {
 /// What the sidebar draws from the window's state, which the window keeps current
 /// ([`Sidebar::set_props`]).
 #[derive(Clone, Default, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each page flag mirrors one page the window can show; the sidebar compares them, not a state machine"
+)]
 pub(super) struct SidebarProps {
     /// Home is showing: a place being renamed is renamed there, not in the sidebar.
     pub(super) home_open: bool,
