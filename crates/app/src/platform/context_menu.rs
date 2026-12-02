@@ -5,8 +5,8 @@
 
 #[cfg(windows)]
 pub(crate) use super::windows::menu::{
-    fill_submenu, flush_clipboard, invoke, query, query_drop_handler, query_handler, release,
-    warm_send_to,
+    ReadTiming, fill_submenu, flush_clipboard, invoke, query, query_drop_handler, query_handler,
+    query_timed, release, warm_send_to,
 };
 #[cfg(windows)]
 pub(crate) use super::windows::menu_parts::{drop_handlers, handlers};
