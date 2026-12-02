@@ -260,12 +260,15 @@ fn dropping_a_tab_on_another_windows_tabs_moves_it_there(cx: &mut TestAppContext
     assert_eq!(windows.len(), 2);
     let (source, other) = (windows[0], windows[1]);
     assert_eq!(tabs_in(other, cx), [Some(p(r"C:\c"))]);
-    let (origin, slot) = other
-        .update(cx, |ws, window, _| {
-            (window.bounds().origin, ws.tab_slot_for_test(0))
-        })
+    let origin = other
+        .update(cx, |_, window, _| window.bounds().origin)
         .unwrap();
-    let slot = slot.expect("the other window's tab should be drawn");
+    let mut there = VisualTestContext::from_window(other.into(), &cx.cx);
+    there.update(|window, _| window.refresh());
+    there.run_until_parked();
+    let slot = there
+        .debug_bounds("tab-0")
+        .expect("the other window's tab should be drawn");
     assert!(origin.x > px(800.), "beside the first window: {origin:?}");
 
     // b dropped on the upper half of c over there: before it.
