@@ -879,7 +879,7 @@ pub(crate) struct Explorer {
     /// The context menu: open, made on a right press and waiting for the release, or fading
     /// out (`menu.rs` keeps it).
     pub(crate) context_menu: menu::Menus,
-    /// This tab's archive jobs and its place in the archive queue (`menu.rs` keeps them).
+    /// This tab's archive jobs and its place in the archive queue (`menu/archive.rs` keeps them).
     pub(crate) archives: menu::Archives,
     /// What file operations wait to see in the listing (`ops.rs` keeps it).
     awaited: ops::Awaited,

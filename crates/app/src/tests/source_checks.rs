@@ -685,7 +685,7 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ),
     ("explorer/dnd.rs DRAG_ID", "id counter; never drawn"),
     ("explorer/dnd/hold.rs NEXT", "id counter; never drawn"),
-    ("explorer/menu.rs NEXT", "id counter; never drawn"),
+    ("explorer/menu/archive.rs NEXT", "id counter; never drawn"),
     ("explorer/menu.rs NEXT_MENU", "id counter; never drawn"),
     ("explorer/menu.rs NEXT_REQUEST", "id counter; never drawn"),
     ("explorer/path_bar.rs NEXT", "id counter; never drawn"),
