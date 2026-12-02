@@ -82,8 +82,7 @@ pub(super) fn bin_status(cx: &mut VisualTestContext) -> String {
     bin_nodes(cx, "Label")
         .into_iter()
         .next()
-        .map(|(label, _)| label)
-        .unwrap_or_default()
+        .map_or_default(|(label, _)| label)
 }
 
 /// The message shown in place of the rows (loading, empty, unreadable), if any.

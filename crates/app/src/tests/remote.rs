@@ -280,7 +280,7 @@ fn plain_http_sign_in_asks_before_sending_the_password(cx: &mut TestAppContext) 
         alerts(cx).contains(&warning)
     });
     // The warning only: no error.
-    assert_eq!(alerts(cx), [warning.clone()]);
+    assert_eq!(alerts(cx), std::slice::from_ref(&warning));
 
     // Allow for this location: the sign-in goes on (and fails here for lack of HTTP).
     press(cx, &t!("net.insecure_allow"));

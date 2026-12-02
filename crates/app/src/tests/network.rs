@@ -43,8 +43,7 @@ pub(super) fn field_text(cx: &mut VisualTestContext, name: &str) -> Option<Strin
         field
             .children()
             .first()
-            .map(|run| run.value().to_owned())
-            .unwrap_or_default(),
+            .map_or_default(|run| run.value().to_owned()),
     )
 }
 
