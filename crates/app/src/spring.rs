@@ -113,6 +113,9 @@ impl SpringState {
 /// Cursor movement needed after an auto-open before a new countdown starts
 const MOVE_TO_REARM: f32 = 8.;
 
+// Not observed: a change that shows (a countdown starting or stopping, a folder opened) refreshes
+// the window here, and the rest happens during a drag, when GPUI refreshes the window on every
+// mouse move.
 impl Global for SpringState {}
 
 /// Called by places while a drag passes over (`on_drag_move`), with the pointer at `position`,

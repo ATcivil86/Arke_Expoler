@@ -101,6 +101,8 @@ pub(super) struct Mark {
     pub(super) before: bool,
 }
 
+// Not observed: drawn only while a drag is active, when GPUI refreshes the window on every mouse
+// move; the background answer about folders ([`check_folders`]) refreshes the windows itself.
 impl Global for PinDrop {}
 
 /// The two areas folders can be added to.

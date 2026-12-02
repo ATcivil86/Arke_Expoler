@@ -278,6 +278,8 @@ pub(crate) fn list_drag_ended(cx: &App) -> bool {
 /// The drag has left the window and Windows OLE drag is running, so the in-app drag card is hidden.
 pub(crate) struct DraggingOutside;
 
+// Not observed: set and removed with a `window.refresh()` (`Workspace`'s hand-off to Windows),
+// which redraws the drag card that reads it.
 impl gpui::Global for DraggingOutside {}
 
 static DRAG_ID: AtomicU64 = AtomicU64::new(0);
@@ -285,6 +287,8 @@ static DRAG_ID: AtomicU64 = AtomicU64::new(0);
 /// The current drag was started with the right button: dropping asks what to do.
 pub(crate) struct RightDrag;
 
+// Not observed: read by the drag card and the drop, while a drag is active, and GPUI refreshes
+// the window on every mouse move then.
 impl gpui::Global for RightDrag {}
 
 /// Right button pressed on an item at `at`, not yet moved far enough to count as a drag.
@@ -596,6 +600,9 @@ pub(crate) struct HoveredPlace {
     pub(crate) decision: DropDecision,
 }
 
+// Not observed: rewritten on every move of a drag, and GPUI already refreshes the window on every
+// mouse move while a drag is active, which redraws the card and the highlighted place. Observers
+// would add work per move and show nothing new.
 impl gpui::Global for DropHover {}
 
 /// The drag is over, however it ended: forgets the place its card last named.
