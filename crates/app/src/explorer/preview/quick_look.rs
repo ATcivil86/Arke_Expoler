@@ -591,7 +591,7 @@ impl PreviewPane {
                     .flex_none()
                     .items_center()
                     .gap(theme::s_2())
-                    .child(super::super::view::ghost_button_turned(
+                    .child(super::super::view::buttons::ghost_button_turned(
                         "ql-prev-item",
                         crate::assets::Icon::ChevronRight,
                         up,
@@ -618,7 +618,7 @@ impl PreviewPane {
                             ),
                     )
                     .child(div().debug_selector(|| "ql-next-item".into()).child(
-                        super::super::view::ghost_button_turned(
+                        super::super::view::buttons::ghost_button_turned(
                             "ql-next-item",
                             crate::assets::Icon::ChevronRight,
                             -up,

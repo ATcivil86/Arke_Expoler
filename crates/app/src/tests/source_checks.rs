@@ -280,10 +280,10 @@ const STAYS_LOCAL: &[&str] = &[
     "explorer/compare.rs render_dual_toggles",
     "explorer/view.rs render_folder_buttons",
     "explorer/view.rs add_selection_buttons",
-    // Shorthands for `view::ghost_button_inked`, which draws an IconButton.
-    "explorer/view.rs ghost_button",
-    "explorer/view.rs ghost_button_turned",
-    "explorer/view.rs ghost_button_signal",
+    // Shorthands for `view::buttons::ghost_button_inked`, which draws an IconButton.
+    "explorer/view/buttons.rs ghost_button",
+    "explorer/view/buttons.rs ghost_button_turned",
+    "explorer/view/buttons.rs ghost_button_signal",
     // The context menu's rows carry access-key underlines, a pin that shows on hover, and
     // submenus that open after a pause; MenuRow is the same look without them.
     "explorer/menu.rs pin_button",
@@ -322,7 +322,7 @@ const STAYS_LOCAL: &[&str] = &[
     "explorer/view.rs peer_button",
     // The window's buttons: the system takes their clicks (for maximize's snap layouts),
     // and maximized they reach the screen's edge and corner (`caption.rs`).
-    "explorer/view.rs caption_buttons",
+    "explorer/view/buttons.rs caption_buttons",
     // Home's cards are tiles you open, drag and reorder: their own surface and sizes.
     "home.rs card_label",
     "home.rs card_actions",
