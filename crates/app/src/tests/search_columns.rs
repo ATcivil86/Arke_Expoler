@@ -1,6 +1,6 @@
-//! GPUI tests for the search results' columns (`explorer/details.rs`, `explorer/view.rs`): the
-//! Location column's divider (#624) and how it shortens a long path (#625), and the Modified
-//! column cutting its date when narrow (#626).
+//! GPUI tests for the search results' columns (`explorer/details.rs`,
+//! `explorer/view/list.rs`): the Location column's divider (#624) and how it shortens a long path
+//! (#625), and the Modified column cutting its date when narrow (#626).
 
 use gpui::{Modifiers, MouseButton, Pixels, Styled as _, point, px};
 

@@ -843,7 +843,8 @@ pub(crate) struct Explorer {
     pub(crate) running: ops::Running,
     /// The progress center's dropdown in the top bar (`op_view.rs` keeps it).
     pub(crate) ops_list: op_view::OpsList,
-    /// The notice toast ("Copied 3 items"), what it offers and its timer (`view.rs` draws it).
+    /// The notice toast ("Copied 3 items"), what it offers and its timer (`view/toasts.rs`
+    /// draws it).
     pub(crate) notice: view::toasts::Notice,
     /// The sidebar's places, shared: the sidebar, the rail and Home take them on every frame,
     /// before drawing needs `cx` to itself, and a copy of the list would be made each time.
