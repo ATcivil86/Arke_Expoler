@@ -109,7 +109,7 @@ pub(crate) use view::buttons::{caption_buttons, ghost_button, ghost_button_signa
 pub(crate) use view::cells::kind_icon;
 #[cfg(test)]
 pub(crate) use view::cells::{date_cell, location_box};
-pub(crate) use view::error_toast;
+pub(crate) use view::toasts::error_toast;
 
 use crate::bench::Bench;
 use crate::media::MediaStore;
@@ -844,7 +844,7 @@ pub(crate) struct Explorer {
     /// The progress center's dropdown in the top bar (`op_view.rs` keeps it).
     pub(crate) ops_list: op_view::OpsList,
     /// The notice toast ("Copied 3 items"), what it offers and its timer (`view.rs` draws it).
-    pub(crate) notice: view::Notice,
+    pub(crate) notice: view::toasts::Notice,
     /// The sidebar's places, shared: the sidebar, the rail and Home take them on every frame,
     /// before drawing needs `cx` to itself, and a copy of the list would be made each time.
     pub(crate) places: Arc<[Place]>,
@@ -1168,7 +1168,7 @@ impl Explorer {
             vanished_selection: None,
             running: ops::Running::default(),
             ops_list: op_view::OpsList::default(),
-            notice: view::Notice::new(),
+            notice: view::toasts::Notice::new(),
             places: Arc::default(),
             pane: PaneInfo::default(),
             compare: None,
