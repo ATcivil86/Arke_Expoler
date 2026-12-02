@@ -206,6 +206,9 @@ if ($scroll.head.Count -eq 0) {
     $MinMs = $savedMin
 }
 
+# The same tables in the log, where they can be read without opening the run's page.
+Get-Content -Path $summary | Write-Host
+
 foreach ($line in $regressions) { Write-Host "::warning title=Performance::$line" }
 if ($regressions.Count -gt 0) {
     Add-Content -Path $summary -Value @($(if ($Fail) { '**The gate is on: this fails the job.**' } else { 'Warning only: set the repository variable `PERF_GATE_FAIL` to `true` to fail on this.' }), '')
