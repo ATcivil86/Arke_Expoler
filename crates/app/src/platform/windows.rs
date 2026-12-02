@@ -46,9 +46,9 @@ pub(crate) use arke_platform::windows::{
 pub(crate) use arke_platform::windows::{
     app_id, cloud, devnotify, dragimage, e_hook, eject, elevation, external_pipe, fast_copy,
     fast_recycle, fileops, folder_visit, hotkey, http, icons, jumplist, long_path, menu,
-    menu_parts, net, openinfolder, optical, packaged, pdf, picker, process, program_drop,
-    quick_access, recycle, redirection_guard, registry, shell_drop, takeover, text, tray, viewsite,
-    virtual_drop,
+    menu_parts, net, open_together, openinfolder, optical, packaged, pdf, picker, process,
+    program_drop, quick_access, recycle, redirection_guard, registry, shell_drop, takeover, text,
+    tray, viewsite, virtual_drop,
 };
 #[cfg(test)]
 pub(crate) use arke_platform::windows::{long_tempdir, set_file_times};
@@ -841,6 +841,58 @@ impl Shell for WinShell {
                 ShellError::Os(e.into())
             }
         })
+    }
+
+    fn open_many(
+        &self,
+        paths: &[PathBuf],
+        sort: Option<arke_core::SortSpec>,
+    ) -> Vec<(PathBuf, ShellError)> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "open_many must not run on the UI thread"
+        );
+        // Files that open with the same program, in one folder, go to it in one call (#747). What
+        // starts by itself (programs, scripts, shortcuts), and paths past `MAX_PATH` (which
+        // `open` shortens), open one by one as before.
+        let groups = crate::shell::open_groups(paths, |path| {
+            if crate::shell::runs_itself(path) || path.as_os_str().len() >= 240 {
+                return None;
+            }
+            handler_progid(path).map(|progid| progid.to_lowercase())
+        });
+        let mut failed = Vec::new();
+        for group in groups {
+            if let [single] = group.as_slice() {
+                if let Err(error) = self.open(single, sort) {
+                    failed.push((single.clone(), error));
+                }
+                continue;
+            }
+            match open_together::open_together(&group) {
+                Ok(()) => {
+                    for path in group.iter().filter(|p| records_as_recent(p)) {
+                        // As in `open`: File Explorer lists the files it opens in Recent items.
+                        let file = wide(path.as_os_str());
+                        // SAFETY: file is a NUL-terminated wide path that lives past the call.
+                        unsafe {
+                            SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(file.as_ptr().cast()))
+                        };
+                    }
+                }
+                Err(error) => {
+                    // No default verb for all of them (or the Shell refused): one by one, as
+                    // before, so each gets its own error or "Open with" prompt.
+                    log::debug!("open together failed, opening one by one: {error:?}");
+                    for path in &group {
+                        if let Err(error) = self.open(path, sort) {
+                            failed.push((path.clone(), error));
+                        }
+                    }
+                }
+            }
+        }
+        failed
     }
 
     fn expand_env(&self, input: &str) -> String {

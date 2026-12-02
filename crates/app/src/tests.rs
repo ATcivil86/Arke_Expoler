@@ -57,6 +57,7 @@ mod live_recycle;
 mod menu_customize;
 mod menu_parts;
 mod motion;
+mod open_many;
 mod ops_panel;
 mod page_filter;
 mod place_names;
@@ -269,6 +270,8 @@ struct FakeShell {
     opened: Mutex<Vec<PathBuf>>,
     /// The view order each `opened` file was opened in.
     opened_sorts: Mutex<Vec<Option<SortSpec>>>,
+    /// The files of each `open_many` call (they are in `opened` too).
+    opened_batches: Mutex<Vec<Vec<PathBuf>>>,
     ops: Mutex<Vec<FileOp>>,
     clipboard: Mutex<Option<(ClipboardFiles, u32)>>,
     /// Remote items Arke put on the clipboard as virtual files, and the sequence number then.
@@ -507,6 +510,17 @@ impl Shell for FakeShell {
         self.opened_sorts.lock().push(sort);
         self.opened.lock().push(path.to_path_buf());
         Ok(())
+    }
+
+    fn open_many(&self, paths: &[PathBuf], sort: Option<SortSpec>) -> Vec<(PathBuf, ShellError)> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "open_many called on the UI thread"
+        );
+        self.opened_sorts.lock().extend(paths.iter().map(|_| sort));
+        self.opened.lock().extend(paths.iter().cloned());
+        self.opened_batches.lock().push(paths.to_vec());
+        Vec::new()
     }
 
     fn expand_env(&self, input: &str) -> String {

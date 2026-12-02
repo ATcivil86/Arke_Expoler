@@ -308,13 +308,14 @@ impl Explorer {
             self.navigate(path.clone(), arke_core::NavKind::New, cx);
             return;
         }
-        // Multiple selection: open all files. Only one folder could be entered, so folders are
-        // ignored.
-        for (path, is_dir) in targets {
-            if !is_dir {
-                self.open_file(path.clone(), cx);
-            }
-        }
+        // Multiple selection: open all files at once (#747). Only one folder could be entered,
+        // so folders are ignored.
+        let files = targets
+            .iter()
+            .filter(|(_, is_dir)| !is_dir)
+            .map(|(path, _)| path.clone())
+            .collect();
+        self.open_files(files, cx);
     }
 
     pub(in crate::explorer) fn copy_paths(&self, targets: &[(PathBuf, bool)]) {
