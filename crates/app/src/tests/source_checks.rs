@@ -278,8 +278,8 @@ const STAYS_LOCAL: &[&str] = &[
     // IconButton.
     "explorer/compare.rs render_compare_chip",
     "explorer/compare.rs render_dual_toggles",
-    "explorer/view.rs render_folder_buttons",
-    "explorer/view.rs add_selection_buttons",
+    "explorer/view/context_bar.rs render_folder_buttons",
+    "explorer/view/context_bar.rs add_selection_buttons",
     // Shorthands for `view::buttons::ghost_button_inked`, which draws an IconButton.
     "explorer/view/buttons.rs ghost_button",
     "explorer/view/buttons.rs ghost_button_turned",
@@ -319,7 +319,7 @@ const STAYS_LOCAL: &[&str] = &[
     "explorer/view.rs failure_list_card",
     // The other pane's button carries that pane's accent edge (signal_line and signal_wash)
     // to say which pane it acts on.
-    "explorer/view.rs peer_button",
+    "explorer/view/context_bar.rs peer_button",
     // The window's buttons: the system takes their clicks (for maximize's snap layouts),
     // and maximized they reach the screen's edge and corner (`caption.rs`).
     "explorer/view/buttons.rs caption_buttons",
