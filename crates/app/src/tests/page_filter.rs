@@ -413,7 +413,7 @@ fn fake_page_window(
         crate::text_input::bind_keys(cx);
         crate::page_filter::bind_keys(cx);
     });
-    crate::text_input::set_edit_labels(crate::edit_label);
+    crate::text_input::set_edit_labels(crate::cli::edit_label);
     cx.add_window_view(move |window, cx| FakePage::new(items, window, cx))
 }
 

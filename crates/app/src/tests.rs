@@ -1873,7 +1873,7 @@ fn setup_workspace_services(
     // The locale is process-wide. Tests run in English, the default, so expected text built
     // with t!() before this call still matches.
     rust_i18n::set_locale("en");
-    crate::text_input::set_edit_labels(crate::edit_label);
+    crate::text_input::set_edit_labels(crate::cli::edit_label);
     cx.executor().allow_parking();
     cx.update(|cx| {
         crate::commands::init(&crate::settings::SettingsStore::global(cx), cx);
