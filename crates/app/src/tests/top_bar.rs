@@ -21,6 +21,14 @@ fn settle(cx: &mut VisualTestContext) {
     }
 }
 
+/// Presses "⋯" in the pane row where it is drawn, and lets the menu it opens settle.
+fn press_row_more(cx: &mut VisualTestContext) {
+    settle(cx);
+    let more = cx.debug_bounds("row-more").expect("⋯ is drawn");
+    cx.simulate_click(more.center(), Modifiers::none());
+    settle(cx);
+}
+
 fn open_deep(
     cx: &mut TestAppContext,
     width: f32,
@@ -954,8 +962,7 @@ fn the_folded_toggles_take_access_keys(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(f32::from(width)), px(650.)));
     settle(cx);
     let menu = |cx: &mut VisualTestContext| {
-        right.update_in(cx, Explorer::open_more_menu_for_test);
-        settle(cx);
+        press_row_more(cx);
         let sync = t!("compare.sync_tip").into_owned();
         let compare = t!("compare.compare_tip").into_owned();
         right
@@ -1013,8 +1020,7 @@ fn the_dual_pane_toggles_fold_into_the_menu(cx: &mut TestAppContext) {
     let sync = t!("compare.sync_tip").into_owned();
     let compare = t!("compare.compare_tip").into_owned();
     let menu = |cx: &mut VisualTestContext| {
-        right.update_in(cx, Explorer::open_more_menu_for_test);
-        settle(cx);
+        press_row_more(cx);
         right
             .update(cx, |v, _| {
                 v.context_menu
@@ -1031,15 +1037,7 @@ fn the_dual_pane_toggles_fold_into_the_menu(cx: &mut TestAppContext) {
     );
     assert!(!checked.contains(&sync), "off: {checked:?}");
     // Enter on synchronized browsing turns it on, as its button does, and closes the menu.
-    let slot = labels.iter().position(|l| *l == sync).expect("sync row");
-    right.update(cx, |v, cx| {
-        v.context_menu
-            .open
-            .as_mut()
-            .expect("menu")
-            .highlight_for_test(slot);
-        cx.notify();
-    });
+    super::popup_menus::highlight_row(cx, &sync);
     cx.simulate_keystrokes("enter");
     settle(cx);
     assert!(

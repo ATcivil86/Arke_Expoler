@@ -91,16 +91,6 @@ impl Explorer {
         }
     }
 
-    /// Test helper: Shift+F10.
-    #[cfg(test)]
-    pub(crate) fn open_context_menu_by_keyboard_for_test(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_context_menu_action(&OpenContextMenu, window, cx);
-    }
-
     /// For targets in cloud folders like OneDrive: whether all are "Always keep on this device".
     /// `None` if any isn't in a cloud folder, for search results, or on a Windows without the
     /// Cloud Files API (`cldapi.dll`).
