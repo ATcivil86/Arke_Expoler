@@ -55,7 +55,7 @@ actions!(properties, [CloseProperties]);
 
 const CONTEXT: &str = "Properties";
 
-/// One of the sizes above at the interface scale.
+/// One of the window's sizes (`window.rs`, `view.rs`) at the interface scale.
 fn sc(base: f32) -> f32 {
     f32::from(theme::scaled_px(base))
 }
