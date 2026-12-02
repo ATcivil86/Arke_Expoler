@@ -594,30 +594,6 @@ impl Workspace {
 
 #[cfg(test)]
 impl Workspace {
-    /// A file drag over tab `ix` (`inside` it or not), as the drop policy springs it.
-    pub(crate) fn spring_hover_for_test(
-        &mut self,
-        ix: usize,
-        inside: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let tab = &self.tabs[ix];
-        let target = crate::spring::Target::Tab {
-            workspace: cx.entity().downgrade(),
-            view: tab.view().downgrade(),
-        };
-        crate::spring::hover_at(
-            tab_spring_key(tab.id),
-            crate::spring::Action::Activate(tab.id),
-            target,
-            inside,
-            window.mouse_position(),
-            window,
-            cx,
-        );
-    }
-
     /// Where tab `ix` slides in from (its offset from its place), while it slides.
     pub(crate) fn tab_slide_from_for_test(&self, ix: usize) -> Option<(f32, f32)> {
         self.tab_drag.tabs.sliding_from(&self.tabs.get(ix)?.id)

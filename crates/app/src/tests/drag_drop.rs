@@ -345,6 +345,19 @@ fn drag_selected_files_into_a_folder(cx: &mut TestAppContext) {
     });
 }
 
+/// Moves the drag in progress over tab `ix`, and rests there.
+fn drag_over_tab(cx: &mut VisualTestContext, ix: usize) {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let tab: &'static str = format!("tab-{ix}").leak();
+    let at = cx
+        .debug_bounds(tab)
+        .unwrap_or_else(|| panic!("{tab} should be drawn"))
+        .center();
+    cx.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
 /// Hovering dragged files over another tab switches to it after a pause; leaving early cancels.
 #[gpui::test]
 fn dragging_files_onto_a_tab_switches_to_it_after_a_pause(cx: &mut TestAppContext) {
@@ -376,7 +389,7 @@ fn dragging_files_onto_a_tab_switches_to_it_after_a_pause(cx: &mut TestAppContex
     cx.update(|_, cx| assert!(cx.has_active_drag()));
 
     // Hovering the second tab: no switch before the delay.
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.spring_hover_for_test(1, true, window, cx)));
+    drag_over_tab(cx, 1);
     cx.executor().advance_clock(Duration::from_millis(300));
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.active), 0);
@@ -388,13 +401,9 @@ fn dragging_files_onto_a_tab_switches_to_it_after_a_pause(cx: &mut TestAppContex
         "should switch after a pause"
     );
 
-    // Passing over the first tab and leaving right away: no switch.
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.spring_hover_for_test(0, true, window, cx);
-            ws.spring_hover_for_test(0, false, window, cx);
-        });
-    });
+    // Passing over the first tab and leaving right away (back over the list): no switch.
+    drag_over_tab(cx, 0);
+    cx.simulate_mouse_move(start, Some(MouseButton::Left), Modifiers::none());
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
@@ -892,7 +901,7 @@ fn a_drop_into_a_folder_a_tab_shows_takes_the_dragged_file(cx: &mut TestAppConte
     cx.run_until_parked();
     pick_up_first_row(&first, cx);
 
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.spring_hover_for_test(1, true, window, cx)));
+    drag_over_tab(cx, 1);
     cx.executor().advance_clock(crate::spring::SPRING_DELAY);
     cx.run_until_parked();
     assert_eq!(
