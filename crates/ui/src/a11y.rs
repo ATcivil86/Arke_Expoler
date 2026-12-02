@@ -47,11 +47,6 @@ pub fn active() -> bool {
     ACTIVE.get()
 }
 
-#[cfg(test)]
-pub(crate) fn set_active_for_test(on: bool) {
-    ACTIVE.set(on);
-}
-
 /// Accessible name of a file list row: the name, then type, size and date when known, the way
 /// Explorer reads its Details view.
 pub fn item_label<S: AsRef<str>>(name: &str, details: &[S]) -> String {
@@ -446,11 +441,13 @@ mod tests {
         assert_eq!(item_label("Photos", &[" ", ""]), "Photos");
     }
 
-    #[test]
-    fn activity_follows_sync_state() {
-        set_active_for_test(true);
-        assert!(active());
-        set_active_for_test(false);
-        assert!(!active());
+    /// A window's frame builds names only once a screen reader is connected to it.
+    #[gpui::test]
+    fn activity_follows_sync_state(cx: &mut gpui::TestAppContext) {
+        let cx = crate::components::testing::open(cx, || gpui::div().into_any_element());
+        assert!(!active(), "no screen reader yet");
+        cx.simulate_a11y_activation();
+        crate::components::testing::redraw(cx);
+        assert!(active(), "the frame after one connects");
     }
 }
