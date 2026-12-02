@@ -882,8 +882,11 @@ pub(crate) struct Sidebar {
     pub(super) workspace: gpui::WeakEntity<Workspace>,
     /// What the sidebar draws from the window's state, kept current by the window.
     pub(super) props: SidebarProps,
-    /// Changes each time [`Self::props`] does: a cached sidebar would draw again then.
-    pub(super) props_rev: u64,
+    /// The active pane, which the sidebar draws from (its places, its folder, Back and
+    /// Forward): the sidebar redraws when it changes.
+    view_watch: Option<(gpui::EntityId, Subscription)>,
+    /// The same for the stores it draws from: the settings, the shelf, the saved workspaces.
+    _stores_watch: Vec<Subscription>,
     /// The folder trees: open folders and listed children.
     pub(super) tree: Tree,
     /// The full sidebar open over the collapsed one (`rail.rs` keeps it).
@@ -969,11 +972,13 @@ pub(crate) struct Sidebar {
 }
 
 impl Sidebar {
-    pub(super) fn new(focus: gpui::FocusHandle, workspace: gpui::WeakEntity<Workspace>) -> Self {
+    pub(super) fn new(workspace: gpui::WeakEntity<Workspace>, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
         Self {
             workspace,
             props: SidebarProps::default(),
-            props_rev: 0,
+            view_watch: None,
+            _stores_watch: Self::watch_stores(cx),
             tree: Tree::default(),
             peek: super::rail::Peek::default(),
             focus,
@@ -1011,6 +1016,20 @@ impl Sidebar {
             places_glide: crate::motion::Glide::default(),
             tabs_glide: crate::motion::Glide::default(),
         }
+    }
+
+    /// The stores the sidebar draws from (the settings, the shelf, the saved workspaces): it
+    /// redraws when they change, by itself.
+    fn watch_stores(cx: &mut Context<Self>) -> Vec<Subscription> {
+        let mut watch = Vec::new();
+        if let Some(settings) = SettingsStore::try_global(cx) {
+            watch.push(cx.observe(&settings, |_, _, cx| cx.notify()));
+        }
+        let shelf = crate::shelf::ShelfStore::global(cx);
+        watch.push(cx.observe(&shelf, |_, _, cx| cx.notify()));
+        let saved = crate::saved_workspaces::WorkspaceStore::global(cx);
+        watch.push(cx.observe(&saved, |_, _, cx| cx.notify()));
+        watch
     }
 
     /// The width of the places list last frame (an estimate from the sidebar's width before the
@@ -2715,9 +2734,15 @@ impl Sidebar {
 
     /// The window's state the sidebar draws from changed, or may have: redraws only if it did.
     pub(super) fn set_props(&mut self, props: SidebarProps, cx: &mut Context<Self>) {
+        let view = props.view.as_ref().map(Entity::entity_id);
+        if self.view_watch.as_ref().map(|(id, _)| *id) != view {
+            self.view_watch = props
+                .view
+                .as_ref()
+                .map(|v| (v.entity_id(), cx.observe(v, |_, _, cx| cx.notify())));
+        }
         if self.props != props {
             self.props = props;
-            self.props_rev += 1;
             cx.notify();
         }
     }
