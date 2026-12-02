@@ -156,6 +156,11 @@ impl Selection {
         self.bump_revision();
     }
 
+    /// Name of the item the cursor is on.
+    pub fn cursor_name(&self) -> Option<&Arc<str>> {
+        self.cursor.as_ref()
+    }
+
     /// Cursor position in the list. `hint` is the last known position, checked before a linear
     /// scan.
     pub fn cursor_index(&self, entries: &[Entry], hint: Option<usize>) -> Option<usize> {

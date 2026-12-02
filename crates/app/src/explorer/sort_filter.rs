@@ -169,7 +169,35 @@ impl Explorer {
         self.resort.sizes = sizes_rev.map(|rev| (model.generation, model.version, rev));
         self.ensure_filtered(cx);
         self.resolve_cursor();
+        self.keep_arrival_in_view();
         cx.notify();
+    }
+
+    /// The folder we came from was scrolled to when the list was first shown, in name order.
+    /// Folder sizes then move it, so while they are still coming in each re-sort brings it back
+    /// to the middle (#161). Stops once the sizes are all in, the sort no longer uses them, or
+    /// the cursor moved elsewhere.
+    fn keep_arrival_in_view(&mut self) {
+        let Some(name) = self.arrival_focus.clone() else {
+            return;
+        };
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let settled = !self.sort.uses(SortColumn::Size)
+            || (self.folder_sizes.dir.as_deref() == Some(model.path.as_path())
+                && !self.folder_sizes.computing()
+                && self.folder_sizes.revision().is_some());
+        if settled {
+            self.arrival_focus = None;
+        }
+        if self.selection.cursor_name() != Some(&name) {
+            self.arrival_focus = None;
+            return;
+        }
+        if let Some(ix) = self.cursor {
+            self.scroll_to_index(ix, ScrollStrategy::Center);
+        }
     }
 
     // ───────────────────────── Filter and search ─────────────────────────

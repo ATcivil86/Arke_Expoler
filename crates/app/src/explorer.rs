@@ -779,6 +779,9 @@ pub(crate) struct Explorer {
     /// Scroll to the cursor once it resolves (a folder opened with an item to select, an operation
     /// that names its result), and how.
     scroll_to_cursor: Option<ScrollStrategy>,
+    /// The item a navigation selected (the folder we came from) while folder sizes may still
+    /// re-sort the list under it: each re-sort scrolls it back into view (#161).
+    arrival_focus: Option<Arc<str>>,
     scroll: UniformListScrollHandle,
     list_focus: FocusHandle,
     /// The path bar: its text box, folder menus and autocomplete (`path_bar.rs` keeps it).
@@ -1131,6 +1134,7 @@ impl Explorer {
             selection: Selection::default(),
             cursor: None,
             scroll_to_cursor: None,
+            arrival_focus: None,
             scroll: UniformListScrollHandle::new(),
             list_focus,
             path_bar: path_bar::PathBar::new(path_input),
