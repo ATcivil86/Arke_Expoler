@@ -46,7 +46,7 @@ fn narrow_preview_pane_shows_every_detail_in_full(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
     cx.simulate_resize(gpui::size(px(1200.), px(900.)));
-    crate::prefs::set_preview_width(Some(px(220.)));
+    cx.update(|_, cx| crate::prefs::set_preview_width(Some(px(220.)), cx));
     view.update(cx, |v, cx| {
         v.display.preview_pane = true;
         cx.notify();
@@ -114,7 +114,7 @@ fn a_short_window_keeps_the_details_on_screen(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(dir));
     let height = px(560.);
     cx.simulate_resize(gpui::size(px(1400.), height));
-    crate::prefs::set_preview_width(Some(px(360.)));
+    cx.update(|_, cx| crate::prefs::set_preview_width(Some(px(360.)), cx));
     view.update(cx, |v, cx| {
         v.display.preview_pane = true;
         cx.notify();

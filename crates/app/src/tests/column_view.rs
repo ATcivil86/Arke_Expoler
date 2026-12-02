@@ -285,7 +285,7 @@ fn fitting_short_names_keeps_the_minimum(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_wide_parent_column_gives_way_in_a_smaller_window(cx: &mut TestAppContext) {
     let (view, cx) = open_columns(cx, vec![file("x.txt", 1)]);
-    crate::prefs::set_view_column_width(ViewColumn::Parent, Some(px(900.)));
+    cx.update(|_, cx| crate::prefs::set_view_column_width(ViewColumn::Parent, Some(px(900.)), cx));
     cx.simulate_resize(gpui::size(px(1000.), px(800.)));
     cx.run_until_parked();
     cx.update(|window, _| window.refresh());
@@ -298,7 +298,7 @@ fn a_wide_parent_column_gives_way_in_a_smaller_window(cx: &mut TestAppContext) {
         name.left() < list.right() - px(40.),
         "room left for the current column: {name:?} in {list:?}"
     );
-    crate::prefs::set_view_column_width(ViewColumn::Parent, None);
+    cx.update(|_, cx| crate::prefs::set_view_column_width(ViewColumn::Parent, None, cx));
 }
 
 /// Parent column drop setup: `C:\m` holds `aaa`, `one` (the current folder, with `x.txt` and

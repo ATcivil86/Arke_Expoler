@@ -665,7 +665,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         let width = width.clamp(layout::view_column_min(), self.view_column_room(col));
-        crate::prefs::set_view_column_width(col, Some(width));
+        crate::prefs::set_view_column_width(col, Some(width), cx);
         self.column_view.resized = Some(col);
         cx.notify();
     }
@@ -707,7 +707,7 @@ impl Explorer {
             .clamp(layout::view_column_min(), layout::view_column_fit_max())
             .min(self.view_column_room(col));
         log::info!("column view fit: {col:?} {width:?}");
-        crate::prefs::set_view_column_width(col, Some(width));
+        crate::prefs::set_view_column_width(col, Some(width), cx);
         self.column_view.resized = Some(col);
         self.save_view_column_widths(cx);
     }

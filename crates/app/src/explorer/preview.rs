@@ -760,7 +760,7 @@ impl Explorer {
                 if this.columns_active() && !in_gap {
                     this.fit_view_column(crate::prefs::ViewColumn::Current, window, cx);
                 } else {
-                    crate::prefs::set_preview_width(None);
+                    crate::prefs::set_preview_width(None, cx);
                     this.preview_edge.resized = true;
                     this.save_preview_width(cx);
                 }
@@ -804,7 +804,7 @@ impl Explorer {
             ),
         };
         let width = (start + from - x).clamp(super::layout::preview_min(), room);
-        crate::prefs::set_preview_width(Some(width));
+        crate::prefs::set_preview_width(Some(width), cx);
         self.preview_edge.resized = true;
         cx.notify();
     }

@@ -376,7 +376,9 @@ fn details(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestContext
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\w");
     wait_until(cx, &view, "load", loaded(r"C:\w"));
     cx.simulate_resize(gpui::size(px(1600.), px(800.)));
-    cx.update(|_, cx| crate::prefs::apply(&SettingsStore::global(cx).read(cx).settings));
+    cx.update(|_, cx| {
+        crate::prefs::apply(&SettingsStore::global(cx).read(cx).settings.clone(), cx)
+    });
     cx.run_until_parked();
     (view, cx)
 }
@@ -447,7 +449,7 @@ fn with_preview(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestCo
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
     cx.simulate_resize(gpui::size(px(1500.), px(800.)));
-    crate::prefs::set_preview_width(Some(px(360.)));
+    cx.update(|_, cx| crate::prefs::set_preview_width(Some(px(360.)), cx));
     // In the settings too: saving the width syncs the pane from them.
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));

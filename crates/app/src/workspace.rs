@@ -588,7 +588,7 @@ pub(crate) fn apply_theme(window: &mut Window, cx: &mut App) {
     });
     // The sidebar and top bar in the file list's color (#576).
     theme::set_frame_paper(look.tint == crate::settings::Tint::Paper);
-    crate::prefs::apply(&look);
+    crate::prefs::apply(&look, cx);
     theme::set_font(&look.font);
     theme::set_scale(look.ui_scale);
     theme::set_sidebar_base(look.sidebar_width);

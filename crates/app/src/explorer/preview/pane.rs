@@ -1138,7 +1138,7 @@ impl PreviewPane {
             }))
             .on_double_click(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                 cx.emit(PreviewEvent::Pressed);
-                crate::prefs::set_preview_split(None);
+                crate::prefs::set_preview_split(None, cx);
                 let mut split = this.previewer.split.get();
                 split.unsaved = true;
                 this.previewer.split.set(split);
@@ -1166,7 +1166,7 @@ impl PreviewPane {
             return;
         }
         let height = y - split.grab - split.top;
-        crate::prefs::set_preview_split(Some(f32::from(height) / f32::from(split.column)));
+        crate::prefs::set_preview_split(Some(f32::from(height) / f32::from(split.column)), cx);
         split.unsaved = true;
         self.previewer.split.set(split);
         cx.notify();

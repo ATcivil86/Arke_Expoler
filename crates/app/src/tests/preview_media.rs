@@ -17,7 +17,7 @@ fn previewed(v: &Explorer, cx: &App) -> bool {
 /// Shows the side preview pane at a fixed width in a window of the given size.
 fn open_pane(view: &Entity<Explorer>, cx: &mut VisualTestContext, window: (f32, f32)) {
     cx.simulate_resize(gpui::size(px(window.0), px(window.1)));
-    crate::prefs::set_preview_width(Some(px(360.)));
+    cx.update(|_, cx| crate::prefs::set_preview_width(Some(px(360.)), cx));
     // In the settings too: saving anything there (the boundary, say) syncs the pane from them.
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));

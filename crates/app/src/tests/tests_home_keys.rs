@@ -205,7 +205,7 @@ fn arrows_move_between_the_home_cards(cx: &mut TestAppContext) {
 fn enter_opens_the_home_card(cx: &mut TestAppContext) {
     let (ws, shell, cx) = window(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    crate::prefs::apply(&crate::settings::Settings::default());
+    cx.update(|_, cx| crate::prefs::apply(&crate::settings::Settings::default(), cx));
     key(cx, "end");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(RECENT_B));
     key(cx, "enter");

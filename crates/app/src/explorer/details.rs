@@ -503,7 +503,7 @@ impl Explorer {
     fn autofit_column(&mut self, col: Col, window: &Window, cx: &mut Context<Self>) {
         let width = self.content_width(col, window);
         log::info!("column fit: {col:?} {width:?}");
-        crate::prefs::set_width(col, width);
+        crate::prefs::set_width(col, width, cx);
         self.details.resized = true;
         self.save_column_widths(cx);
     }
@@ -977,7 +977,7 @@ impl Explorer {
                 if let Some((c, from, start)) = this.details.drag
                     && c == col
                 {
-                    crate::prefs::set_width(col, Some(start + e.position.x - from));
+                    crate::prefs::set_width(col, Some(start + e.position.x - from), cx);
                     this.details.resized = true;
                     cx.notify();
                 }
