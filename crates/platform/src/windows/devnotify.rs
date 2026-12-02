@@ -10,6 +10,10 @@
 //! answering, and tells the UI to move tabs on that drive to the home folder like Arke's own
 //! eject does. If the removal or lock is cancelled, everything is reopened and rescanned.
 //!
+//! The same window is registered for the shell's folder rename notices (`SHCNE_RENAMEFOLDER`), so
+//! a tab can follow its folder, or one above it, to the new name (#690). Only renames are asked
+//! for: nothing is delivered for ordinary file changes, and nothing is polled.
+//!
 //! The same window hears when a phone or other portable device is plugged in or pulled out
 //! (`GUID_DEVINTERFACE_WPD`), so This PC lists it (#292).
 
@@ -25,6 +29,12 @@ use windows::Win32::Storage::FileSystem::{
     GetDriveTypeW, GetLogicalDrives, OPEN_EXISTING,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::{
+    SHChangeNotification_Lock, SHChangeNotification_Unlock, SHChangeNotifyEntry,
+    SHChangeNotifyRegister, SHCNE_RENAMEFOLDER, SHCNRF_NewDelivery, SHCNRF_ShellLevel,
+    SHGetPathFromIDListW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DBT_CUSTOMEVENT, DBT_DEVICEARRIVAL, DBT_DEVICEQUERYREMOVE,
     DBT_DEVICEQUERYREMOVEFAILED, DBT_DEVICEREMOVECOMPLETE, DBT_DEVICEREMOVEPENDING,
@@ -33,9 +43,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DispatchMessageW, GUID_IO_VOLUME_DISMOUNT,
     GUID_IO_VOLUME_DISMOUNT_FAILED, GUID_IO_VOLUME_LOCK, GUID_IO_VOLUME_LOCK_FAILED,
     GUID_IO_VOLUME_MOUNT, GUID_IO_VOLUME_UNLOCK, GetMessageW, HDEVNOTIFY, MSG, RegisterClassW,
-    RegisterDeviceNotificationW, WM_DEVICECHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    RegisterDeviceNotificationW, WM_APP, WM_DEVICECHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{Owned, PCWSTR, w};
+
+/// The shell's folder rename notice, delivered to the hidden window.
+const WM_FOLDER_RENAMED: u32 = WM_APP + 1;
 
 const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
@@ -351,11 +364,67 @@ fn on_device_change(wparam: WPARAM, lparam: LPARAM) {
     });
 }
 
+/// The path a shell item id list names, if it is a file system folder (not longer than
+/// `MAX_PATH`: longer ones are left to the next refresh).
+fn path_of(pidl: *const ITEMIDLIST) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    if pidl.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 260];
+    // SAFETY: `pidl` is one of the two lists of a notice that is locked while this runs; `buf`
+    // is the MAX_PATH buffer the call writes to.
+    if !unsafe { SHGetPathFromIDListW(pidl, &mut buf) }.as_bool() {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])))
+}
+
+/// `SHCNE_RENAMEFOLDER` with new delivery: `wparam` is the notice's handle, `lparam` the id of
+/// the process that sent it.
+fn on_folder_renamed(wparam: WPARAM, lparam: LPARAM) {
+    let mut pidls: *mut *mut ITEMIDLIST = std::ptr::null_mut();
+    let mut event = 0i32;
+    // SAFETY: the handle and process id come from the shell with this message; `pidls` and
+    // `event` are written by the call, and the lists stay valid until the unlock below.
+    let lock = unsafe {
+        SHChangeNotification_Lock(
+            HANDLE(wparam.0 as *mut core::ffi::c_void),
+            lparam.0 as u32,
+            Some(&raw mut pidls),
+            Some(&raw mut event),
+        )
+    };
+    if lock.is_invalid() {
+        return;
+    }
+    if !pidls.is_null() {
+        // SAFETY: a rename notice carries two lists: the old item and the new one.
+        let (from, to) = unsafe { (path_of(*pidls), path_of(*pidls.add(1))) };
+        if let (Some(from), Some(to)) = (from, to) {
+            WATCHER.with(|cell| {
+                if let Ok(watcher) = cell.try_borrow()
+                    && let Some(watcher) = watcher.as_ref()
+                {
+                    let _ = watcher.events.send(DriveEvent::Renamed { from, to });
+                }
+            });
+        }
+    }
+    // SAFETY: the lock taken above.
+    let _ = unsafe { SHChangeNotification_Unlock(lock) };
+}
+
 extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_DEVICECHANGE {
         on_device_change(wparam, lparam);
         // TRUE: never deny a removal (BROADCAST_QUERY_DENY); Arke only gets out of the way.
         return LRESULT(1);
+    }
+    if msg == WM_FOLDER_RENAMED {
+        on_folder_renamed(wparam, lparam);
+        return LRESULT(0);
     }
     // SAFETY: default handling for every other message of our own window.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -433,6 +502,26 @@ fn run(events: flume::Sender<DriveEvent>) -> windows::core::Result<()> {
         log::info!("portable devices: no plug-in notices: {err}");
     }
     WATCHER.set(Some(watcher));
+    // Folder renames anywhere (a null list is the desktop, so everything under it).
+    let everywhere = SHChangeNotifyEntry {
+        pidl: std::ptr::null_mut(),
+        fRecursive: true.into(),
+    };
+    // SAFETY: hwnd is this thread's window; the entry lives through the call. The registration
+    // lasts as long as the window (the process).
+    let id = unsafe {
+        SHChangeNotifyRegister(
+            hwnd,
+            SHCNRF_ShellLevel | SHCNRF_NewDelivery,
+            SHCNE_RENAMEFOLDER.0 as i32,
+            WM_FOLDER_RENAMED,
+            1,
+            &raw const everywhere,
+        )
+    };
+    if id == 0 {
+        log::info!("folder renames: no shell notices");
+    }
     let mut msg = MSG::default();
     // SAFETY: standard message loop for this thread's window.
     while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.as_bool() {
