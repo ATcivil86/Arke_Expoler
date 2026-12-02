@@ -25,9 +25,9 @@ use super::super::{
 };
 use super::accept_drops_into;
 use super::cells::{
-    NamePress, cloud_badge, date_cell, entry_visual, hit_location, kind_icon, listed_visual,
-    lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash, size_cell,
-    video_badge,
+    NamePress, cloud_badge, date_cell, entry_visual, hit_location, is_system_icon_image, kind_icon,
+    listed_visual, lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash,
+    size_cell, video_badge,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -392,7 +392,14 @@ impl Explorer {
                             .child(self.tree_lead(
                                 ix,
                                 entry,
-                                listed_visual(shares, entry, image, theme::icon(), theme::icon()),
+                                listed_visual(
+                                    shares,
+                                    entry,
+                                    image,
+                                    theme::icon(),
+                                    theme::icon(),
+                                    self.measured.ui_scale,
+                                ),
                                 cx,
                             ))
                             .child(self.name_column(
@@ -572,6 +579,14 @@ impl Explorer {
                         let play = image
                             .as_deref()
                             .filter(|_| !shares && file_kind(entry) == FileKind::Video)
+                            // A video's type icon (no frame to mark) is not a frame.
+                            .filter(|frame| {
+                                !is_system_icon_image(
+                                    frame.size(0).width.0,
+                                    tile.icon,
+                                    self.measured.ui_scale,
+                                )
+                            })
                             .and_then(|frame| video_badge(frame, tile.image));
                         let label = self.tile_label(ix, entry, rename_input, cx);
                         // Folder compare badge in the tile's top-right
@@ -621,7 +636,12 @@ impl Explorer {
                                     .items_center()
                                     .justify_center()
                                     .child(listed_visual(
-                                        shares, entry, image, tile.image, tile.icon,
+                                        shares,
+                                        entry,
+                                        image,
+                                        tile.image,
+                                        tile.icon,
+                                        self.measured.ui_scale,
                                     ))
                                     .children(play),
                             )
@@ -1010,7 +1030,13 @@ impl Explorer {
             // after the name.
             .child(
                 self.name_block()
-                    .child(entry_visual(entry, None, theme::icon(), theme::icon()))
+                    .child(entry_visual(
+                        entry,
+                        None,
+                        theme::icon(),
+                        theme::icon(),
+                        self.measured.ui_scale,
+                    ))
                     .child(
                         div()
                             .flex_1()

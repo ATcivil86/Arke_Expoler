@@ -44,6 +44,9 @@ use crate::media_budget::{Decoded, Pins};
 
 /// System icon pixel size (the grid shows them at 64 px, the list at 16).
 pub(crate) const SYSTEM_ICON_SIZE: u32 = 64;
+/// The most a system icon is asked for: the largest frame an icon holds, which Windows keeps
+/// sharp (bigger tiles stretch it).
+const MAX_ICON_PX: u32 = 256;
 /// Path of a type icon's key: `*` can't be in a file name, so it never names a file.
 const TYPE_ICON_PREFIX: &str = "*.";
 /// Decoded pixel bytes kept, counting what is on screen and a page around it (which stay even past
@@ -367,18 +370,19 @@ fn drive_root(path: &Path) -> Option<PathBuf> {
 }
 
 /// Physical side a system icon drawn `logical` pixels wide on a display scaled by `scale` is
-/// extracted at: the size it covers on screen, never above [`SYSTEM_ICON_SIZE`] (bigger tiles
-/// stretch the largest one) and never below 16.
+/// extracted at: the size it covers on screen, never above [`MAX_ICON_PX`] (the largest frame
+/// Windows keeps) and never below 16. At 150% a 64 px tile icon is asked for at 96 px, not at 64
+/// and stretched (#748).
 pub(crate) fn icon_source_px(logical: f32, scale: f32) -> u32 {
-    let physical = (logical * scale.max(1.)).round().clamp(16., 64.);
-    // In 16..=64 after the clamp.
+    let physical = (logical * scale.max(1.)).round().clamp(16., 256.);
+    // In 16..=256 after the clamp.
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "clamped"
     )]
     let px = physical as u32;
-    px.min(SYSTEM_ICON_SIZE)
+    px.min(MAX_ICON_PX)
 }
 
 /// The custom icon of the folder `dir` at `px`, as its `desktop.ini` names it (#274); `None`
@@ -417,7 +421,7 @@ fn folder_icon(
 
 /// Side to ask Windows for a system icon of a key with `px` (0: the fixed size).
 const fn icon_request_px(px: u32) -> u32 {
-    if px == 0 || px > SYSTEM_ICON_SIZE {
+    if px == 0 || px > MAX_ICON_PX {
         SYSTEM_ICON_SIZE
     } else {
         px
@@ -1183,12 +1187,18 @@ mod icon_fit_tests {
         assert_eq!(icon_source_px(16., 1.25), 20);
         assert_eq!(icon_source_px(16., 1.5), 24);
         assert_eq!(icon_source_px(16., 2.), 32);
-        // Bigger tiles stretch the largest icon; a scale below 1 doesn't shrink it.
-        assert_eq!(icon_source_px(48., 2.), 64);
+        // Tile icons are asked at their drawn size too, scale included (#748).
+        assert_eq!(icon_source_px(48., 2.), 96);
+        assert_eq!(icon_source_px(64., 1.5), 96);
+        assert_eq!(icon_source_px(128., 1.), 128);
+        assert_eq!(icon_source_px(160., 1.5), 240);
+        // The largest frame is the limit; a scale below 1 doesn't shrink it.
+        assert_eq!(icon_source_px(160., 2.), 256);
         assert_eq!(icon_source_px(16., 0.5), 16);
         assert_eq!(icon_request_px(0), 64);
         assert_eq!(icon_request_px(20), 20);
-        assert_eq!(icon_request_px(200), 64);
+        assert_eq!(icon_request_px(96), 96);
+        assert_eq!(icon_request_px(300), 256);
     }
 
     #[test]
