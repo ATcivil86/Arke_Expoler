@@ -54,17 +54,13 @@ fn menu_window(cx: &mut VisualTestContext) -> Option<VisualTestContext> {
 
 /// The rows and lines of the menu in `screen`, in order.
 fn rows(screen: &Screen) -> Vec<Node<'_>> {
-    screen
-        .with_role("Menu")
-        .next()
-        .map(|panel| {
-            panel
-                .children()
-                .into_iter()
-                .filter(|n| matches!(n.role(), "MenuItem" | "Splitter"))
-                .collect()
-        })
-        .unwrap_or_default()
+    screen.with_role("Menu").next().map_or_default(|panel| {
+        panel
+            .children()
+            .into_iter()
+            .filter(|n| matches!(n.role(), "MenuItem" | "Splitter"))
+            .collect()
+    })
 }
 
 /// The open menu as it is drawn: each row's label with the key shown on its right in brackets,
