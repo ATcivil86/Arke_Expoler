@@ -1741,6 +1741,25 @@ fn wait_until(
     }
 }
 
+/// Like [`wait_until`] for a predicate that reads more than the pane: its preview is an entity of
+/// its own, read through `cx`.
+fn wait_until_app(
+    cx: &mut VisualTestContext,
+    view: &Entity<Explorer>,
+    what: &str,
+    pred: impl Fn(&Explorer, &App) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        cx.run_until_parked();
+        if view.update(cx, |v, cx| pred(v, cx)) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Like [`wait_until`] for work that streams its results on a timer (content search): the test
 /// clock only moves when asked, so a slow reader thread would leave the stream waiting forever.
 fn wait_until_ticking(

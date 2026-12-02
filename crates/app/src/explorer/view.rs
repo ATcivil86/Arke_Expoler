@@ -3669,7 +3669,8 @@ impl Explorer {
         [
             self.render_path_overlays(window, cx),
             self.render_context_menu(cx),
-            self.render_quick_look(window, cx),
+            self.preview
+                .update(cx, |p, cx| p.render_quick_look(window, cx)),
             self.render_confirm(window, cx),
             self.render_conflicts(window, cx),
         ]
@@ -3956,7 +3957,7 @@ impl Explorer {
     ) -> Option<AnyElement> {
         let pane = self.render_preview_pane(cx)?;
         let description = crate::a11y::active()
-            .then(|| self.preview_a11y_description())
+            .then(|| self.preview_a11y_description(cx))
             .flatten();
         Some(
             self.preview_cue
@@ -4027,7 +4028,7 @@ impl Explorer {
             Some(self.preview_column(frame, cx))
         };
         let description = crate::a11y::active()
-            .then(|| self.preview_a11y_description())
+            .then(|| self.preview_a11y_description(cx))
             .flatten();
         Some(
             self.preview_cue

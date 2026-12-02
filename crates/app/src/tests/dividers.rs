@@ -411,11 +411,11 @@ fn a_column_divider_lights_up_and_stops_dragging_wherever_it_is_released(cx: &mu
 
     let start = crate::prefs::width(Col::Modified);
     press(cx, hit.center());
-    assert!(view.read_with(cx, |v, _| v.divider_drag_for_test()));
+    assert!(view.read_with(cx, |v, cx| v.divider_drag_for_test(cx)));
     drag_to(cx, hit.center() + point(px(40.), px(0.)));
     release(cx, NOWHERE);
     assert!(
-        !view.read_with(cx, |v, _| v.divider_drag_for_test()),
+        !view.read_with(cx, |v, cx| v.divider_drag_for_test(cx)),
         "released outside"
     );
     assert_eq!(crate::prefs::width(Col::Modified), start + px(40.));
@@ -429,7 +429,7 @@ fn a_column_divider_lights_up_and_stops_dragging_wherever_it_is_released(cx: &mu
     drag_to(cx, hit.center() + point(px(20.), px(0.)));
     move_released(cx, hit.center() + point(px(30.), px(0.)));
     assert!(
-        !view.read_with(cx, |v, _| v.divider_drag_for_test()),
+        !view.read_with(cx, |v, cx| v.divider_drag_for_test(cx)),
         "found released"
     );
     assert_eq!(crate::prefs::width(Col::Modified), start + px(60.));
@@ -495,7 +495,7 @@ fn the_preview_edge_lights_up_and_stops_dragging_wherever_it_is_released(cx: &mu
     drag_to(cx, hit.center() - point(px(50.), px(0.)));
     release(cx, NOWHERE);
     assert!(
-        !view.read_with(cx, |v, _| v.divider_drag_for_test()),
+        !view.read_with(cx, |v, cx| v.divider_drag_for_test(cx)),
         "released outside"
     );
     let dragged = crate::prefs::stored_preview_width();
@@ -509,7 +509,7 @@ fn the_preview_edge_lights_up_and_stops_dragging_wherever_it_is_released(cx: &mu
     drag_to(cx, hit.center() - point(px(20.), px(0.)));
     move_released(cx, hit.center() - point(px(30.), px(0.)));
     assert!(
-        !view.read_with(cx, |v, _| v.divider_drag_for_test()),
+        !view.read_with(cx, |v, cx| v.divider_drag_for_test(cx)),
         "found released"
     );
     let again = crate::prefs::stored_preview_width();

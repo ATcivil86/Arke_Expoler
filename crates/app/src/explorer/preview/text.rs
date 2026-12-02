@@ -29,7 +29,8 @@ use arke_core::text::TextEncoding;
 use arke_core::text_lines::{LineIndex, read_lines};
 use gpui::{AnyElement, Pixels, ScrollHandle, SharedString, canvas, div, point, prelude::*, px};
 
-use super::{AppEvent, CodeLine, lines_with_marks, spawn_thread};
+use super::super::{AppEvent, spawn_thread};
+use super::{CodeLine, lines_with_marks};
 use crate::shell::Shell;
 use crate::theme;
 

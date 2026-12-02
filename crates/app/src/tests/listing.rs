@@ -616,9 +616,9 @@ fn column_view_moves_with_arrows_and_lists_the_parent(cx: &mut TestAppContext) {
     });
     // Selecting a folder lists its contents in the right column (like Finder's next column).
     cx.simulate_keystrokes("down");
-    wait_until(cx, &view, "right column lists the folder", |v| {
+    wait_until_app(cx, &view, "right column lists the folder", |v, cx| {
         matches!(
-            v.preview.as_ref().map(|p| &p.body),
+            v.preview.read(cx).shown().map(|p| &p.body),
             Some(crate::explorer::PreviewBody::Folder { total: 1, .. })
         )
     });

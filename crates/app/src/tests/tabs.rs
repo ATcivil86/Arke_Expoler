@@ -869,8 +869,8 @@ fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext)
 }
 
 /// The item the preview shows.
-fn previewing(v: &Explorer) -> Option<String> {
-    v.preview.as_ref().map(|p| p.entry.name.to_string())
+fn previewing(v: &Explorer, cx: &App) -> Option<String> {
+    v.preview.read(cx).shown().map(|p| p.entry.name.to_string())
 }
 
 /// A split tab has one preview, at its right end, showing the active side's item: switching
@@ -921,8 +921,8 @@ fn split_tab_shares_one_preview_that_follows_the_active_side(cx: &mut TestAppCon
 
     // The split opened on the right: its selection is previewed.
     right.update(cx, |e, cx| e.select_index(0, cx));
-    wait_until(cx, &right, "right previewed", |v| {
-        previewing(v).as_deref() == Some("right.txt")
+    wait_until_app(cx, &right, "right previewed", |v, cx| {
+        previewing(v, cx).as_deref() == Some("right.txt")
     });
     assert!(right.update(cx, |v, _| v.pane.preview_host.is_some()));
     assert!(left.update(cx, |v, _| v.pane.preview_host.is_none()));
@@ -932,19 +932,19 @@ fn split_tab_shares_one_preview_that_follows_the_active_side(cx: &mut TestAppCon
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0);
     left.update(cx, |e, cx| e.select_index(0, cx));
-    wait_until(cx, &left, "left previewed", |v| {
-        previewing(v).as_deref() == Some("left.txt")
+    wait_until_app(cx, &left, "left previewed", |v, cx| {
+        previewing(v, cx).as_deref() == Some("left.txt")
     });
     assert!(left.update(cx, |v, _| v.pane.preview_host.is_some()));
     assert!(right.update(cx, |v, _| v.pane.preview_host.is_none()));
-    assert_eq!(right.update(cx, |v, _| previewing(v)), None);
+    assert_eq!(right.update(cx, |v, cx| previewing(v, cx)), None);
 
     // And back by clicking into the right side.
     right.update(cx, |_, cx| cx.emit(ExplorerEvent::Activated));
-    wait_until(cx, &right, "right previewed again", |v| {
-        previewing(v).as_deref() == Some("right.txt")
+    wait_until_app(cx, &right, "right previewed again", |v, cx| {
+        previewing(v, cx).as_deref() == Some("right.txt")
     });
-    assert_eq!(left.update(cx, |v, _| previewing(v)), None);
+    assert_eq!(left.update(cx, |v, cx| previewing(v, cx)), None);
 
     // Unsplit: the kept pane draws its own preview again.
     right.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
@@ -958,7 +958,7 @@ fn split_tab_shares_one_preview_that_follows_the_active_side(cx: &mut TestAppCon
         "own preview again"
     );
     assert_eq!(
-        right.update(cx, |v, _| previewing(v)).as_deref(),
+        right.update(cx, |v, cx| previewing(v, cx)).as_deref(),
         Some("right.txt")
     );
 }

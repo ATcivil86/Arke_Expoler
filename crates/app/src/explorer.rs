@@ -89,9 +89,9 @@ pub(crate) use icons::IconSize;
 pub(crate) use layout::{SharedPreview, shared_preview};
 pub(crate) use menu::{app_name, open_with_list, pin_is_submenu};
 #[cfg(test)]
-pub(crate) use preview::PreviewBody;
-#[cfg(test)]
 pub(crate) use preview::VideoShown;
+#[cfg(test)]
+pub(crate) use preview::{PreviewBody, PreviewData};
 #[cfg(test)]
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
 pub(crate) use top_bar::TitleLayout;
@@ -923,10 +923,11 @@ pub(crate) struct Explorer {
     /// The selection's totals, kept until the list or the selection changes
     /// (`selection_totals.rs`).
     sel_totals: selection_totals::TotalsCache,
-    pub(crate) preview: Option<preview::Preview>,
-    /// The preview pane's and Quick Look's reads, scrolling, zoom and dividers (`preview.rs` keeps
-    /// them).
-    pub(crate) previewer: preview::Previewer,
+    /// The preview pane and Quick Look: the item they show, its reads, scrolling, zoom and video
+    /// (an entity of its own, `preview/pane.rs`, which redraws on its own when a read lands).
+    pub(crate) preview: Entity<preview::PreviewPane>,
+    /// The preview pane's edge, which this pane drags (`preview.rs` keeps it).
+    preview_edge: preview::PaneEdge,
     /// Cloud sync states of the current folder (`explorer/cloud.rs`).
     pub(crate) cloud: cloud::CloudStates,
     /// The window, pane, preview and column sizes the last render worked out (`view.rs` keeps
@@ -1107,7 +1108,9 @@ impl Explorer {
         let media = MediaStore::global(&services, cx);
         let settings = SettingsStore::global(cx);
         let folder_views = crate::folder_views::FolderViewStore::global(cx);
+        let preview = cx.new(|_| preview::PreviewPane::new(services.clone(), events_tx.clone()));
         let subscriptions = vec![
+            cx.subscribe_in(&preview, window, Self::on_preview_event),
             cx.observe(&media, |_, _, cx| cx.notify()),
             cx.observe(&settings, Self::on_settings_changed),
             cx.observe(&folder_views, Self::on_folder_views_changed),
@@ -1225,8 +1228,8 @@ impl Explorer {
             properties_ask: Vec::new(),
             folder_sizes: sizes::FolderSizes::default(),
             sel_totals: selection_totals::TotalsCache::default(),
-            preview: None,
-            previewer: preview::Previewer::new(),
+            preview,
+            preview_edge: preview::PaneEdge::default(),
             cloud: cloud::CloudStates::default(),
             measured: view::Measured::new(),
             refresh_flash: refresh_flash::RefreshFlash::default(),
@@ -2166,22 +2169,12 @@ impl Explorer {
                 self.handle_extract_done(job, result, folder, cx);
             }
             AppEvent::ArchiveJobDropped(job) => self.handle_archive_job_dropped(job, cx),
-            AppEvent::Preview { generation, data } => self.handle_preview(generation, data, cx),
-            AppEvent::PanePdfPage(page) => self.handle_pane_pdf_page(page, cx),
-            AppEvent::PreviewText { generation, update } => {
-                self.handle_preview_text(generation, update, cx);
-            }
-            AppEvent::PreviewCreated {
-                generation,
-                created,
-            } => self.handle_preview_created(generation, created, cx),
-            AppEvent::PreviewMedia {
-                generation,
-                details,
-            } => self.handle_preview_media(generation, details, cx),
-            AppEvent::ZoomImage { generation, image } => {
-                self.handle_zoom_image(generation, image, cx);
-            }
+            event @ (AppEvent::Preview { .. }
+            | AppEvent::PanePdfPage(_)
+            | AppEvent::PreviewText { .. }
+            | AppEvent::PreviewCreated { .. }
+            | AppEvent::PreviewMedia { .. }
+            | AppEvent::ZoomImage { .. }) => self.preview_result(event, cx),
             AppEvent::PathFolders {
                 request,
                 dir,

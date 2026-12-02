@@ -837,7 +837,7 @@ fn drop_side(moved: Col, target: Col) -> Option<bool> {
 /// frame used to format every date on screen again: a few Win32 time conversions per cell (one
 /// of them for the current time) and a translation.
 #[derive(Default)]
-struct DateTexts {
+pub(super) struct DateTexts {
     /// The minute (UTC, since 1970) and the language the texts were made in. A short form
     /// ("Today 07:49") changes when the local day does, and local midnight always falls on a
     /// minute boundary (time zone offsets are whole minutes), so it can't change within one.
@@ -850,7 +850,7 @@ impl DateTexts {
     /// Most texts kept: scrolling through a big folder within a minute starts over past this.
     const MAX: usize = 4096;
 
-    fn text(
+    pub(super) fn text(
         &mut self,
         time: SystemTime,
         full: bool,
