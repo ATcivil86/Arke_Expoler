@@ -15,7 +15,7 @@ use gpui::{Context, ScrollStrategy};
 
 use super::{
     AppEvent, DeltaMerge, ErrorAction, Explorer, ExplorerEvent, FailedNav, PendingNav, StartClock,
-    cloud, short_path,
+    cloud, short_path, spawn_thread,
 };
 use crate::shell::Place;
 
@@ -239,6 +239,9 @@ impl Explorer {
             }
             IoEvent::IsFile { generation, path } if generation == current => {
                 self.arrived_at_file(path, cx);
+            }
+            IoEvent::FolderShortcut { generation, path } if generation == current => {
+                self.arrived_at_folder_shortcut(path, cx);
             }
             IoEvent::NeedsRescan { generation } if generation == current => {
                 self.folder_contents_changed(cx);
@@ -475,6 +478,36 @@ impl Explorer {
                 }
             }
         }
+        cx.notify();
+    }
+
+    /// The folder navigated to is a Windows folder shortcut (`desktop.ini` + `target.lnk`):
+    /// resolve `target.lnk` in the background and open its target, or hand non-filesystem targets
+    /// (e.g. `ftp://`, `http://`) to the shell.
+    fn arrived_at_folder_shortcut(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.refresh_failed();
+        let pending = self.pending.take();
+        let restore = pending
+            .as_ref()
+            .is_some_and(|p| p.kind != NavKind::Refresh);
+        if let Some(pending) = pending {
+            self.folder_view_on_fail(pending.folder_view, cx);
+        }
+        self.show_loading = false;
+        self.loading_task = None;
+        if restore && let Some(back) = self.current_path().map(Path::to_path_buf) {
+            self.navigate(back, NavKind::Refresh, cx);
+        }
+        let lnk = path.join("target.lnk");
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread("folder-shortcut", move || {
+            if let Some((target, _)) = shell.shortcut_target(&lnk) {
+                let _ = tx.send(AppEvent::OpenFolder(target));
+            } else if let Err(error) = shell.open(&lnk, None) {
+                let _ = tx.send(AppEvent::OpenFailed { path: lnk, error });
+            }
+        });
         cx.notify();
     }
 
