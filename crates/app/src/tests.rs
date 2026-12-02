@@ -1972,6 +1972,18 @@ fn press_as(cx: &mut VisualTestContext, role: &str, name: &str) {
     cx.run_until_parked();
 }
 
+/// Opens the Settings card `title` that expands, as a screen reader does with its header.
+fn expand_card(cx: &mut VisualTestContext, title: &str) {
+    screen::connect(cx);
+    let id = screen::Screen::read(cx)
+        .with_role("Button")
+        .find(|n| n.label() == title)
+        .unwrap_or_else(|| panic!("no card named {title:?} is shown"))
+        .id();
+    cx.simulate_a11y_action(id, gpui::AccessibleAction::Expand);
+    cx.run_until_parked();
+}
+
 /// Shows the Settings category `title`, pressed in the category list.
 fn settings_category(cx: &mut VisualTestContext, title: &str) {
     press_as(cx, "Tab", title);

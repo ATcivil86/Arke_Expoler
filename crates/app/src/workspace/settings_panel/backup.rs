@@ -20,6 +20,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::{Browse, SettingsEvent, SettingsPanel};
+use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::settings::{BackupError, Settings, SettingsStore};
 use crate::shell::{KnownFolder, PlaceKind};
@@ -221,41 +222,6 @@ impl SettingsPanel {
     }
 }
 
-#[cfg(test)]
-impl Workspace {
-    pub(crate) fn export_settings_for_test(&mut self, cx: &mut Context<Self>) {
-        self.export_settings(cx);
-    }
-}
-
-#[cfg(test)]
-impl SettingsPanel {
-    #[expect(
-        clippy::unused_self,
-        reason = "tests reach every settings hook through the panel entity"
-    )]
-    pub(crate) fn import_settings_for_test(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        import_settings(path, Some(cx.entity().downgrade()), cx);
-    }
-
-    pub(crate) fn undo_import_for_test(&mut self, cx: &mut Context<Self>) {
-        self.undo_import(cx);
-    }
-
-    /// Text of the result line in the card.
-    pub(crate) fn backup_note_for_test(&self) -> Option<String> {
-        let note = self.backup.as_ref()?;
-        Some(match note {
-            BackupNote::Exported(path) => {
-                t!("backup.exported", path = path.display().to_string()).into_owned()
-            }
-            BackupNote::Imported { name, .. } => t!("backup.imported", name = name).into_owned(),
-            BackupNote::Undone => t!("backup.undone").into_owned(),
-            BackupNote::Failed(why) => why.clone(),
-        })
-    }
-}
-
 /// Summary text on the right side of the card.
 pub(super) fn backup_summary() -> AnyElement {
     div()
@@ -363,6 +329,12 @@ fn button(
 
 /// Result line: what happened, plus follow-up actions (reveal, undo).
 fn note_line(note: &BackupNote, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    // A failure interrupts the screen reader; the rest wait their turn.
+    let role = if matches!(note, BackupNote::Failed(_)) {
+        gpui::Role::Alert
+    } else {
+        gpui::Role::Status
+    };
     let (icon, color, text, action): (Icon, gpui::Rgba, String, Option<AnyElement>) = match note {
         BackupNote::Exported(path) => {
             let path = path.clone();
@@ -399,7 +371,11 @@ fn note_line(note: &BackupNote, cx: &mut Context<SettingsPanel>) -> AnyElement {
         ),
         BackupNote::Failed(why) => (Icon::Close, theme::danger(), why.clone(), None),
     };
+    let text = SharedString::from(text);
     div()
+        .id("backup-note")
+        // Read out as it appears: a screen reader hears how the export or import went.
+        .a11y_live(role, text.clone())
         .px(theme::s_12())
         .py(theme::s_8())
         .flex()
@@ -419,7 +395,7 @@ fn note_line(note: &BackupNote, cx: &mut Context<SettingsPanel>) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .text_size(theme::fs_12())
-                .child(SharedString::from(text)),
+                .child(text),
         )
         .children(action)
         .min_h(crate::theme::scaled_px(36.))

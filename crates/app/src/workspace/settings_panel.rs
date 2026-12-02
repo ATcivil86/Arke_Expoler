@@ -589,21 +589,6 @@ impl Workspace {
     pub(crate) fn settings_panel_for_test(&self) -> Option<Entity<SettingsPanel>> {
         self.pages.settings.as_ref().map(|p| p.panel.clone())
     }
-
-    /// Presses Browse on the background image card (`image`) or the Open-with card.
-    pub(crate) fn browse_for_test(
-        &mut self,
-        image: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let what = if image {
-            Browse::BackgroundImage
-        } else {
-            Browse::OpenWithProgram
-        };
-        self.browse(what, window, cx);
-    }
 }
 
 impl SettingsPanel {
@@ -1238,12 +1223,6 @@ impl Render for SettingsPanel {
 /// What tests read of the Settings view.
 #[cfg(test)]
 impl SettingsPanel {
-    /// Opens a card that expands, by its id.
-    pub(crate) fn expand_card_for_test(&mut self, id: &'static str, cx: &mut Context<Self>) {
-        self.expanded.insert(id);
-        cx.notify();
-    }
-
     pub(crate) fn accent_input_for_test(&self) -> Entity<TextInput> {
         self.accent_input.clone()
     }
