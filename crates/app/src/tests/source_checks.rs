@@ -1154,6 +1154,10 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "a drag; GPUI refreshes the window on every move, and the folder check refreshes too",
     ),
     (
+        "workspace/welcome.rs Guide",
+        "the card writes its window and focus here while it draws, so observing it would redraw          forever; the guide's buttons refresh every window themselves",
+    ),
+    (
         "workspace/whats_new_page.rs StartupDone",
         "What's new was decided on at startup; never drawn",
     ),

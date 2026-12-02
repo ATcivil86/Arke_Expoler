@@ -46,8 +46,6 @@ impl Stores {
     pub(crate) const HOTKEY: Self = Self(1 << 11);
     /// The problem report as it will be sent, and the result of sending it (`report_page`).
     pub(crate) const REPORT: Self = Self(1 << 12);
-    /// The welcome guide (`welcome`).
-    pub(crate) const GUIDE: Self = Self(1 << 13);
 
     const fn has(self, part: Self) -> bool {
         self.0 & part.0 == part.0
@@ -119,9 +117,6 @@ pub(crate) fn follow<V: 'static>(stores: Stores, cx: &mut Context<V>) -> Vec<Sub
     if stores.has(Stores::REPORT) {
         watch.push(cx.observe_global::<crate::workspace::ReportDraft>(|_, cx| cx.notify()));
         watch.push(cx.observe_global::<crate::workspace::ReportNote>(|_, cx| cx.notify()));
-    }
-    if stores.has(Stores::GUIDE) {
-        watch.push(cx.observe_global::<crate::workspace::Guide>(|_, cx| cx.notify()));
     }
     watch
 }

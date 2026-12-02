@@ -68,7 +68,6 @@ pub(crate) use sidebar::{
     DraggedPin, leave_drive_everywhere, reload_places_everywhere, reload_remote_everywhere,
 };
 pub(crate) use tabmove::MovedTab;
-pub(crate) use welcome::Guide;
 
 /// The Arke window used last, where folders from other programs open as tabs (#11). gpui has no
 /// window order on Windows (`window_stack` is `None` there), so each window records activation.
@@ -731,7 +730,7 @@ impl Workspace {
             cx.notify();
         });
         let redraw = crate::redraw::follow(
-            Stores::SHELF | Stores::WORKSPACES | Stores::PREFS | Stores::UPDATE | Stores::GUIDE,
+            Stores::SHELF | Stores::WORKSPACES | Stores::PREFS | Stores::UPDATE,
             cx,
         );
         // Remember window position and size once moving or resizing settles.
