@@ -1,6 +1,6 @@
 //! GPUI tests for windows and sessions: single window mode routing what other programs and a
-//! second `arke.exe` ask for (`lib.rs`), and the last session saving and restoring every window
-//! (`session.rs`).
+//! second `arke.exe` ask for (`open_request.rs`), and the last session saving and restoring
+//! every window (`session.rs`).
 
 use super::*;
 use crate::instance::OpenRequest;
@@ -177,7 +177,12 @@ fn single_window_mode_opens_what_comes_from_outside_as_tabs(cx: &mut TestAppCont
     let window = workspaces(cx)[0];
 
     let handled = cx.update(|cx| {
-        crate::handle_open(cx, &services, request(Some(r"C:\b"), false), Instant::now())
+        crate::open_request::handle_open(
+            cx,
+            &services,
+            request(Some(r"C:\b"), false),
+            Instant::now(),
+        )
     });
     assert!(handled);
     cx.run_until_parked();
@@ -185,8 +190,9 @@ fn single_window_mode_opens_what_comes_from_outside_as_tabs(cx: &mut TestAppCont
     assert_eq!(tabs_of(window, cx), [Some(p(r"C:\a")), Some(p(r"C:\b"))]);
 
     // Win+E or Arke started again: a tab on Home, where new windows open.
-    let handled =
-        cx.update(|cx| crate::handle_open(cx, &services, request(None, false), Instant::now()));
+    let handled = cx.update(|cx| {
+        crate::open_request::handle_open(cx, &services, request(None, false), Instant::now())
+    });
     assert!(handled);
     cx.run_until_parked();
     assert_eq!(workspaces(cx).len(), 1, "still one window");
@@ -198,7 +204,12 @@ fn single_window_mode_opens_what_comes_from_outside_as_tabs(cx: &mut TestAppCont
 
     // "Open in new window" is a window all the same.
     let handled = cx.update(|cx| {
-        crate::handle_open(cx, &services, request(Some(r"C:\c"), true), Instant::now())
+        crate::open_request::handle_open(
+            cx,
+            &services,
+            request(Some(r"C:\c"), true),
+            Instant::now(),
+        )
     });
     assert!(handled);
     cx.run_until_parked();
@@ -223,7 +234,12 @@ fn with_single_window_off_each_folder_gets_a_window(cx: &mut TestAppContext) {
     settings(cx, |s| s.single_window = false);
     let services = services(&fs);
     let handled = cx.update(|cx| {
-        crate::handle_open(cx, &services, request(Some(r"C:\b"), false), Instant::now())
+        crate::open_request::handle_open(
+            cx,
+            &services,
+            request(Some(r"C:\b"), false),
+            Instant::now(),
+        )
     });
     assert!(handled);
     cx.run_until_parked();
@@ -307,7 +323,7 @@ fn a_late_explorer_window_uses_the_early_tab_once(cx: &mut TestAppContext) {
     settings(cx, |s| s.single_window = false);
     let services = services(&fs);
     let open = |cx: &mut TestAppContext, request: crate::platform::takeover::OpenRequest| {
-        cx.update(|cx| crate::open_taken_over(cx, &services, &request))
+        cx.update(|cx| crate::open_request::open_taken_over(cx, &services, &request))
     };
 
     let before = window_ids(cx);
@@ -361,7 +377,7 @@ fn two_quick_launches_each_get_their_own_merge(cx: &mut TestAppContext) {
     settings(cx, |s| s.single_window = false);
     let services = services(&fs);
     let open = |cx: &mut TestAppContext, request: crate::platform::takeover::OpenRequest| {
-        cx.update(|cx| crate::open_taken_over(cx, &services, &request))
+        cx.update(|cx| crate::open_request::open_taken_over(cx, &services, &request))
     };
 
     let before = window_ids(cx);
@@ -444,7 +460,7 @@ fn an_unchecked_folder_opens_only_once_it_is_found(cx: &mut TestAppContext) {
 
     for missing in [r"C:\missing", r"C:\b\file_000000.txt"] {
         let (request, reply) = unchecked(missing);
-        cx.update(|cx| crate::answer_taken_over(cx, &services, request));
+        cx.update(|cx| crate::open_request::answer_taken_over(cx, &services, request));
         assert!(!answer(cx, &reply), "{missing}: given back");
         settle(cx);
         assert_eq!(workspaces(cx).len(), 1, "{missing}: nothing opened");
@@ -453,7 +469,7 @@ fn an_unchecked_folder_opens_only_once_it_is_found(cx: &mut TestAppContext) {
     // Nobody waits any more: File Explorer has it already.
     let (request, reply) = unchecked(r"C:\c");
     drop(reply);
-    cx.update(|cx| crate::answer_taken_over(cx, &services, request));
+    cx.update(|cx| crate::open_request::answer_taken_over(cx, &services, request));
     let deadline = Instant::now() + Duration::from_millis(500);
     while Instant::now() < deadline {
         cx.run_until_parked();
@@ -463,7 +479,7 @@ fn an_unchecked_folder_opens_only_once_it_is_found(cx: &mut TestAppContext) {
 
     let before = window_ids(cx);
     let (request, reply) = unchecked(r"C:\b");
-    cx.update(|cx| crate::answer_taken_over(cx, &services, request));
+    cx.update(|cx| crate::open_request::answer_taken_over(cx, &services, request));
     assert!(answer(cx, &reply), "found and opened");
     let window = opened_window(cx, &before, |_| true);
     let _ = loaded_view(cx, window, r"C:\b");
@@ -479,7 +495,14 @@ fn every_open_window_is_saved_and_closing_one_drops_only_it(cx: &mut TestAppCont
     let cx = &mut vcx.cx;
     settings(cx, |s| s.single_window = false);
     let services = services(&fs);
-    cx.update(|cx| crate::handle_open(cx, &services, request(Some(r"C:\b"), true), Instant::now()));
+    cx.update(|cx| {
+        crate::open_request::handle_open(
+            cx,
+            &services,
+            request(Some(r"C:\b"), true),
+            Instant::now(),
+        )
+    });
     cx.run_until_parked();
     let windows = workspaces(cx);
     assert_eq!(windows.len(), 2);
@@ -633,7 +656,12 @@ fn a_folder_from_outside_with_no_window_brings_back_the_last_session(cx: &mut Te
     two_saved_windows(cx, true);
     let services = services(&fs);
     let handled = cx.update(|cx| {
-        crate::handle_open(cx, &services, request(Some(r"C:\d"), false), Instant::now())
+        crate::open_request::handle_open(
+            cx,
+            &services,
+            request(Some(r"C:\d"), false),
+            Instant::now(),
+        )
     });
     assert!(handled);
     settle(cx);
@@ -684,7 +712,8 @@ fn win_e_with_no_window_open_brings_back_the_last_session(cx: &mut TestAppContex
         page: Some(crate::instance::Page::Home),
         ..request(None, false)
     };
-    let handled = cx.update(|cx| crate::handle_open(cx, &services, home, Instant::now()));
+    let handled =
+        cx.update(|cx| crate::open_request::handle_open(cx, &services, home, Instant::now()));
     assert!(handled);
     settle(cx);
     assert_eq!(workspaces(cx).len(), 2);
@@ -775,8 +804,9 @@ fn restoring_answers_after_the_front_window_and_opens_at_most_twenty(cx: &mut Te
             .collect();
     });
     let services = services(&fs);
-    let handled =
-        cx.update(|cx| crate::handle_open(cx, &services, request(None, false), Instant::now()));
+    let handled = cx.update(|cx| {
+        crate::open_request::handle_open(cx, &services, request(None, false), Instant::now())
+    });
     assert!(handled);
     assert_eq!(
         workspaces(cx).len(),
