@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 use arke_core::wide;
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+use windows::Win32::System::Com::{
+    BIND_OPTS, BIND_OPTS3, CLSCTX_ALL, CLSCTX_LOCAL_SERVER, CoCreateInstance, CoGetObject,
+    IClassFactory,
+};
 use windows::Win32::UI::Shell::{
     FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NO_UI, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR,
     FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE, FOFX_REQUIREELEVATION,
@@ -158,7 +161,7 @@ pub(super) fn perform_recorded(
     let mut failed = Vec::new();
     let mut unrecorded = false;
     let mut direct = Vec::new();
-    // Run as administrator, everything goes through the engine: only it can ask for that.
+    // Run as administrator, everything goes through the engine: only it runs elevated.
     let engine_part = if elevate {
         Some(std::borrow::Cow::Borrowed(op))
     } else {
@@ -455,8 +458,13 @@ pub(super) fn run(
     elevate: bool,
 ) -> Result<OpOutcome, PlatformError> {
     let _com = Com::init()?;
-    // SAFETY: COM is initialized on this thread.
-    let fo: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL) }?;
+    let fo: IFileOperation = if elevate {
+        // SAFETY: COM is initialized on this thread.
+        unsafe { elevated_engine(owner) }?
+    } else {
+        // SAFETY: COM is initialized on this thread.
+        unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL) }?
+    };
     let mut flags = if silent {
         FOF_NO_UI
     } else {
@@ -610,6 +618,86 @@ pub(super) fn run(
     result
 }
 
+thread_local! {
+    /// The copy engine's class object in its elevated server while [`Elevated`] lives on this
+    /// thread: every part of an operation run as administrator comes from it, so the user is
+    /// asked once.
+    static ELEVATED: std::cell::RefCell<Option<IClassFactory>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The copy engine's elevated server for one operation run as administrator (#586). The engine
+/// in Arke's own process can't elevate with no window of its own (`FOF_NO_UI`): it fails with
+/// "access denied" and never asks. So the engine itself runs elevated, in a COM surrogate
+/// started through the elevation moniker, which is when the system asks the user (UAC). Each
+/// [`run`] on this thread with `elevate` gets its engine from it until this drops. Create it
+/// once COM is initialized on the thread and drop it before COM is uninitialized.
+pub(super) struct Elevated(());
+
+impl Elevated {
+    /// Starts the elevated server; the prompt is owned by `owner`. Fails with `ERROR_CANCELLED`
+    /// when the user says no.
+    ///
+    /// # Safety
+    /// COM must be initialized on this thread.
+    pub(super) unsafe fn begin(owner: Option<WindowRef>) -> windows::core::Result<Self> {
+        // SAFETY: guaranteed by the caller.
+        let factory = unsafe { elevated_class(owner) }?;
+        ELEVATED.with_borrow_mut(|slot| *slot = Some(factory));
+        Ok(Self(()))
+    }
+}
+
+impl Drop for Elevated {
+    fn drop(&mut self) {
+        // Releases the server, which then exits.
+        ELEVATED.with_borrow_mut(|slot| *slot = None);
+    }
+}
+
+/// The copy engine's class object in a new elevated server. The class object rather than
+/// `new:`, so the parts of one operation share one server and one prompt.
+///
+/// # Safety
+/// COM must be initialized on this thread.
+unsafe fn elevated_class(owner: Option<WindowRef>) -> windows::core::Result<IClassFactory> {
+    let mut options = BIND_OPTS3::default();
+    options.Base.Base.cbStruct = size_of::<BIND_OPTS3>() as u32;
+    options.Base.dwClassContext = CLSCTX_LOCAL_SERVER.0;
+    if let Some(owner) = owner {
+        // Owns the prompt, so it comes up in front of Arke.
+        options.hwnd = HWND(owner.raw() as *mut _);
+    }
+    // SAFETY: COM is initialized (the caller); options is a BIND_OPTS3 whose cbStruct says so,
+    // alive for the call.
+    unsafe {
+        CoGetObject(
+            ELEVATED_ENGINE,
+            Some(std::ptr::from_ref(&options).cast::<BIND_OPTS>()),
+        )
+    }
+}
+
+/// The class object of `CLSID_FileOperation`, the copy engine, in an elevated server. Windows
+/// registers the class for elevation (its `Elevation\Enabled` key).
+const ELEVATED_ENGINE: PCWSTR =
+    windows::core::w!("Elevation:Administrator!clsid:{3AD05575-8857-4850-9277-11B85BDB8E09}");
+
+/// A copy engine in the elevated server of [`Elevated`]; outside one, in a server of its own,
+/// which asks the user again.
+///
+/// # Safety
+/// COM must be initialized on this thread.
+unsafe fn elevated_engine(owner: Option<WindowRef>) -> windows::core::Result<IFileOperation> {
+    let factory = match ELEVATED.with_borrow(Clone::clone) {
+        Some(factory) => factory,
+        // SAFETY: guaranteed by the caller.
+        None => unsafe { elevated_class(owner) }?,
+    };
+    // SAFETY: COM is initialized (the caller); no aggregation.
+    unsafe { factory.CreateInstance(None) }
+}
+
 /// The item's own name when [`shell_item`] hands it to the engine by its 8.3 name, which the
 /// engine would otherwise give the copy; `None` for every path that fits `MAX_PATH`.
 fn own_name_if_shortened(path: &Path) -> Option<&std::ffi::OsStr> {
@@ -651,9 +739,8 @@ fn settled_flags(settled: &SettledOp) -> FILEOPERATION_FLAGS {
     }
 }
 
-/// Sets flags and owner window, performs the operations and maps the result. `elevate`: run them
-/// as administrator, with the system's permission prompt (UAC) as the only window; the owner
-/// window keeps that prompt in front of Arke.
+/// Sets flags and owner window, performs the operations and maps the result. `elevate`: `fo` runs
+/// in an elevated server ([`Elevated`]) and shows no window of its own; progress goes to the sink.
 ///
 /// # Safety
 /// COM must be initialized on this thread and `fo` created on it.
@@ -709,6 +796,18 @@ pub(super) unsafe fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Run as administrator, the engine comes from the elevation moniker for the copy engine's
+    /// own class, asked for its class object so one prompt serves every part (#586).
+    #[test]
+    fn elevated_engine_is_the_copy_engine() {
+        // SAFETY: a static NUL-terminated wide string.
+        let moniker = unsafe { ELEVATED_ENGINE.to_string() }.unwrap();
+        let (prefix, clsid) = moniker.split_once("!clsid:").unwrap();
+        assert_eq!(prefix, "Elevation:Administrator");
+        let clsid = clsid.strip_prefix('{').unwrap().strip_suffix('}').unwrap();
+        assert_eq!(windows::core::GUID::try_from(clsid).unwrap(), FileOperation);
+    }
 
     /// No copy or move lets the engine ask about a name: a run of files to replace writes over
     /// them, and any other run renames what turns out to be taken (which also names a copy beside
