@@ -117,6 +117,11 @@ pub fn route_argument(arg: &str) -> Route {
         // Git Bash and friends pass `E:/notes`; the rest of Arke (and Explorer) want backslashes.
         // UNC paths are left alone.
         let drive = !parsing.starts_with(r"\\");
+        // A bare `\\server` (Win+R `\\192.168.1.5`): Arke lists its shares (#676). Only here: an
+        // Explorer window showing one is still left to Explorer ([`classify`]).
+        if let Some(server) = bare_server(parsing) {
+            return Route::Arke(Target::Folder(PathBuf::from(format!(r"\\{server}"))));
+        }
         let parsing = if drive && parsing.contains('/') {
             std::borrow::Cow::Owned(parsing.replace('/', "\\"))
         } else {
@@ -133,6 +138,14 @@ pub fn route_argument(arg: &str) -> Route {
         return Route::Explorer(parsing.to_owned());
     }
     Route::Arke(Target::Folder(PathBuf::from(parsing)))
+}
+
+/// The server's name in a bare `\\server` (or `\\server\`); `None` for anything else, device paths
+/// (`\\?\`, `\\.\`) included.
+fn bare_server(name: &str) -> Option<&str> {
+    let server = name.strip_prefix(r"\\")?.trim_end_matches('\\');
+    (!server.is_empty() && !server.contains(['\\', '/']) && !matches!(server, "?" | "."))
+        .then_some(server)
 }
 
 /// `X:\...` or `\\server\share\...`; not device paths (`\\?\`, `\\.\`) or a bare `\\server`.
@@ -756,6 +769,15 @@ mod tests {
             arke(folder("docs")),
             "relative stays"
         );
+        // A bare server (Win+R `\\192.168.1.5`, #676): Arke lists its shares.
+        assert_eq!(route_argument(r"\\nas"), arke(folder(r"\\nas")));
+        assert_eq!(
+            route_argument(r"\\192.168.1.5\"),
+            arke(folder(r"\\192.168.1.5"))
+        );
+        for not_a_server in [r"\\?\", r"\\.\", r"\\", r"\\nas\share", r"C:\"] {
+            assert_eq!(bare_server(not_a_server), None, "{not_a_server}");
+        }
         for home in [
             "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
             "shell:::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}",
@@ -797,7 +819,6 @@ mod tests {
         );
         assert_eq!(route_argument("ftp://host/x"), explorer("ftp://host/x"));
         assert_eq!(route_argument(r"\\?\C:\x"), explorer(r"\\?\C:\x"));
-        assert_eq!(route_argument(r"\\server"), explorer(r"\\server"));
         assert_eq!(
             route_argument(r"C:\Temp\a.zip\inner"),
             explorer(r"C:\Temp\a.zip\inner")
@@ -831,7 +852,6 @@ mod tests {
             "::{26EE0668-A00A-44D7-9371-BEB064C98683}",
             "shell:NetworkPlacesFolder",
             r"C:\Temp\a.zip\inner",
-            r"\\server",
         ] {
             let Route::Explorer(target) = route_argument(arg) else {
                 panic!("{arg} should go to Explorer");
