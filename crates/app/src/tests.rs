@@ -42,6 +42,7 @@ mod elevate;
 mod external_programs;
 mod extract_queue;
 mod favorites;
+mod folder_merge;
 mod folder_views;
 mod idle;
 mod integration_api;
