@@ -106,7 +106,7 @@ impl Privacy {
                 .is_some_and(|m| m.to_string_lossy().to_lowercase() == owner)
                 && mine
                     .parent()
-                    .is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(profiles.as_os_str()))
+                    .is_some_and(|p| arke_core::path::same(p, profiles))
         })
     }
 }

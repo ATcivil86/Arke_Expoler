@@ -227,7 +227,7 @@ fn engine_settled(
 /// may take.
 fn free_in(placed: &Placed, dest: &Path) -> bool {
     placed.landing == Landing::Free
-        && arke_core::path::compare_key(&placed.folder) == arke_core::path::compare_key(dest)
+        && arke_core::path::key(&placed.folder) == arke_core::path::key(dest)
 }
 
 /// A settled copy with fast copy on, or with items from WSL (windows/fast_copy.rs): Arke copies
@@ -307,12 +307,12 @@ fn move_tracked(
         let rest: std::collections::HashSet<String> = renamed
             .rest
             .iter()
-            .map(|p| arke_core::path::compare_key(p))
+            .map(|p| arke_core::path::key(p))
             .collect();
         left.extend(
             group
                 .into_iter()
-                .filter(|item| rest.contains(&arke_core::path::compare_key(&item.source)))
+                .filter(|item| rest.contains(&arke_core::path::key(&item.source)))
                 .cloned(),
         );
     }

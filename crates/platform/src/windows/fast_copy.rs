@@ -297,7 +297,7 @@ fn copy_with(
 /// their sources (verify after copy pairs copies with sources by that order), then whatever else
 /// Windows reported creating. A copy only creates, so Windows' undo of it is a list to remove.
 pub(crate) fn merged_undo(fast: &Copied, dest: &Path, engine: Option<Undo>) -> Option<Undo> {
-    let folder = |p: &Path| p.to_string_lossy().trim_end_matches('\\').to_lowercase();
+    let folder = arke_core::path::key;
     let dest = folder(dest);
     let engine = match engine {
         Some(Undo::Remove(paths)) => paths,
@@ -420,7 +420,7 @@ impl Admit {
             return None;
         }
         let real = self.real_folder(source.parent()?)?.join(name);
-        if arke_core::path::is_same_or_inside(&target.real, &real) {
+        if arke_core::path::is_within(&target.real, &real) {
             return None;
         }
         let entry = find_one(&real)?;

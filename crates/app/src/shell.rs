@@ -238,9 +238,9 @@ pub(crate) fn items_failed_in(failed: &[ItemFailure], roots: &[PathBuf]) -> Stri
     let mut text = match failed {
         [one]
             if !is_internal_name(&one.name())
-                && !roots.iter().any(|r| {
-                    r != &one.path && arke_core::path::is_same_or_inside(&one.path, r)
-                }) =>
+                && !roots
+                    .iter()
+                    .any(|r| r != &one.path && arke_core::path::is_within(&one.path, r)) =>
         {
             failure_text(one)
         }
@@ -356,7 +356,7 @@ pub(crate) fn failures_summary(failed: &[ItemFailure], roots: &[PathBuf]) -> Fai
     for f in failed {
         let name = roots
             .iter()
-            .find(|r| arke_core::path::is_same_or_inside(&f.path, r))
+            .find(|r| arke_core::path::is_within(&f.path, r))
             .map_or_else(
                 || f.name(),
                 |r| {

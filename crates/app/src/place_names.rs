@@ -21,15 +21,10 @@ const NAME_MAX: usize = 64;
 /// Custom names by [`key`].
 pub(crate) type Names = BTreeMap<String, String>;
 
-/// Settings key of a place: drive roots and shares compare ignoring case and trailing
-/// separators, remote URLs in their canonical form.
+/// Settings key of a place: [`arke_core::path::key`]. Saved in settings, so maps keyed by an older
+/// rule are re-keyed by `Settings::migrate_to_2`.
 pub(crate) fn key(path: &Path) -> String {
-    if arke_core::remote::is_remote(path) {
-        return arke_core::remote::canonical(path.to_path_buf())
-            .to_string_lossy()
-            .into_owned();
-    }
-    arke_core::path::compare_key(path)
+    arke_core::path::key(path)
 }
 
 /// The letter of a drive root (`Z:\`), `None` for anything else.
@@ -196,7 +191,9 @@ mod tests {
 
     #[test]
     fn keys_ignore_case_and_trailing_separators() {
-        assert_eq!(key(Path::new(r"Z:\")), "z:");
+        // `z:\` since settings version 2 (`z:` before; see `Settings::migrate_to_2`).
+        assert_eq!(key(Path::new(r"Z:\")), r"z:\");
+        assert_eq!(key(Path::new("Z:/")), key(Path::new(r"z:\")));
         assert_eq!(key(Path::new(r"\\NAS\Docs\")), r"\\nas\docs");
         assert_eq!(key(Path::new(r"\\nas\docs")), key(Path::new(r"\\NAS\DOCS")));
     }

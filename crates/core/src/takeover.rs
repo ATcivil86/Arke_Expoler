@@ -162,18 +162,6 @@ fn inside_archive(name: &str) -> bool {
     })
 }
 
-/// Whether `path` is `root` or inside it (case-insensitive, whole components only).
-pub fn within(path: &Path, root: &Path) -> bool {
-    let path = path.to_string_lossy();
-    let root = root.to_string_lossy();
-    let root = root.trim_end_matches('\\');
-    if root.is_empty() || path.len() < root.len() || !path.is_char_boundary(root.len()) {
-        return false;
-    }
-    let (head, tail) = path.split_at(root.len());
-    head.eq_ignore_ascii_case(root) && (tail.is_empty() || tail.starts_with('\\'))
-}
-
 /// Whether the window watcher moves an Explorer window showing `target` to Arke. A window that opens
 /// at Home or This PC is File Explorer started on purpose (taskbar, Start, `explorer.exe`), so it
 /// stays; Win+E reaches Arke through the folder handler instead. Folders and the Recycle Bin, which
@@ -521,7 +509,7 @@ impl GivenBack {
 
 fn same_target(a: &Target, b: &Target) -> bool {
     match (a, b) {
-        (Target::Folder(a), Target::Folder(b)) => same_path(a, b),
+        (Target::Folder(a), Target::Folder(b)) => crate::path::same(a, b),
         (a, b) => a == b,
     }
 }
@@ -531,7 +519,7 @@ fn same_target(a: &Target, b: &Target) -> bool {
 pub fn allowed_by_test_root(target: &Target, root: Option<&Path>) -> bool {
     match (root, target) {
         (None, _) => true,
-        (Some(root), Target::Folder(path)) => within(path, root),
+        (Some(root), Target::Folder(path)) => crate::path::is_within(path, root),
         (Some(_), _) => false,
     }
 }
@@ -545,7 +533,7 @@ pub fn selected_names(folder: &Path, items: &[String]) -> Vec<String> {
         let (Some(parent), Some(name)) = (item.parent(), item.file_name()) else {
             continue;
         };
-        if !same_path(parent, folder) {
+        if !crate::path::same(parent, folder) {
             continue;
         }
         let name = name.to_string_lossy().into_owned();
@@ -554,22 +542,6 @@ pub fn selected_names(folder: &Path, items: &[String]) -> Vec<String> {
         }
     }
     names
-}
-
-/// Whether `a` and `b` name the same folder: case-insensitive (non-ASCII letters too, as NTFS
-/// compares them), `/` taken as `\`, trailing separators ignored.
-pub fn same_path(a: &Path, b: &Path) -> bool {
-    let a = a.to_string_lossy();
-    let b = b.to_string_lossy();
-    let a = a.trim_end_matches(['\\', '/']);
-    let b = b.trim_end_matches(['\\', '/']);
-    let fold = |s: &str| {
-        s.chars()
-            .map(|c| if c == '/' { '\\' } else { c })
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
-    a.eq_ignore_ascii_case(b) || fold(a) == fold(b)
 }
 
 /// How long a "leave this one to Explorer" mark stays valid.
@@ -601,7 +573,7 @@ impl Bypass {
         let Some(ix) = self
             .entries
             .iter()
-            .position(|(folder, _)| same_path(folder, location))
+            .position(|(folder, _)| crate::path::same(folder, location))
         else {
             return false;
         };
@@ -614,7 +586,7 @@ impl Bypass {
     pub fn holds(&self, location: &Path, now: Instant) -> bool {
         self.entries
             .iter()
-            .any(|(folder, until)| *until > now && same_path(folder, location))
+            .any(|(folder, until)| *until > now && crate::path::same(folder, location))
     }
 
     /// Number of live marks.
@@ -842,19 +814,6 @@ mod tests {
     }
 
     #[test]
-    fn within_matches_whole_components() {
-        let root = Path::new(r"C:\Temp\arke-test");
-        assert!(within(Path::new(r"C:\Temp\arke-test"), root));
-        assert!(within(Path::new(r"c:\temp\ARKE-TEST\sub\x"), root));
-        assert!(within(Path::new(r"C:\Temp\arke-test\"), root));
-        assert!(!within(Path::new(r"C:\Temp\arke-test2"), root));
-        assert!(!within(Path::new(r"C:\Temp"), root));
-        assert!(!within(Path::new(r"D:\Temp\arke-test"), root));
-        assert!(within(Path::new(r"C:\x"), Path::new(r"C:\")));
-        assert!(!within(Path::new(r"C:\x"), Path::new("")));
-    }
-
-    #[test]
     fn explorer_started_on_purpose_is_left_alone() {
         assert!(!watcher_takes(&Target::Home));
         assert!(watcher_takes(&Target::RecycleBin));
@@ -906,24 +865,6 @@ mod tests {
         // Expired marks don't count.
         assert!(!bypass.take(Path::new(r"C:\x"), t0 + BYPASS_TTL));
         assert!(bypass.is_empty());
-    }
-
-    #[test]
-    fn same_path_ignores_case_separators_and_trailing_slashes() {
-        assert!(same_path(Path::new(r"C:\Work\"), Path::new(r"c:\WORK")));
-        assert!(same_path(
-            Path::new("C:/Work/Docs"),
-            Path::new(r"C:\work\docs\")
-        ));
-        assert!(same_path(
-            Path::new("D:\\\u{c4}rger"),
-            Path::new("d:\\\u{e4}RGER")
-        ));
-        assert!(!same_path(Path::new(r"C:\Work"), Path::new(r"C:\Work2")));
-        assert!(!same_path(
-            Path::new(r"C:\Work"),
-            Path::new(r"C:\Work\Docs")
-        ));
     }
 
     #[expect(

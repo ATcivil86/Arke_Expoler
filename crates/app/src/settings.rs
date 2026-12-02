@@ -1282,7 +1282,7 @@ impl Settings {
             return;
         }
         self.net_places
-            .retain(|p| !p.as_os_str().eq_ignore_ascii_case(share.as_os_str()));
+            .retain(|p| !arke_core::path::same(p, &share));
         self.net_places.insert(0, share);
         self.net_places.truncate(NET_PLACES_MAX);
     }

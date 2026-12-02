@@ -207,12 +207,13 @@ pub(super) fn perform_recorded(
     (result, EngineUndo::Recorded(undo_from(done)))
 }
 
-/// A recycled item's key for [`long_names_back`]: its folder in long form plus its own name, both
-/// lowercased. The folder still exists after the item is gone, so it can be expanded, and any mix of
-/// short and long folder names (a temp folder like `RUNNER~1`) compares equal.
+/// A recycled item's key for [`long_names_back`]: its folder in long form ([`arke_core::path::key`])
+/// plus its own name, lowercased. The folder still exists after the item is gone, so it can be
+/// expanded, and any mix of short and long folder names (a temp folder like `RUNNER~1`) compares
+/// equal.
 pub(super) fn recycled_key(folder: &Path, name: &std::ffi::OsStr) -> (String, String) {
     (
-        long_form(folder).to_string_lossy().to_lowercase(),
+        arke_core::path::key(&long_form(folder)),
         name.to_string_lossy().to_lowercase(),
     )
 }

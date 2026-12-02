@@ -584,16 +584,21 @@ fn child_toward(dir: &Path, inner: &Path) -> Option<Arc<str>> {
             .file_name()
             .map(|n| Arc::from(n.to_string_lossy().as_ref()));
     }
-    if !arke_core::takeover::within(inner, dir) || arke_core::takeover::same_path(inner, dir) {
+    if !arke_core::path::is_within(inner, dir) || arke_core::path::same(inner, dir) {
         return None;
     }
-    let dir = dir.to_string_lossy();
-    let inner = inner.to_string_lossy();
-    let rest = inner
-        .get(dir.trim_end_matches('\\').len()..)?
-        .trim_start_matches('\\');
-    rest.split('\\')
-        .next()
-        .filter(|name| !name.is_empty())
-        .map(Arc::from)
+    // By names rather than text: `inner` may be spelled unlike `dir` (`/`, `\\?\`), and the
+    // prefix (drive, share) is no name.
+    let depth = dir
+        .components()
+        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+        .count();
+    inner
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .nth(depth)
+        .map(|name| Arc::from(name.to_string_lossy().as_ref()))
 }

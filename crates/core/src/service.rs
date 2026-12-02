@@ -159,19 +159,15 @@ struct Cached {
     hidden_count: usize,
 }
 
-fn cache_key(path: &Path) -> String {
-    path.to_string_lossy().trim_end_matches('\\').to_lowercase()
-}
-
 impl NetCache {
     fn get(&self, path: &Path, show_hidden: bool) -> Option<(Arc<Vec<Entry>>, SortSpec, usize)> {
-        let c = self.dirs.get(&cache_key(path))?;
+        let c = self.dirs.get(&crate::path::key(path))?;
         (c.show_hidden == show_hidden && c.rules == crate::entry::hidden_rules_version())
             .then(|| (Arc::clone(&c.entries), c.sorted_by, c.hidden_count))
     }
 
     fn put(&mut self, path: &Path, cached: Cached) {
-        let key = cache_key(path);
+        let key = crate::path::key(path);
         self.order.retain(|k| *k != key);
         self.order.push_back(key.clone());
         self.dirs.insert(key, cached);

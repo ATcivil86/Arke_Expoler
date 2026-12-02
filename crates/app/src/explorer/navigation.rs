@@ -712,9 +712,7 @@ impl Explorer {
         names: Vec<Arc<str>>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let same = |a: &Path| {
-            arke_core::takeover::within(a, folder) && arke_core::takeover::within(folder, a)
-        };
+        let same = |a: &Path| arke_core::path::same(a, folder);
         if let Some(pending) = &self.pending {
             if !same(&pending.path) {
                 return false;

@@ -466,20 +466,20 @@ type JobOutcome = (
 /// own, a Keep both name, or for a folder that merged, the folder's. A copy beside itself is
 /// named by the system, so it isn't known.
 fn landed(settled: &SettledOp) -> Vec<Arc<str>> {
-    use arke_core::path::compare_key;
+    use arke_core::path::key as path_key;
     let (FileOp::Copy { sources, dest } | FileOp::Move { sources, dest }) = &settled.op else {
         return Vec::new();
     };
-    let home = compare_key(dest);
+    let home = path_key(dest);
     let tops: std::collections::HashMap<String, &Landing> = settled
         .items
         .iter()
-        .filter(|item| compare_key(&item.folder) == home)
-        .map(|item| (compare_key(&item.source), &item.landing))
+        .filter(|item| path_key(&item.folder) == home)
+        .map(|item| (path_key(&item.source), &item.landing))
         .collect();
     sources
         .iter()
-        .filter_map(|source| match tops.get(&compare_key(source)) {
+        .filter_map(|source| match tops.get(&path_key(source)) {
             Some(Landing::Renamed(name)) => Some(Arc::from(name.as_str())),
             Some(Landing::Duplicate) => None,
             _ => source
@@ -493,18 +493,18 @@ fn landed(settled: &SettledOp) -> Vec<Arc<str>> {
 /// copies beside themselves, which the system named, the copies it reported making that are
 /// nobody else's ([`pair_copies`]).
 fn settled_copies(settled: &SettledOp, created: &[PathBuf]) -> Vec<(PathBuf, Option<PathBuf>)> {
-    use arke_core::path::compare_key;
+    use arke_core::path::key as path_key;
     let FileOp::Copy { dest, .. } = &settled.op else {
         return Vec::new();
     };
     let known: HashSet<String> = settled
         .items
         .iter()
-        .filter_map(|item| item.target().map(|t| compare_key(&t)))
+        .filter_map(|item| item.target().map(|t| path_key(&t)))
         .collect();
     let others: Vec<PathBuf> = created
         .iter()
-        .filter(|c| !known.contains(&compare_key(c)))
+        .filter(|c| !known.contains(&path_key(c)))
         .cloned()
         .collect();
     let beside: Vec<PathBuf> = settled
@@ -832,10 +832,7 @@ fn too_big(failure: &crate::shell::ItemFailure) -> bool {
 fn reruns(rerun: &SettledOp, failure: &crate::shell::ItemFailure) -> bool {
     failure.reason == arke_core::failure::FailReason::PropertiesLost
         && rerun.items.iter().any(|item| {
-            arke_core::path::is_same_or_inside(
-                &arke_core::path::unverbatim(&failure.path),
-                &item.source,
-            )
+            arke_core::path::is_within(&arke_core::path::unverbatim(&failure.path), &item.source)
         })
 }
 
@@ -854,7 +851,7 @@ pub(crate) fn lossy_rerun(
     failed: &[crate::shell::ItemFailure],
 ) -> Option<SettledOp> {
     use arke_core::failure::FailReason;
-    use arke_core::path::{compare_key, is_same_or_inside, unverbatim};
+    use arke_core::path::{is_within, key as path_key, unverbatim};
     let (FileOp::Copy { dest, .. } | FileOp::Move { dest, .. }) = &settled.op else {
         return None;
     };
@@ -871,26 +868,26 @@ pub(crate) fn lossy_rerun(
     let mut emptied: Vec<PathBuf> = Vec::new();
     let mut placed_keys = HashSet::new();
     for path in &lost {
-        let key = compare_key(path);
+        let key = path_key(path);
         // Reported twice, or inside another item that runs again (which brings it along).
         if !placed_keys.insert(key.clone())
             || lost
                 .iter()
-                .any(|other| compare_key(other) != key && is_same_or_inside(path, other))
+                .any(|other| path_key(other) != key && is_within(path, other))
         {
             continue;
         }
         let placed = if let Some(item) = settled
             .items
             .iter()
-            .find(|item| compare_key(&item.source) == key)
+            .find(|item| path_key(&item.source) == key)
         {
             item.clone()
         } else {
             let Some(item) = settled
                 .items
                 .iter()
-                .find(|item| is_same_or_inside(path, &item.source))
+                .find(|item| is_within(path, &item.source))
             else {
                 continue;
             };
@@ -907,7 +904,7 @@ pub(crate) fn lossy_rerun(
                 emptied.extend(
                     path.ancestors()
                         .skip(1)
-                        .take_while(|dir| is_same_or_inside(dir, &item.source))
+                        .take_while(|dir| is_within(dir, &item.source))
                         .map(Path::to_path_buf),
                 );
             }
@@ -923,7 +920,7 @@ pub(crate) fn lossy_rerun(
                 settled
                     .emptied
                     .iter()
-                    .filter(|dir| is_same_or_inside(path, dir))
+                    .filter(|dir| is_within(path, dir))
                     .cloned(),
             );
         }
@@ -935,7 +932,7 @@ pub(crate) fn lossy_rerun(
     // Deepest first, each once.
     emptied.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
     let mut seen = HashSet::new();
-    emptied.retain(|dir| seen.insert(compare_key(dir)));
+    emptied.retain(|dir| seen.insert(path_key(dir)));
     let sources: Vec<PathBuf> = items.iter().map(|item| item.source.clone()).collect();
     let dest = dest.clone();
     let op = if is_move {
@@ -977,7 +974,7 @@ pub(crate) fn removed_paths(op: &FileOp, result: &Result<OpOutcome, ShellError>)
             .filter(|p| {
                 !failed
                     .iter()
-                    .any(|f| arke_core::path::is_same_or_inside(&f.path, p))
+                    .any(|f| arke_core::path::is_within(&f.path, p))
             })
             .cloned()
             .collect(),
@@ -1009,7 +1006,7 @@ pub(crate) fn pair_copies(
     dest: &Path,
     created: &[PathBuf],
 ) -> Vec<(PathBuf, Option<PathBuf>)> {
-    let folder = |p: &Path| p.to_string_lossy().trim_end_matches('\\').to_lowercase();
+    let folder = arke_core::path::key;
     let dest = folder(dest);
     let top: Vec<&PathBuf> = created
         .iter()
@@ -2406,7 +2403,7 @@ impl Explorer {
     /// again, without those properties, into the same places. Recorded for Ctrl+Z like any
     /// operation.
     pub(super) fn run_without_properties(&mut self, ask: PropertiesAsk, cx: &mut Context<Self>) {
-        use arke_core::path::compare_key;
+        use arke_core::path::key as path_key;
         let PropertiesAsk { rerun, dest, .. } = ask;
         let env = self.job_env(false, cx);
         let tx = self.events_tx.clone();
@@ -2418,11 +2415,11 @@ impl Explorer {
         // destination under its own name (then it reads as one).
         let plain = match &rerun.op {
             FileOp::Copy { dest: into, .. } | FileOp::Move { dest: into, .. } => {
-                let into = compare_key(into);
+                let into = path_key(into);
                 rerun
                     .items
                     .iter()
-                    .all(|i| i.landing == Landing::Free && compare_key(&i.folder) == into)
+                    .all(|i| i.landing == Landing::Free && path_key(&i.folder) == into)
             }
             _ => false,
         };

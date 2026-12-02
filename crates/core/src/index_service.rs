@@ -363,15 +363,14 @@ impl SkippedChanges {
     /// Something changed inside `folder`.
     fn mark(&mut self, folder: &Path) {
         self.seq += 1;
-        self.changed
-            .insert(crate::index::path_key(folder), self.seq);
+        self.changed.insert(crate::path::key(folder), self.seq);
     }
 
     /// What to count for the skipped folder `path`, whose totals in the index are `recorded`:
     /// those when nothing changed in it since (and `cluster` is the size they are for, or
     /// `None` for sizes alone), else a walk's from after its last change; `None`: walk it.
     fn usage(&self, path: &Path, recorded: &Usage, cluster: Option<u64>) -> Option<Usage> {
-        let key = crate::index::path_key(path);
+        let key = crate::path::key(path);
         let changed = self.changed.get(&key).copied();
         if changed.is_none() && cluster.is_none_or(|c| c == SKIPPED_CLUSTER) {
             return Some(*recorded);
@@ -384,7 +383,7 @@ impl SkippedChanges {
     /// Keeps the totals of a walk of `path` that started when `since` changes were numbered,
     /// unless it changed during the walk.
     fn walked(&mut self, path: &Path, since: u64, cluster: u64, usage: Usage) {
-        let key = crate::index::path_key(path);
+        let key = crate::path::key(path);
         if self.changed.get(&key).is_none_or(|&c| c <= since) {
             self.walked.insert(key, (since, cluster, usage));
         }

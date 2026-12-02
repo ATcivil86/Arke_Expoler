@@ -138,7 +138,7 @@ fn a_mapped_drive_is_renamed_in_the_sidebar(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         names(cx),
-        vec![("z:".to_owned(), "Backup".to_owned())],
+        vec![(r"z:\".to_owned(), "Backup".to_owned())],
         "kept in Arke's settings"
     );
     assert!(ws.update(cx, |ws, cx| {
@@ -301,7 +301,7 @@ fn f2_renames_the_open_mapped_drive(cx: &mut TestAppContext) {
     input.update(cx, |input, cx| input.set_text("Backup", cx));
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!(names(cx), vec![("z:".to_owned(), "Backup".to_owned())]);
+    assert_eq!(names(cx), vec![(r"z:\".to_owned(), "Backup".to_owned())]);
 }
 
 /// On Home the drive's card is the box, and it shows the new name afterwards.

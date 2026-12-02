@@ -40,6 +40,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::entry::{Entry, EntryKind};
 use crate::journal::{Cursor, ListSink};
+// `build` compares folders with it too.
+use crate::path::key as path_key;
 use storage::{Column, Names, name_entry, push_name};
 use tree::Children;
 
@@ -400,18 +402,15 @@ pub struct BuildRules {
     pub max_items: Option<usize>,
 }
 
-/// Path comparison key: lowercase, no trailing `\`.
-pub(crate) fn path_key(path: &Path) -> String {
-    let mut s = path.to_string_lossy().to_lowercase();
-    while s.len() > 3 && (s.ends_with('\\') || s.ends_with('/')) {
-        s.pop();
-    }
-    s
-}
-
 impl BuildRules {
     /// Fingerprint of the exclusion list, stored in the saved index so changing the list
     /// invalidates it. 0 when nothing is excluded (also what older saves have).
+    ///
+    /// Hashes the folders' [`crate::path::key`]s, so a change to the key that changes them
+    /// rebuilds the index once. Keys of the usual `C:\Folder` exclusions came out the same under
+    /// the old index key (lowercase, trailing separators trimmed); only an exclusion saved with
+    /// `/`, a `\\?\` prefix, as a remote URL or as a bare drive (`E:`, made `E:\` by the settings
+    /// migration) hashes differently now.
     pub fn fingerprint(&self) -> u32 {
         if self.excluded.is_empty() {
             return 0;
@@ -451,9 +450,7 @@ impl BuildRules {
             .iter()
             .find(|e| {
                 let e = path_key(e);
-                key.len() > e.len()
-                    && key.starts_with(&e)
-                    && (e.ends_with('\\') || key.as_bytes()[e.len()] == b'\\')
+                key != e && crate::path::key_within(&key, &e)
             })
             .map(PathBuf::as_path)
     }

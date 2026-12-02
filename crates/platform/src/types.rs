@@ -548,13 +548,13 @@ impl SettledOp {
             return Self::plain(op);
         };
         let is_copy = matches!(op, FileOp::Copy { .. });
-        let home = arke_core::path::compare_key(dest);
+        let home = arke_core::path::key(dest);
         let items = sources
             .iter()
             .filter_map(|source| {
                 let own = source
                     .parent()
-                    .is_some_and(|p| arke_core::path::compare_key(p) == home);
+                    .is_some_and(|p| arke_core::path::key(p) == home);
                 let landing = match (own, is_copy) {
                     (false, _) => Landing::Free,
                     (true, true) => Landing::Duplicate,
@@ -619,15 +619,15 @@ impl SettledOp {
         target: &Path,
         found: Option<&Found>,
     ) -> bool {
-        use arke_core::path::compare_key;
+        use arke_core::path::key as path_key;
         let Some(found) = found else {
             return true;
         };
-        let key = compare_key(target);
-        source.is_some_and(|source| compare_key(source) == key)
+        let key = path_key(target);
+        source.is_some_and(|source| path_key(source) == key)
             || replaced
                 .iter()
-                .any(|seen| compare_key(&seen.path) == key && seen.is(found))
+                .any(|seen| path_key(&seen.path) == key && seen.is(found))
     }
 }
 

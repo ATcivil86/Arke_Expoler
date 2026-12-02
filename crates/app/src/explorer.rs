@@ -1382,13 +1382,8 @@ impl Drop for Explorer {
     }
 }
 
-/// Whether two paths are the same folder: local ones ignoring case and separators, remote URLs
-/// exactly (a server may tell `Docs` from `docs`).
+/// Whether two paths are the same folder ([`arke_core::path::same`]): local ones ignoring case
+/// and separators, remote URLs exactly (a server may tell `Docs` from `docs`).
 pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
-    if arke_core::remote::is_remote(a) || arke_core::remote::is_remote(b) {
-        arke_core::remote::canonical(a.to_path_buf())
-            == arke_core::remote::canonical(b.to_path_buf())
-    } else {
-        arke_core::takeover::same_path(a, b)
-    }
+    arke_core::path::same(a, b)
 }

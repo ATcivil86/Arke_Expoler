@@ -519,7 +519,7 @@ fn settled_operations_merge_replace_keep_both_and_refuse_late_names() {
     assert!(
         !made
             .iter()
-            .any(|p| arke_core::path::compare_key(p) == arke_core::path::compare_key(&into)),
+            .any(|p| arke_core::path::key(p) == arke_core::path::key(&into)),
         "the folder merged into is not the copy's to remove: {made:?}"
     );
 
@@ -1002,7 +1002,7 @@ fn the_sink_stops_before_overwriting_and_on_cancel() {
     assert_eq!(code(recased), Ok(()), "only the case changes");
     // SAFETY: nobody wraps the Recorder made above on this thread; as_impl returns it.
     let recorded = unsafe { windows::core::AsImpl::<Recorder>::as_impl(&nobody) };
-    let key = |p: &Path| arke_core::path::compare_key(p);
+    let key = |p: &Path| arke_core::path::key(p);
     let refused: Vec<String> = failures(recorded.failed.take())
         .iter()
         .map(|f| key(&f.path))
