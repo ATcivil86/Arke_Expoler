@@ -2,7 +2,7 @@
 //! sort menu: the columns the list can be sorted by, the current one checked, then Ascending and
 //! Descending. Icons and Columns have no column headers, so this is how they are sorted; in
 //! Details it is the same as the headers. The background menu's "Sort by" submenu offers the same
-//! choices (`explorer/menu.rs`).
+//! choices (`explorer/menu/build.rs`).
 //!
 //! A choice goes through [`Explorer::set_sort`], as a header click does: the list resorts and the
 //! sort is remembered for the folder. The flyout stays open, so a column and a direction can be
