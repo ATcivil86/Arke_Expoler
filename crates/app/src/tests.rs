@@ -72,6 +72,7 @@ mod quiet_toasts;
 mod quiet_update;
 mod remote;
 mod scale;
+mod screen;
 mod search_columns;
 mod search_select;
 mod settings_search;
