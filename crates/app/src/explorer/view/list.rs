@@ -14,8 +14,8 @@ use arke_core::format::format_size;
 use arke_core::path::NameError;
 use arke_core::{Entry, NavKind};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, MouseButton, MouseDownEvent, Pixels, RenderImage,
-    SharedString, Window, div, prelude::*, px, svg, uniform_list,
+    AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, MouseDownEvent, Pixels,
+    RenderImage, SharedString, Window, div, prelude::*, px, svg, uniform_list,
 };
 
 use super::super::drop_policy::Role;
@@ -536,6 +536,17 @@ impl Explorer {
         }
     }
 
+    /// The check box in a tile's top-left, when check boxes are on.
+    fn tile_check(&self, ix: usize, is_selected: bool, cx: &mut Context<Self>) -> Option<Div> {
+        self.display.show_checkboxes.then(|| {
+            div()
+                .absolute()
+                .top(theme::s_6())
+                .left(theme::s_6())
+                .child(self.item_checkbox(ix, is_selected, cx))
+        })
+    }
+
     /// The play mark on a video's frame, so it isn't taken for a photo (#481).
     fn play_mark(
         &self,
@@ -590,7 +601,7 @@ impl Explorer {
                         let image = images.get(k).cloned().flatten();
                         let play = self.play_mark(entry, image.as_deref(), shares, tile);
                         let label = self.tile_label(ix, entry, rename_input, cx);
-                        // Folder compare badge in the tile's top-right
+                        // Folder compare badge (top-right) and check box (top-left)
                         let badge =
                             super::super::compare::compare_badge(self.compare_mark(&entry.name))
                                 .map(|badge| {
@@ -600,14 +611,7 @@ impl Explorer {
                                         .right(theme::s_4())
                                         .child(badge)
                                 });
-                        // Checkbox in the tile's top-left, over the thumbnail like Explorer's
-                        let check = self.display.show_checkboxes.then(|| {
-                            div()
-                                .absolute()
-                                .top(theme::s_6())
-                                .left(theme::s_6())
-                                .child(self.item_checkbox(ix, is_selected, cx))
-                        });
+                        let check = self.tile_check(ix, is_selected, cx);
                         let drops = (self.drop_dir(ix), self.drop_program(ix));
                         Self::item_shell(ix, is_selected, is_cursor, focused, drops, cx)
                             .a11y_item(ix, is_selected, cursor == Some(ix), || {
@@ -646,8 +650,7 @@ impl Explorer {
                                     .children(play),
                             )
                             .child(label)
-                            // Last, so they paint over a thumbnail that reaches the corners
-                            // (#746): GPUI draws overlapping children in paint order.
+                            // Last: GPUI paints in order, so they cover the thumbnail (#746).
                             .children(check)
                             .children(badge)
                             .into_any_element()
