@@ -121,6 +121,7 @@ mod preview_pane;
 mod recycle_bin;
 mod redraw;
 mod rename;
+mod rename_then_open;
 mod search;
 mod settings_page;
 mod sidebar_home;

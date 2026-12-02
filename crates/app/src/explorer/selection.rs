@@ -519,6 +519,11 @@ impl Explorer {
         let Some((path, is_dir)) = self.path_at(ix) else {
             return;
         };
+        // Just renamed and the list doesn't show the new name yet: it opens under that name
+        // once the rename is done.
+        if self.hold_open_for_rename(&path, is_dir) {
+            return;
+        }
         if is_dir {
             self.navigate(path, NavKind::New, cx);
         } else {

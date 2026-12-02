@@ -210,6 +210,19 @@ pub(crate) struct CutMarks {
 
 impl Global for CutMarks {}
 
+/// A rename sent to the copy engine and not finished yet. The list still shows the old name
+/// until the watcher reports the new one, so an item opened in that moment (Enter or a double
+/// click right after naming a new folder) would open a path that is about to be gone: it opens
+/// under its new name once the rename is done instead.
+pub(crate) struct RenameInFlight {
+    /// The item, by the name it had.
+    pub(crate) from: PathBuf,
+    /// Where it goes.
+    pub(crate) to: PathBuf,
+    /// Opened meanwhile: whether it is a folder (entered) or not (opened).
+    pub(crate) open: Option<bool>,
+}
+
 /// Item being renamed in place in the list.
 pub(crate) struct Renaming {
     pub(crate) name: Arc<str>,
@@ -1844,8 +1857,53 @@ impl Explorer {
             self.ask_extension_change(path, new_name, follow, window, cx);
             return false;
         }
+        self.rename_in_flight = Some(RenameInFlight {
+            from: path.clone(),
+            to: dir.join(&new_name),
+            open: None,
+        });
         self.run_op(FileOp::Rename { path, new_name }, follow, cx);
         true
+    }
+
+    /// Opening `path` while it is being renamed: it opens under its new name when the rename is
+    /// done (see [`RenameInFlight`]). Returns whether it was held.
+    pub(super) fn hold_open_for_rename(&mut self, path: &Path, is_dir: bool) -> bool {
+        match self.rename_in_flight.as_mut() {
+            Some(rename) if rename.from == path => {
+                rename.open = Some(is_dir);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A rename finished: opens the item under its new name if it was opened meanwhile. A
+    /// rename that failed or was cancelled opens nothing; its error says why.
+    fn finish_rename_in_flight(
+        &mut self,
+        op: Option<&FileOp>,
+        done: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(FileOp::Rename { path, .. }) = op else {
+            return;
+        };
+        if self
+            .rename_in_flight
+            .as_ref()
+            .is_none_or(|rename| rename.from != *path)
+        {
+            return;
+        }
+        let Some(rename) = self.rename_in_flight.take() else {
+            return;
+        };
+        match rename.open.filter(|_| done) {
+            Some(true) => self.navigate(rename.to, arke_core::NavKind::New, cx),
+            Some(false) => self.open_file(rename.to, cx),
+            None => {}
+        }
     }
 
     /// Multi-item rename like Explorer: the typed name minus extension becomes the stem, and items
@@ -2553,7 +2611,12 @@ impl Explorer {
             self.notice.undo = undo_id.map(|id| (text.clone(), id));
             self.notice.text = Some(text);
         }
-        let here = follow.dest.is_none() || follow.dest.as_deref() == self.current_path();
+        self.finish_rename_in_flight(
+            follow.op.as_deref(),
+            matches!(result, Ok(OpOutcome::Done)),
+            cx,
+        );
+        let here =follow.dest.is_none() || follow.dest.as_deref() == self.current_path();
         // Servers send no change notifications: relist to show what the operation changed.
         if self
             .current_path()

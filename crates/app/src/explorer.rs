@@ -832,6 +832,9 @@ pub(crate) struct Explorer {
     /// Parent window (HWND) for file operation dialogs.
     owner: Option<WindowRef>,
     pub(crate) renaming: Option<ops::Renaming>,
+    /// A rename sent and not finished yet, and whether the item was opened meanwhile
+    /// (`ops.rs`).
+    rename_in_flight: Option<ops::RenameInFlight>,
     /// The context menu: open, made on a right press and waiting for the release, or fading
     /// out (`menu.rs` keeps it).
     pub(crate) context_menu: menu::Menus,
@@ -1167,6 +1170,7 @@ impl Explorer {
             media,
             owner: Self::owner_from(window),
             renaming: None,
+            rename_in_flight: None,
             context_menu: menu::Menus::default(),
             archives: menu::Archives::new(),
             awaited: ops::Awaited::new(),
