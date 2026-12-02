@@ -33,6 +33,7 @@ use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::keynav::KeyStop as _;
+use crate::redraw::Stores;
 use crate::scrollbar::ScrollbarDrag;
 use crate::settings::{Accent, Settings, SettingsStore};
 use crate::text_input::TextInput;
@@ -664,6 +665,18 @@ impl SettingsPanel {
             this.sync_accent_input(window, cx);
             cx.notify();
         }));
+        // What the pages show of the rest of the app: the update and the problem report (About),
+        // why the global shortcut isn't registered (Shortcuts), the search history and the index
+        // (Search), the views remembered per folder (Sorting).
+        subscriptions.extend(crate::redraw::follow(
+            Stores::UPDATE
+                | Stores::REPORT
+                | Stores::HOTKEY
+                | Stores::SEARCH_HISTORY
+                | Stores::GLOBAL_SEARCH
+                | Stores::FOLDER_VIEWS,
+            cx,
+        ));
         let shortcuts = shortcuts::Page::new(window, cx);
         let search = search::Search::new(window, cx);
         // List fonts in the background; there can be hundreds.
@@ -1105,11 +1118,12 @@ impl SettingsPanel {
 
 impl Render for SettingsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         self.sync_dropdown_popup(window, cx);
         let s = SettingsStore::global(cx).read(cx).settings.clone();
         let search_box = search::search_box(&self.search, window, cx);
         let top_bar = self.render_top_bar(search_box, window);
-        let tab_strip = self.tab_strip(window, cx);
+        let strip_room = Self::strip_room(cx);
         #[cfg(windows)]
         let uninstall_dialog = self.render_uninstall_dialog(cx);
         #[cfg(not(windows))]

@@ -182,6 +182,8 @@ pub(crate) struct RecycleBin {
     /// Redraws the progress toast as the operation center polls the job, and follows a restore or
     /// permanent delete starting and ending (also one started by an earlier page); the search box.
     _subscriptions: [Subscription; 3],
+    /// Redraws when the Modified and Size columns' widths, the dates or the size units change.
+    _redraw: Vec<Subscription>,
 }
 
 /// The restore or permanent delete running now, with its progress. Kept by the operation rather
@@ -328,6 +330,7 @@ impl RecycleBin {
             shown: None,
             revision: 0,
             _subscriptions: [ops, running, searched],
+            _redraw: crate::redraw::follow(crate::redraw::Stores::PREFS, cx),
         };
         this.reload(cx);
         this
@@ -894,6 +897,7 @@ impl RecycleBin {
 
 impl Render for RecycleBin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         let wide = window.viewport_size().width >= from_column_from();
         let body = if let Some(error) = self.error.clone().filter(|_| self.items.is_empty()) {
             message(Icon::Trash, error, None)

@@ -431,7 +431,7 @@ impl Properties {
             .settings
             .properties_window
             .is_some_and(|p| p.height.is_some());
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe_in(
                 &name_input,
                 window,
@@ -453,6 +453,8 @@ impl Properties {
             }),
             cx.observe_window_bounds(window, |this, window, cx| this.bounds_changed(window, cx)),
         ];
+        // Whether the folder is a favorite (its action's label), and the size units.
+        subscriptions.extend(crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx));
         let this = Self {
             services,
             index: crate::global_search::GlobalSearch::local_service(cx),
@@ -3069,6 +3071,7 @@ impl Render for Properties {
         reason = "one layout: hero, the two columns of cards, footer"
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         let columns = f32::from(window.bounds().size.width) >= sc(TWO_COLUMNS_FROM);
         self.columns.set(if columns { 2 } else { 1 });
         let mut estimate = EST_TITLE + EST_FOOTER + 8. + 32.;

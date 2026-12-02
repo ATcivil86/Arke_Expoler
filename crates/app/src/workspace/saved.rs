@@ -40,19 +40,16 @@ pub(super) struct Saved {
     closing: Option<crate::motion::Leaving<Entity<WorkspacesPanel>>>,
     /// The saved workspace this window was opened from or saved as last (#269).
     shown: Option<ShownWorkspace>,
-    /// Repaints the window when the saved workspaces change (`store`).
-    _store: Subscription,
 }
 
 impl Saved {
-    /// No panel open and no saved workspace shown; `store` repaints the window when the saved
-    /// workspaces change.
-    pub(super) const fn new(store: Subscription) -> Self {
+    /// No panel open and no saved workspace shown. The window follows the saved workspaces itself
+    /// (`redraw::Stores::WORKSPACES`).
+    pub(super) const fn new() -> Self {
         Self {
             panel: None,
             closing: None,
             shown: None,
-            _store: store,
         }
     }
 
@@ -620,8 +617,8 @@ impl WorkspacesPanel {
                 cx.notify();
             }
         });
-        let store = WorkspaceStore::global(cx);
-        let store = cx.observe(&store, |_, _, cx| cx.notify());
+        let mut subscriptions = crate::redraw::follow(crate::redraw::Stores::WORKSPACES, cx);
+        subscriptions.push(events);
         Self {
             tabs,
             active,
@@ -630,7 +627,7 @@ impl WorkspacesPanel {
             renaming: None,
             rename_error: None,
             leaving: false,
-            _subscriptions: vec![events, store],
+            _subscriptions: subscriptions,
         }
     }
 
@@ -860,6 +857,7 @@ fn row_button(
 
 impl Render for WorkspacesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         let list: Vec<SavedWorkspace> = WorkspaceStore::global(cx)
             .read(cx)
             .workspaces()

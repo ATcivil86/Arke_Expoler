@@ -49,6 +49,8 @@ pub(crate) struct WhatsNewPage {
     guide: bool,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// Redraws when the update's download moves on, and when the guide is done (its entry goes).
+    _redraw: Vec<gpui::Subscription>,
 }
 
 pub(crate) enum WhatsNewEvent {
@@ -113,6 +115,10 @@ impl WhatsNewPage {
             guide,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            _redraw: crate::redraw::follow(
+                crate::redraw::Stores::UPDATE | crate::redraw::Stores::SETTINGS,
+                cx,
+            ),
         }
     }
 
@@ -420,6 +426,7 @@ impl Render for WhatsNewPage {
         reason = "the page's layout, read top to bottom"
     )]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         let (title, subtitle) = self.heading();
         let sections = self.sections_shown(cx);
         let changelog = format!(

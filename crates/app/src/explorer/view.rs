@@ -3747,6 +3747,7 @@ impl Explorer {
 
 impl Render for Explorer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         crate::a11y::sync(window);
         #[cfg(test)]
         {

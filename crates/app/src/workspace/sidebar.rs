@@ -40,6 +40,7 @@ use crate::explorer::{
     Added, DraggedFiles, DropPlace, Edges, Explorer, Look, TakesDrops as _, kind_icon,
 };
 use crate::place_names::share_label;
+use crate::redraw::Stores;
 use crate::settings::{FAVORITES_MAX, PinSlot, SettingsStore, SidebarSection};
 use crate::shell::{KnownFolder, Place, PlaceKind};
 use crate::splitter::{DragEnd, Splitter};
@@ -889,7 +890,8 @@ pub(crate) struct Sidebar {
     /// The active pane, which the sidebar draws from (its places, its folder, Back and
     /// Forward): the sidebar redraws when it changes.
     view_watch: Option<(gpui::EntityId, Subscription)>,
-    /// The same for the stores it draws from: the settings, the shelf, the saved workspaces.
+    /// The same for the shared state it draws from: the settings, the shelf, the saved
+    /// workspaces and the update badge.
     _stores_watch: Vec<Subscription>,
     /// The folder trees: open folders and listed children.
     pub(super) tree: Tree,
@@ -982,7 +984,10 @@ impl Sidebar {
             workspace,
             props: SidebarProps::default(),
             view_watch: None,
-            _stores_watch: Self::watch_stores(cx),
+            _stores_watch: crate::redraw::follow(
+                Stores::SETTINGS | Stores::SHELF | Stores::WORKSPACES | Stores::UPDATE,
+                cx,
+            ),
             tree: Tree::default(),
             peek: super::rail::Peek::default(),
             focus,
@@ -1020,20 +1025,6 @@ impl Sidebar {
             places_glide: crate::motion::Glide::default(),
             tabs_glide: crate::motion::Glide::default(),
         }
-    }
-
-    /// The stores the sidebar draws from (the settings, the shelf, the saved workspaces): it
-    /// redraws when they change, by itself.
-    fn watch_stores(cx: &mut Context<Self>) -> Vec<Subscription> {
-        let mut watch = Vec::new();
-        if let Some(settings) = SettingsStore::try_global(cx) {
-            watch.push(cx.observe(&settings, |_, _, cx| cx.notify()));
-        }
-        let shelf = crate::shelf::ShelfStore::global(cx);
-        watch.push(cx.observe(&shelf, |_, _, cx| cx.notify()));
-        let saved = crate::saved_workspaces::WorkspaceStore::global(cx);
-        watch.push(cx.observe(&saved, |_, _, cx| cx.notify()));
-        watch
     }
 
     /// The width of the places list last frame (an estimate from the sidebar's width before the
@@ -6104,6 +6095,7 @@ impl Sidebar {
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         let collapsed = theme::sidebar_collapsed();
         // The column takes its new width at once (see `Workspace::slide_sidebar`): only the full
         // sidebar slides, so the panes are laid out once, at their new size.

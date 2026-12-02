@@ -27,6 +27,7 @@ use crate::bench::Bench;
 use crate::explorer::{Explorer, ExplorerEvent, PaneInfo, Services, StartClock, kind_icon};
 use crate::net_dialog::NetDialogKind;
 use crate::palette::{Candidate, Command, LocationPalette, PaletteEvent, Source, Target};
+use crate::redraw::Stores;
 use crate::settings::{NewTabAction, SettingsStore, TabLayout};
 use crate::shell::WindowRef;
 use crate::splitter::{DragEnd, Splitter};
@@ -58,6 +59,7 @@ mod uninstall_page;
 pub(crate) mod update_page;
 mod welcome;
 pub(crate) mod whats_new_page;
+pub(crate) use report_page::{ReportDraft, ReportNote};
 // Tests read the Settings page's own state.
 #[cfg(test)]
 pub(crate) use settings_panel::SettingsPanel;
@@ -66,6 +68,7 @@ pub(crate) use sidebar::{
     DraggedPin, leave_drive_everywhere, reload_places_everywhere, reload_remote_everywhere,
 };
 pub(crate) use tabmove::MovedTab;
+pub(crate) use welcome::Guide;
 
 /// The Arke window used last, where folders from other programs open as tabs (#11). gpui has no
 /// window order on Windows (`window_stack` is `None` there), so each window records activation.
@@ -484,8 +487,10 @@ pub(crate) struct Workspace {
     tab_layout: Rc<std::cell::RefCell<tabmove::TabLayoutCache>>,
     /// Tabs on top: the strip's scroll and hover (`tabstrip.rs` keeps it).
     strip: tabstrip::Strip,
-    /// Repaint when the shelf changes (any window may change it).
-    _shelf: Subscription,
+    /// Redraws when the shared state the window draws from changes (any window may change it):
+    /// the shelf, the saved workspaces (the sidebar and Ctrl+T), the preview's width, the update
+    /// notice and the welcome guide.
+    _redraw: Vec<Subscription>,
     last_viewport_width: gpui::Pixels,
     /// What the window's title was last set to: it follows the active tab, so it's kept per
     /// window, not per pane.
@@ -725,11 +730,10 @@ impl Workspace {
             this.sync_nav_buttons(cx);
             cx.notify();
         });
-        // Saved workspaces show in the sidebar and Ctrl+T.
-        let saved_workspaces = crate::saved_workspaces::WorkspaceStore::global(cx);
-        let saved_workspaces = cx.observe(&saved_workspaces, |_, _, cx| cx.notify());
-        let shelf_store = crate::shelf::ShelfStore::global(cx);
-        let shelf = cx.observe(&shelf_store, |_, _, cx| cx.notify());
+        let redraw = crate::redraw::follow(
+            Stores::SHELF | Stores::WORKSPACES | Stores::PREFS | Stores::UPDATE | Stores::GUIDE,
+            cx,
+        );
         // Remember window position and size once moving or resizing settles.
         let bounds = cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
             this.remember_bounds(window, cx);
@@ -751,7 +755,7 @@ impl Workspace {
             opener_run: None,
             palette: PaletteOverlay::default(),
             dialogs: dialogs::Dialogs::default(),
-            saved: saved::Saved::new(saved_workspaces),
+            saved: saved::Saved::new(),
             pages: pages::Pages::default(),
             startup: if start_default {
                 Startup::Default
@@ -766,7 +770,7 @@ impl Workspace {
             tab_drag: tabdrag::TabDrag::default(),
             tab_layout: Rc::default(),
             strip: tabstrip::Strip::default(),
-            _shelf: shelf,
+            _redraw: redraw,
             last_viewport_width: crate::theme::scaled_px(1200.),
             window_title: String::new(),
             shared_preview: None,
@@ -3169,6 +3173,7 @@ impl Render for Workspace {
         reason = "the window's element tree reads top to bottom"
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         crate::frame_probe::frame_started();
         crate::a11y::sync(window);
         {

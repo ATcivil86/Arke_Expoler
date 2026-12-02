@@ -466,6 +466,9 @@ pub(crate) struct HomePage {
     /// The search box in the page's title row (#559).
     search: Entity<SearchBox>,
     _search: gpui::Subscription,
+    /// Redraws when the settings change: the sections shown (favorites, network, the Recycle
+    /// Bin) follow the sidebar's.
+    _redraw: Vec<gpui::Subscription>,
     /// The tab the page covers, which runs drops on the favorite cards and their countdowns.
     drop_tab: Option<crate::spring::Target>,
     /// The favorites' order when a card drag started: the drag reorders them live, and Esc puts
@@ -621,6 +624,7 @@ impl HomePage {
             reveal: Rc::new(Cell::new(false)),
             search,
             _search: searched,
+            _redraw: crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx),
             drop_tab: None,
             cards_origin: None,
         };
@@ -1579,6 +1583,7 @@ impl Render for HomePage {
         reason = "Sections in reading order: title, quick access, drives, network, recent"
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::drawing(cx.entity_id());
         // A card drag that ended without a drop on a card (empty space, Esc): forgotten, so a
         // later drag of something else doesn't hide that card.
         self.cards.frame(cx.has_active_drag());

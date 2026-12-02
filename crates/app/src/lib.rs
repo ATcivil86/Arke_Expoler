@@ -99,6 +99,7 @@ mod press_guard;
 mod properties;
 mod quick_access;
 mod recycle_bin;
+mod redraw;
 mod remote_shell;
 mod resident;
 mod resident_service;

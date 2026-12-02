@@ -112,6 +112,7 @@ pub(crate) use view::{date_cell, location_box};
 use crate::bench::{Bench, BenchStep};
 use crate::media::MediaStore;
 use crate::press_guard::is_double_click;
+use crate::redraw::Stores;
 use crate::settings::{Density, SettingsStore};
 use crate::shell::WindowRef;
 use crate::shell::{Place, Shell};
@@ -1108,15 +1109,13 @@ impl Explorer {
         let media = MediaStore::global(&services, cx);
         let settings = SettingsStore::global(cx);
         let folder_views = crate::folder_views::FolderViewStore::global(cx);
-        let preview = cx.new(|_| preview::PreviewPane::new(services.clone(), events_tx.clone()));
-        let subscriptions = vec![
+        let preview =
+            cx.new(|cx| preview::PreviewPane::new(services.clone(), events_tx.clone(), cx));
+        let mut subscriptions = vec![
             cx.subscribe_in(&preview, window, Self::on_preview_event),
             cx.observe(&media, |_, _, cx| cx.notify()),
             cx.observe(&settings, Self::on_settings_changed),
             cx.observe(&folder_views, Self::on_folder_views_changed),
-            // Progress center changes (start, finish, periodic poll): repaint the top bar ring and
-            // overlay.
-            cx.observe_global::<crate::op_center::OpCenter>(|_, cx| cx.notify()),
             cx.subscribe_in(&path_input, window, Self::on_path_event),
             cx.on_blur(&input_focus, window, |this, _window, cx| {
                 if this.path_bar.editing {
@@ -1134,6 +1133,13 @@ impl Explorer {
                 }
             }),
         ];
+        // The rest of the shared state the list draws from: the progress center (start, finish,
+        // the periodic poll: the top bar's ring and overlay), Undo and Redo, the items cut to the
+        // clipboard (drawn faded) and the column widths, which a drag in any window changes.
+        subscriptions.extend(crate::redraw::follow(
+            Stores::OPS | Stores::UNDO | Stores::CUT | Stores::PREFS,
+            cx,
+        ));
 
         let list_focus = cx.focus_handle();
         window.focus(&list_focus, cx);

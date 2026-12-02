@@ -32,11 +32,11 @@ const SUPPORT_EMAIL: &str = "service@koimsurai.com";
 
 /// Result of the last action, shown in the card: a message or the error text.
 #[derive(Clone, Default)]
-pub(super) struct ReportNote(pub(super) Option<Result<String, String>>);
+pub(crate) struct ReportNote(pub(super) Option<Result<String, String>>);
 
 /// The report as it will be sent, prepared in the background and shown in the card.
 #[derive(Clone)]
-struct ReportDraft {
+pub(crate) struct ReportDraft {
     /// Replace file and folder names with `***`.
     mask_names: bool,
     include_log: bool,
