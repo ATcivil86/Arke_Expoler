@@ -216,18 +216,15 @@ fn escape_clears_then_leaves(cx: &mut TestAppContext) {
     assert_eq!(typed(&ws, cx), "");
     assert!(cx.debug_bounds("settings-search-results").is_none());
     assert!(in_box(&ws, cx), "the cursor stays in the box");
-    assert!(ws.update(cx, |ws, _| ws.shown_page_for_test()).is_some());
+    assert!(shown_page(cx).is_some());
 
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!in_box(&ws, cx));
-    assert!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()).is_some(),
-        "Settings stays open"
-    );
+    assert!(shown_page(cx).is_some(), "Settings stays open");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), None);
+    assert_eq!(shown_page(cx), None);
 }
 
 /// Picking a category while searching shows that page (the box empties); nothing matching shows

@@ -131,7 +131,7 @@ fn delete_and_undo_through_arke_with_the_switch_on_and_off(cx: &mut TestAppConte
     cx.run_until_parked();
     assert!(!settings(cx).fast_recycle, "switched off");
     assert!(!enabled(), "and applied");
-    ws.update_in(cx, Workspace::close_settings_for_test);
+    close_settings(cx);
     cx.run_until_parked();
 
     // Now the Windows engine does it, and Ctrl+Z still brings it back.

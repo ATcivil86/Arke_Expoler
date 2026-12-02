@@ -122,7 +122,7 @@ fn pinned_tabs_stay_first_and_survive_bulk_closes(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| ws.toggle_pin(2, cx));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert_eq!(ws.pinned_for_test(), [true, false, false]);
+        assert_eq!(pinned_tabs(ws, cx), [true, false, false]);
         assert_eq!(
             tab_paths(ws, cx),
             [Some(p(r"C:\c")), Some(p(r"C:\a")), Some(p(r"C:\b"))]
@@ -174,11 +174,11 @@ fn pinned_tabs_stay_first_and_survive_bulk_closes(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert_eq!(ws.pinned_for_test(), [true, true]);
+        assert_eq!(pinned_tabs(ws, cx), [true, true]);
         assert_eq!(tab_paths(ws, cx)[1], Some(p(r"C:\a")));
         // Unpinning moves it just below the pinned group.
         ws.toggle_pin(0, cx);
-        assert_eq!(ws.pinned_for_test(), [true, false]);
+        assert_eq!(pinned_tabs(ws, cx), [true, false]);
         assert_eq!(tab_paths(ws, cx)[1], Some(p(r"C:\c")));
     });
 }
@@ -241,7 +241,7 @@ fn dragging_a_tab_onto_the_pin_zone_pins_it(cx: &mut TestAppContext) {
     assert_eq!(cx.debug_bounds("tab-0"), Some(tab_a), "the tabs don't move");
     drop_tab_at(cx, zone.center());
     ws.update(cx, |ws, cx| {
-        assert_eq!(ws.pinned_for_test(), [true, false, false]);
+        assert_eq!(pinned_tabs(ws, cx), [true, false, false]);
         assert_eq!(tab_paths(ws, cx)[0], Some(p(r"C:\c")));
     });
     assert!(
@@ -260,7 +260,7 @@ fn dragging_a_tab_onto_the_pin_zone_pins_it(cx: &mut TestAppContext) {
     let lower_half = gpui::point(below.center().x, below.bottom() - gpui::px(4.));
     drop_tab_at(cx, lower_half);
     ws.update(cx, |ws, cx| {
-        assert_eq!(ws.pinned_for_test(), [false, false, false]);
+        assert_eq!(pinned_tabs(ws, cx), [false, false, false]);
         assert_eq!(
             tab_paths(ws, cx),
             [Some(p(r"C:\a")), Some(p(r"C:\c")), Some(p(r"C:\b"))]
@@ -328,9 +328,76 @@ fn horizontal_tabs_pin_by_drag_too(cx: &mut TestAppContext) {
         .expect("the pin zone shows under the tab strip");
     drop_tab_at(cx, zone.center());
     ws.update(cx, |ws, cx| {
-        assert_eq!(ws.pinned_for_test(), [true, false]);
+        assert_eq!(pinned_tabs(ws, cx), [true, false]);
         assert_eq!(tab_paths(ws, cx)[0], Some(p(r"C:\b")));
     });
+}
+
+/// Whether each tab browses in sync with its other side, as the session saves them.
+fn synced_tabs(ws: &Workspace, cx: &App) -> Vec<bool> {
+    ws.session_snapshot(cx)
+        .tabs
+        .iter()
+        .map(|t| t.synced)
+        .collect()
+}
+
+/// Whether the Workspaces panel is open, as a screen reader finds it.
+fn workspaces_panel_shown(cx: &mut VisualTestContext) -> bool {
+    screen::connect(cx);
+    let title = t!("workspaces.title");
+    screen::Screen::read(cx)
+        .with_role("Dialog")
+        .any(|n| n.label() == title)
+}
+
+/// The problem the Workspaces panel reads out about the name typed, if any.
+fn workspaces_error(cx: &mut VisualTestContext) -> Option<String> {
+    screen::connect(cx);
+    screen::Screen::read(cx)
+        .with_role("Alert")
+        .map(|n| n.label().to_owned())
+        .next()
+}
+
+/// Types `name` over what the focused name box of the Workspaces panel holds (the suggested
+/// name, or a row's name being renamed) and presses Enter.
+fn save_workspace_as(cx: &mut VisualTestContext, name: &str) {
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(name);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+}
+
+/// Clicks a saved workspace's Rename or Delete button (`ws-rename-0`, `ws-delete-1`), which shows
+/// only while the pointer is over its row: the pointer goes there first.
+fn click_row_button(cx: &mut VisualTestContext, selector: &'static str) {
+    use gpui::Modifiers;
+    cx.run_until_parked();
+    let at = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should be laid out"))
+        .center();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// The saved workspace the window shows, as a screen reader hears it with the tabs ("Tabs,
+/// Work"); `None` when it shows none.
+fn shown_workspace(cx: &mut VisualTestContext) -> Option<String> {
+    screen::connect(cx);
+    let tabs = t!("sidebar.tabs");
+    let screen = screen::Screen::read(cx);
+    let list = screen
+        .with_role("TabList")
+        .find(|l| l.label().starts_with(&*tabs))?;
+    list.label()
+        .strip_prefix(&*tabs)?
+        .strip_prefix(", ")
+        .map(str::to_owned)
 }
 
 #[gpui::test]
@@ -350,21 +417,14 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
     // Save through the panel.
     cx.dispatch_action(OpenWorkspaces);
     cx.run_until_parked();
-    let panel = ws
-        .update(cx, |ws, _| ws.workspaces_panel_for_test())
-        .expect("panel open");
-    panel.update(cx, |panel, cx| panel.type_name_for_test("  ", cx));
+    assert!(workspaces_panel_shown(cx), "panel open");
+    save_workspace_as(cx, "  ");
     assert_eq!(
-        panel.update(cx, |panel, _| panel.error_for_test()),
+        workspaces_error(cx),
         Some(t!("workspaces.name_empty").into_owned())
     );
-    panel.update(cx, |panel, cx| panel.type_name_for_test("Work", cx));
-    cx.run_until_parked();
-    assert!(
-        ws.update(cx, |ws, _| ws.workspaces_panel_for_test())
-            .is_none(),
-        "saving closes the panel"
-    );
+    save_workspace_as(cx, "Work");
+    assert!(!workspaces_panel_shown(cx), "saving closes the panel");
     let saved = cx.update(|_, cx| {
         WorkspaceStore::global(cx)
             .read(cx)
@@ -389,17 +449,17 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(
-            ws.all_paths_for_test(cx),
+            all_pane_paths(ws, cx),
             [vec![p(r"C:\t")], vec![p(r"C:\t\one"), p(r"C:\t\two")]]
         );
-        assert_eq!(ws.pinned_for_test(), [true, false]);
+        assert_eq!(pinned_tabs(ws, cx), [true, false]);
         assert_eq!(ws.active, 1, "the tab that was active when saved");
     });
     // The replaced tab comes back with Ctrl+Shift+T.
     cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert!(ws.all_paths_for_test(cx).contains(&vec![p(r"C:\x")]));
+        assert!(all_pane_paths(ws, cx).contains(&vec![p(r"C:\x")]));
     });
 
     // Ctrl+T lists it by name.
@@ -428,31 +488,23 @@ fn the_tabs_show_the_workspace_name(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\w");
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\w"));
-    let shown =
-        |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.shown_workspace_for_test(cx));
+    let shown = shown_workspace;
     assert_eq!(shown(cx), None);
     assert!(cx.debug_bounds("tabs-workspace").is_none());
 
     cx.dispatch_action(OpenWorkspaces);
     cx.run_until_parked();
-    let panel = ws
-        .update(cx, |ws, _| ws.workspaces_panel_for_test())
-        .expect("panel open");
-    panel.update(cx, |panel, cx| panel.type_name_for_test("Work", cx));
-    cx.run_until_parked();
+    assert!(workspaces_panel_shown(cx), "panel open");
+    save_workspace_as(cx, "Work");
     assert_eq!(shown(cx).as_deref(), Some("Work"), "saved as Work");
     assert!(cx.debug_bounds("tabs-workspace").is_some(), "drawn");
 
     // Renamed in the panel: the name follows.
     cx.dispatch_action(OpenWorkspaces);
     cx.run_until_parked();
-    let panel = ws
-        .update(cx, |ws, _| ws.workspaces_panel_for_test())
-        .expect("panel open");
-    panel.update_in(cx, |panel, window, cx| {
-        panel.rename_for_test("Work", "Office", window, cx);
-    });
-    cx.run_until_parked();
+    assert!(workspaces_panel_shown(cx), "panel open");
+    click_row_button(cx, "ws-rename-0");
+    save_workspace_as(cx, "Office");
     assert_eq!(shown(cx).as_deref(), Some("Office"));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -488,13 +540,11 @@ fn a_deleted_workspace_comes_back_with_undo(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\w");
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\w"));
-    let panel = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.workspaces_panel_for_test());
     for name in ["One", "Two", "Three"] {
         cx.dispatch_action(OpenWorkspaces);
         cx.run_until_parked();
-        let open = panel(cx).expect("panel open");
-        open.update(cx, |panel, cx| panel.type_name_for_test(name, cx));
-        cx.run_until_parked();
+        assert!(workspaces_panel_shown(cx), "panel open");
+        save_workspace_as(cx, name);
     }
     let names = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
@@ -511,11 +561,11 @@ fn a_deleted_workspace_comes_back_with_undo(cx: &mut TestAppContext) {
 
     cx.dispatch_action(OpenWorkspaces);
     cx.run_until_parked();
-    assert!(panel(cx).is_some());
-    ws.update(cx, |ws, cx| ws.delete_saved_workspace_for_test("two", cx));
-    cx.run_until_parked();
+    assert!(workspaces_panel_shown(cx));
+    // Two is the second row.
+    click_row_button(cx, "ws-delete-1");
     assert_eq!(names(cx), ["One", "Three"]);
-    assert!(panel(cx).is_none(), "the panel closes");
+    assert!(!workspaces_panel_shown(cx), "the panel closes");
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     let undo = cx
@@ -584,9 +634,9 @@ fn the_workspace_name_comes_back_with_the_session(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
+    assert_eq!(shown_workspace(cx).as_deref(), Some("Work"));
     ws.update(cx, |ws, cx| {
         assert_eq!(ws.tab_views().count(), 3);
-        assert_eq!(ws.shown_workspace_for_test(cx).as_deref(), Some("Work"));
         assert_eq!(
             ws.session_snapshot(cx).workspace,
             Some(SessionWorkspace {
@@ -603,8 +653,8 @@ fn the_workspace_name_comes_back_with_the_session(cx: &mut TestAppContext) {
         ws.close_tab(0, window, cx);
     });
     cx.run_until_parked();
+    assert_eq!(shown_workspace(cx), None);
     ws.update(cx, |ws, cx| {
-        assert_eq!(ws.shown_workspace_for_test(cx), None);
         assert_eq!(ws.session_snapshot(cx).workspace, None);
     });
 }
@@ -623,7 +673,7 @@ fn synchronized_browsing_repeats_moves_in_the_other_pane(cx: &mut TestAppContext
     let (left, right) = split_to(&ws, cx, r"C:\r");
     cx.dispatch_action(ToggleSyncBrowsing);
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.synced_for_test()), [true]);
+    assert_eq!(ws.update(cx, |ws, cx| synced_tabs(ws, cx)), [true]);
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
 
     // Into a subfolder on the right: the left follows (names match in any case).
@@ -1271,6 +1321,31 @@ fn touchpad_swipes_go_back_and_forward(cx: &mut TestAppContext) {
     assert_eq!(at(cx), Some(p(r"C:\b")), "the setting is off");
 }
 
+/// Home where the tab starts, as when Arke takes File Explorer's Home over: nothing comes
+/// before it in the history.
+fn start_on_home(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update_in(cx, |ws, window, cx| {
+        ws.show_taken_over(arke_core::takeover::Target::Home, Vec::new(), window, cx);
+    });
+}
+
+/// Opens `path` from its card on Home, as a screen reader's click on the card does. The folder
+/// becomes the one favorite first, so Home has a card for it.
+fn open_from_home(cx: &mut VisualTestContext, path: &Path) {
+    let folder = path.to_path_buf();
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.favorites = Some(vec![folder]), cx);
+        });
+    });
+    cx.run_until_parked();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    press_as(cx, "Button", &name);
+}
+
 /// #70: a folder opened from Home goes back to Home, like a browser. Home where the tab started
 /// is as far back as it goes; Home opened over a folder goes back to that folder.
 #[gpui::test]
@@ -1283,7 +1358,7 @@ fn back_from_a_folder_opened_from_home_returns_to_home(cx: &mut TestAppContext) 
     let (ws, cx) = setup_workspace(cx, fs, r"C:\Users\me");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "profile", loaded(r"C:\Users\me"));
-    let page = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let page = shown_page;
     let at = |cx: &mut VisualTestContext| {
         view.update(cx, |e, _| e.current_path().map(Path::to_path_buf))
     };
@@ -1300,12 +1375,8 @@ fn back_from_a_folder_opened_from_home_returns_to_home(cx: &mut TestAppContext) 
     let home = t!("home.title").into_owned();
 
     // The reporter's steps: Home at startup, Desktop from Home, then back twice.
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_start_home_for_test(window, cx)));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.home_open_folder_for_test(p(r"C:\Users\me\Desktop"), window, cx);
-        });
-    });
+    start_on_home(&ws, cx);
+    open_from_home(cx, &p(r"C:\Users\me\Desktop"));
     wait_until(cx, &view, "desktop", loaded(r"C:\Users\me\Desktop"));
     assert_eq!(page(cx), None);
     back(cx);
@@ -1323,18 +1394,10 @@ fn back_from_a_folder_opened_from_home_returns_to_home(cx: &mut TestAppContext) 
 
     // Home opened over a folder: back from the folder opened from it shows Home, and back
     // again closes Home on the folder it was opened from.
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.home_open_folder_for_test(p(r"C:\work"), window, cx);
-        });
-    });
+    open_from_home(cx, &p(r"C:\work"));
     wait_until(cx, &view, "work", loaded(r"C:\work"));
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_home_for_test(false, window, cx)));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.home_open_folder_for_test(p(r"C:\Users\me\Desktop"), window, cx);
-        });
-    });
+    open_home(cx, false);
+    open_from_home(cx, &p(r"C:\Users\me\Desktop"));
     wait_until(cx, &view, "desktop again", loaded(r"C:\Users\me\Desktop"));
     back(cx);
     assert_eq!(page(cx).as_deref(), Some(home.as_str()));
@@ -1372,18 +1435,14 @@ fn back_and_forward_step_through_home(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t499");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "t499", loaded(r"C:\t499"));
-    let page = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let page = shown_page;
     let at = |cx: &mut VisualTestContext| {
         view.update(cx, |e, _| e.current_path().map(Path::to_path_buf))
     };
     let home = t!("home.title").into_owned();
 
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_home_for_test(false, window, cx)));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.home_open_folder_for_test(p(r"C:\Users\me\Desktop"), window, cx);
-        });
-    });
+    open_home(cx, false);
+    open_from_home(cx, &p(r"C:\Users\me\Desktop"));
     wait_until(cx, &view, "desktop", loaded(r"C:\Users\me\Desktop"));
     assert_eq!(page(cx), None);
 
@@ -1414,13 +1473,13 @@ fn back_and_forward_step_through_the_recycle_bin(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t499");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "t499", loaded(r"C:\t499"));
-    let page = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let page = shown_page;
     let at = |cx: &mut VisualTestContext| {
         view.update(cx, |e, _| e.current_path().map(Path::to_path_buf))
     };
     let bin = t!("recycle.title").into_owned();
 
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx)));
+    open_recycle(cx);
     assert_eq!(page(cx).as_deref(), Some(bin.as_str()));
     go(&view, cx, r"C:\t010\rc2");
     assert_eq!(page(cx), None, "the path bar left the Recycle Bin");
@@ -1452,12 +1511,8 @@ fn history_menu_jumps_to_and_over_pages(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "t", loaded(r"C:\t"));
     let home = t!("home.title").into_owned();
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_home_for_test(false, window, cx)));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.home_open_folder_for_test(p(r"C:\me\Desktop"), window, cx);
-        });
-    });
+    open_home(cx, false);
+    open_from_home(cx, &p(r"C:\me\Desktop"));
     wait_until(cx, &view, "desktop", loaded(r"C:\me\Desktop"));
     go(&view, cx, r"C:\x");
     go(&view, cx, r"C:\y");
@@ -1467,10 +1522,7 @@ fn history_menu_jumps_to_and_over_pages(cx: &mut TestAppContext) {
     );
     // Jump to Home: the folders passed over wait on the forward side.
     pick_menu_row(&ws, cx, 2);
-    assert_eq!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()),
-        Some(home.clone())
-    );
+    assert_eq!(shown_page(cx), Some(home.clone()));
     assert_eq!(
         open_history_menu(&ws, &view, cx, false),
         Some(vec!["Desktop".into(), "x".into(), "y".into()])
@@ -1478,7 +1530,7 @@ fn history_menu_jumps_to_and_over_pages(cx: &mut TestAppContext) {
     // On to the folder under it, then back past Home to t.
     pick_menu_row(&ws, cx, 0);
     wait_until(cx, &view, "desktop again", loaded(r"C:\me\Desktop"));
-    assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), None);
+    assert_eq!(shown_page(cx), None);
     assert_eq!(
         open_history_menu(&ws, &view, cx, true),
         Some(vec![home.clone(), "t".into()])
@@ -1516,14 +1568,10 @@ fn alt_left_and_right_step_through_home(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t499");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "t499", loaded(r"C:\t499"));
-    let page = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let page = shown_page;
     let home = t!("home.title").into_owned();
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_home_for_test(false, window, cx)));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.home_open_folder_for_test(p(r"C:\Users\me\Desktop"), window, cx);
-        });
-    });
+    open_home(cx, false);
+    open_from_home(cx, &p(r"C:\Users\me\Desktop"));
     wait_until(cx, &view, "desktop", loaded(r"C:\Users\me\Desktop"));
 
     key_step(cx, true);
@@ -1553,9 +1601,9 @@ fn alt_left_and_right_step_through_the_recycle_bin(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t499");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "t499", loaded(r"C:\t499"));
-    let page = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let page = shown_page;
     let bin = t!("recycle.title").into_owned();
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx)));
+    open_recycle(cx);
     go(&view, cx, r"C:\t010\rc2");
 
     key_step(cx, true);
@@ -1581,14 +1629,10 @@ fn toolbar_back_and_forward_step_through_home(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t499");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "t499", loaded(r"C:\t499"));
-    let page = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let page = shown_page;
     let home = t!("home.title").into_owned();
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_home_for_test(false, window, cx)));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.home_open_folder_for_test(p(r"C:\Users\me\Desktop"), window, cx);
-        });
-    });
+    open_home(cx, false);
+    open_from_home(cx, &p(r"C:\Users\me\Desktop"));
     wait_until(cx, &view, "desktop", loaded(r"C:\Users\me\Desktop"));
 
     click_nav_button(cx, true);
@@ -1621,9 +1665,9 @@ fn closing_a_page_onto_the_folder_it_came_from_is_back(cx: &mut TestAppContext) 
     wait_until(cx, &view, "a", loaded(r"C:\a"));
     go(&view, cx, r"C:\b");
     let home = t!("home.title").into_owned();
-    let page = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let page = shown_page;
 
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_home_for_test(false, window, cx)));
+    open_home(cx, false);
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_home_for_test(window, cx)));
     settle(cx);
     assert_eq!(page(cx), None);
@@ -1661,12 +1705,8 @@ fn back_to_a_page_from_the_other_side_of_a_split_shows_it_there(cx: &mut TestApp
     // Home over the left side, then a folder from it: the left side's history has Home.
     left.update(cx, |_, cx| cx.emit(ExplorerEvent::Activated));
     cx.run_until_parked();
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_home_for_test(false, window, cx)));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.home_open_folder_for_test(p(r"C:\c"), window, cx);
-        });
-    });
+    open_home(cx, false);
+    open_from_home(cx, &p(r"C:\c"));
     wait_until(cx, &left, "c", loaded(r"C:\c"));
     right.update(cx, |_, cx| cx.emit(ExplorerEvent::Activated));
     cx.run_until_parked();
@@ -1677,10 +1717,7 @@ fn back_to_a_page_from_the_other_side_of_a_split_shows_it_there(cx: &mut TestApp
     });
     cx.run_until_parked();
     assert_eq!(active(cx), left.entity_id(), "the left side came forward");
-    assert_eq!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()),
-        Some(t!("home.title").into_owned())
-    );
+    assert_eq!(shown_page(cx), Some(t!("home.title").into_owned()));
 }
 
 /// #490: Home where the tab starts has nothing before it, so Back stops there.
@@ -1690,13 +1727,10 @@ fn back_stops_at_home_where_the_tab_starts(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "t", loaded(r"C:\t"));
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_start_home_for_test(window, cx)));
+    start_on_home(&ws, cx);
     assert!(!view.update(cx, |e, _| e.can_go(true)));
     mouse_step(cx, true);
-    assert_eq!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()),
-        Some(t!("home.title").into_owned())
-    );
+    assert_eq!(shown_page(cx), Some(t!("home.title").into_owned()));
     assert_eq!(
         view.update(cx, |e, _| e.current_path().map(Path::to_path_buf)),
         Some(p(r"C:\t"))
@@ -1791,17 +1825,14 @@ fn folder_keys_work_on_home(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\t\sub"));
     let home = Some(rust_i18n::t!("home.title").into_owned());
     let open_home = |cx: &mut VisualTestContext| {
-        ws.update_in(cx, |ws, window, cx| {
-            ws.open_home_for_test(false, window, cx);
-        });
-        cx.run_until_parked();
-        assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), home);
+        super::open_home(cx, false);
+        assert_eq!(shown_page(cx), home);
     };
 
     open_home(cx);
     cx.simulate_keystrokes("ctrl-k");
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), None);
+    assert_eq!(shown_page(cx), None);
     assert_eq!(
         ws.update(cx, |ws, _| ws.tab_views().count()),
         1,
@@ -1814,18 +1845,18 @@ fn folder_keys_work_on_home(cx: &mut TestAppContext) {
     open_home(cx);
     cx.simulate_keystrokes("alt-up");
     wait_until(cx, &view, "up", loaded(r"C:\t"));
-    assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), None);
+    assert_eq!(shown_page(cx), None);
 
     // The other pages over a tab do the same. Settings opens in a tab of its own: Ctrl+K closes
     // that tab and searches from the folder tab it was opened from.
     cx.simulate_keystrokes("escape");
-    ws.update_in(cx, crate::workspace::Workspace::open_settings_for_test);
+    cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    assert!(ws.update(cx, |ws, _| ws.shown_page_for_test()).is_some());
+    assert!(shown_page(cx).is_some());
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
     cx.simulate_keystrokes("ctrl-k");
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), None);
+    assert_eq!(shown_page(cx), None);
     assert_eq!(
         ws.update(cx, |ws, _| ws.tab_views().count()),
         1,
@@ -1866,13 +1897,13 @@ fn a_page_over_a_folder_does_not_mark_the_folder_in_the_sidebar(cx: &mut TestApp
     let here = |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.sidebar_here_for_test(cx));
     assert_eq!(here(cx), Some(p(r"C:\Users\me\Downloads")));
 
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_home_for_test(false, window, cx)));
+    open_home(cx, false);
     assert_eq!(here(cx), None, "Home covers Downloads");
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_settings_for_test(window, cx)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
     assert_eq!(here(cx), None, "Settings covers Downloads");
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_settings_for_test(window, cx)));
+    close_settings(cx);
     let home = t!("home.title").into_owned();
-    assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), Some(home));
+    assert_eq!(shown_page(cx), Some(home));
     assert_eq!(here(cx), None, "back on Home");
     cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_home_for_test(window, cx)));
     assert_eq!(
@@ -1884,17 +1915,13 @@ fn a_page_over_a_folder_does_not_mark_the_folder_in_the_sidebar(cx: &mut TestApp
     // Clicking the folder under a page in the sidebar shows it: the page gives way, the tab
     // stays.
     for settings in [false, true] {
-        cx.update(|window, cx| {
-            ws.update(cx, |ws, cx| {
-                if settings {
-                    ws.open_settings_for_test(window, cx);
-                } else {
-                    ws.open_home_for_test(false, window, cx);
-                }
-            });
-        });
-        assert!(ws.update(cx, |ws, _| ws.shown_page_for_test()).is_some());
-        let tabs = ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx));
+        if settings {
+            cx.dispatch_action(crate::workspace::OpenSettings);
+        } else {
+            open_home(cx, false);
+        }
+        assert!(shown_page(cx).is_some());
+        let tabs = tab_names(cx);
         cx.update(|window, cx| {
             ws.update(cx, |ws, cx| {
                 ws.sidebar_open_for_test(p(r"C:\Users\me\Downloads"), window, cx);
@@ -1906,13 +1933,9 @@ fn a_page_over_a_folder_does_not_mark_the_folder_in_the_sidebar(cx: &mut TestApp
             "downloads again",
             loaded(r"C:\Users\me\Downloads"),
         );
-        assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), None);
+        assert_eq!(shown_page(cx), None);
         assert_eq!(here(cx), Some(p(r"C:\Users\me\Downloads")));
-        assert_eq!(
-            ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx)).len(),
-            tabs.len(),
-            "the tab stays"
-        );
+        assert_eq!(tab_names(cx).len(), tabs.len(), "the tab stays");
     }
 }
 
@@ -1931,18 +1954,18 @@ fn closing_a_page_tab_returns_to_the_tab_it_came_from(cx: &mut TestAppContext) {
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
 
     // Settings opens at the end, after b.
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_settings_for_test(window, cx)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
     assert_eq!(active(&ws, cx), 2);
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_settings_for_test(window, cx)));
+    close_settings(cx);
     assert_eq!(active(&ws, cx), 0, "back on a, not b");
-    assert_eq!(ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx)).len(), 2);
+    assert_eq!(tab_names(cx).len(), 2);
 
     // The tab it came from was closed meanwhile: the next tab shows, as before.
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_settings_for_test(window, cx)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     let settings_tab = active(&ws, cx);
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_settings_for_test(window, cx)));
-    assert_eq!(ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx)), ["b"]);
+    close_settings(cx);
+    assert_eq!(tab_names(cx), ["b"]);
     assert_eq!(active(&ws, cx), 0, "settings was tab {settings_tab}");
 }
 
@@ -1998,11 +2021,7 @@ fn a_new_window_follows_startup_when_settings_are_already_read(cx: &mut TestAppC
         vcx.run_until_parked();
         let view = ws.update(vcx, |ws, _| ws.active_view().clone());
         wait_until(vcx, &view, expect_folder, loaded(expect_folder));
-        assert_eq!(
-            ws.update(vcx, |ws, _| ws.shown_page_for_test()),
-            expect_page,
-            "{start:?}"
-        );
+        assert_eq!(shown_page(vcx), expect_page, "{start:?}");
     }
 }
 
@@ -2574,7 +2593,7 @@ fn a_pinned_tab_opens_other_folders_in_a_new_tab(cx: &mut TestAppContext) {
     wait_until(cx, &sub, "sub", loaded(r"C:\p\sub"));
     ws.update(cx, |ws, cx| {
         assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\p")), Some(p(r"C:\p\sub"))]);
-        assert_eq!(ws.pinned_for_test(), [true, false]);
+        assert_eq!(pinned_tabs(ws, cx), [true, false]);
         assert_eq!(ws.active, 1);
     });
 
@@ -2675,18 +2694,16 @@ fn opening_a_folder_already_in_a_tab_switches_to_it(cx: &mut TestAppContext) {
     assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (2, 1));
 
     // Home in a tab of its own: a folder already open elsewhere closes it and switches there.
-    ws.update_in(cx, |ws, window, cx| ws.open_home_for_test(true, window, cx));
+    open_home(cx, true);
     cx.run_until_parked();
     assert_eq!(tab_count(&ws, cx), 3);
-    ws.update_in(cx, |ws, window, cx| {
-        ws.home_open_folder_for_test(p(r"C:\a"), window, cx);
-    });
+    open_from_home(cx, &p(r"C:\a"));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\a")), Some(p(r"C:\b"))]);
         assert_eq!(ws.active, 0);
-        assert_eq!(ws.shown_page_for_test(), None);
     });
+    assert_eq!(shown_page(cx), None);
 
     // Duplicate tab still duplicates.
     ws.update_in(cx, |ws, window, cx| {
@@ -2746,7 +2763,7 @@ fn the_tab_menu_adds_its_folder_to_the_favorites(cx: &mut TestAppContext) {
     assert!(!on_sidebar(cx));
 
     // A page has no folder to pin.
-    ws.update_in(cx, |ws, window, cx| ws.open_home_for_test(true, window, cx));
+    open_home(cx, true);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         let labels = ws.tab_menu_labels_for_test(1, cx);
@@ -2790,8 +2807,8 @@ fn ctrl_t_does_what_settings_say(cx: &mut TestAppContext) {
         assert!(ws.palette.open.is_none());
         assert_eq!(ws.tab_views().count(), 3);
         assert_eq!(ws.active, 2);
-        assert_eq!(ws.shown_page_for_test(), Some(home));
     });
+    assert_eq!(shown_page(cx), Some(home));
 }
 
 /// The window's title follows the active tab, also back to a tab that had the title before
@@ -3069,12 +3086,8 @@ fn a_history_jump_back_to_home_shows_home(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "a", loaded(r"C:\a"));
     go(&view, cx, r"C:\me");
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_start_home_for_test(window, cx)));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.home_open_folder_for_test(p(r"C:\me\Desktop"), window, cx);
-        });
-    });
+    start_on_home(&ws, cx);
+    open_from_home(cx, &p(r"C:\me\Desktop"));
     wait_until(cx, &view, "desktop", loaded(r"C:\me\Desktop"));
     go(&view, cx, r"C:\x");
     go(&view, cx, r"C:\y");
@@ -3087,10 +3100,7 @@ fn a_history_jump_back_to_home_shows_home(cx: &mut TestAppContext) {
         ])
     );
     pick_menu_row(&ws, cx, 2);
-    assert_eq!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()),
-        Some(t!("home.title").into_owned())
-    );
+    assert_eq!(shown_page(cx), Some(t!("home.title").into_owned()));
 }
 
 /// A key closes the open menu even with nothing focused (the key then never reaches the
@@ -3151,25 +3161,22 @@ fn ctrl_t_opens_home_again_and_again(cx: &mut TestAppContext) {
         cx.run_until_parked();
         ws.update(cx, |ws, _| {
             assert_eq!((ws.tab_views().count(), ws.active), (tabs, active_tab));
-            assert_eq!(ws.shown_page_for_test(), Some(home.clone()));
         });
+        assert_eq!(shown_page(cx), Some(home.clone()));
     }
     // From another tab too: a new one, not a switch to the tab with Home.
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
+    ws.update(cx, |ws, _| {
         assert_eq!((ws.tab_views().count(), ws.active), (4, 3));
-        assert_eq!(ws.shown_page_for_test(), Some(home.clone()));
-        assert_eq!(
-            ws.tab_titles_for_test(cx)
-                .iter()
-                .filter(|t| **t == home)
-                .count(),
-            3,
-            "each new tab has its own Home; the first tab keeps its folder"
-        );
     });
+    assert_eq!(shown_page(cx), Some(home.clone()));
+    assert_eq!(
+        tab_names(cx).iter().filter(|t| **t == home).count(),
+        3,
+        "each new tab has its own Home; the first tab keeps its folder"
+    );
 }
 
 /// A pinned tab whose folder can't be shown (gone, unplugged) can be sent somewhere else.
@@ -3186,7 +3193,7 @@ fn a_pinned_tab_on_a_missing_folder_can_be_pointed_elsewhere(cx: &mut TestAppCon
     });
     wait_until(cx, &view, "in place", loaded(r"C:\other"));
     assert_eq!(tab_count(&ws, cx), 1);
-    assert_eq!(ws.update(cx, |ws, _| ws.pinned_for_test()), [true]);
+    assert_eq!(ws.update(cx, |ws, cx| pinned_tabs(ws, cx)), [true]);
 
     // Shown again, it keeps its folder.
     view.update(cx, |e, cx| e.navigate(p(r"C:\third"), NavKind::New, cx));
@@ -3353,10 +3360,10 @@ fn saved_workspaces_match_pinned_tabs_in_any_spelling(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(
-            ws.all_paths_for_test(cx),
+            all_pane_paths(ws, cx),
             [vec![p(r"C:\Work")], vec![p(r"C:\x")]]
         );
-        assert_eq!(ws.pinned_for_test(), [true, false]);
+        assert_eq!(pinned_tabs(ws, cx), [true, false]);
     });
 }
 
@@ -3373,7 +3380,7 @@ fn a_pinned_split_tab_keeps_both_sides(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.dispatch_action(ToggleSyncBrowsing);
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.synced_for_test()), [false]);
+    assert_eq!(ws.update(cx, |ws, cx| synced_tabs(ws, cx)), [false]);
 
     right.update(cx, |e, cx| e.navigate(p(r"C:\r\sub"), NavKind::New, cx));
     cx.run_until_parked();
@@ -3395,18 +3402,14 @@ fn a_page_over_a_pinned_tab_opens_folders_beside_it(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
     cx.run_until_parked();
 
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.home_open_folder_for_test(p(r"C:\other"), window, cx);
-    });
+    open_home(cx, false);
+    open_from_home(cx, &p(r"C:\other"));
     cx.run_until_parked();
     assert_eq!(tab_count(&ws, cx), 2);
     assert_eq!(at(&pinned, cx), Some(p(r"C:\p")));
 
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
-    ws.update_in(cx, Workspace::open_settings_for_test);
+    cx.dispatch_action(crate::workspace::OpenSettings);
     ws.update_in(cx, |ws, window, cx| {
         ws.sidebar_open_for_test(p(r"C:\third"), window, cx);
     });
@@ -3500,7 +3503,7 @@ fn restored_pinned_tabs_are_locked(cx: &mut TestAppContext) {
     assert_eq!(locks(cx), [false]);
     cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.pinned_for_test()), [true, false]);
+    assert_eq!(ws.update(cx, |ws, cx| pinned_tabs(ws, cx)), [true, false]);
     assert_eq!(locks(cx), [true, false]);
 }
 
@@ -3580,7 +3583,7 @@ fn a_tab_tooltip_is_the_full_path(cx: &mut TestAppContext) {
         assert_eq!(ws.tab_tip(1, cx).as_deref(), Some(r"C:\b"));
         assert_eq!(ws.tab_tip(2, cx), None);
     });
-    ws.update_in(cx, |ws, window, cx| ws.open_home_for_test(true, window, cx));
+    open_home(cx, true);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         let tip = ws.tab_tip(ws.active, cx);
@@ -3598,33 +3601,29 @@ fn a_new_home_tab_leaves_the_home_tab_it_came_from(cx: &mut TestAppContext) {
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     change(cx, |s| s.new_tab = NewTabAction::Home);
     let home = t!("home.title").into_owned();
-    ws.update_in(cx, Workspace::open_start_home_for_test);
+    start_on_home(&ws, cx);
     cx.run_until_parked();
 
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
+    ws.update(cx, |ws, _| {
         assert_eq!(ws.active, 1);
-        assert_eq!(ws.tab_titles_for_test(cx), [home.clone(), home.clone()]);
     });
+    assert_eq!(tab_names(cx), [home.clone(), home.clone()]);
 
     // Switching between them keeps both on Home.
     for ix in [0, 1, 0] {
         ws.update_in(cx, |ws, window, cx| ws.activate(ix, window, cx));
         cx.run_until_parked();
-        ws.update(cx, |ws, cx| {
-            assert_eq!(ws.shown_page_for_test(), Some(home.clone()));
-            assert_eq!(ws.tab_titles_for_test(cx), [home.clone(), home.clone()]);
-        });
+        assert_eq!(shown_page(cx), Some(home.clone()));
+        assert_eq!(tab_names(cx), [home.clone(), home.clone()]);
     }
 
     // Closing one leaves the other on Home.
     ws.update_in(cx, |ws, window, cx| ws.close_tab(1, window, cx));
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        assert_eq!(ws.tab_titles_for_test(cx), std::slice::from_ref(&home));
-        assert_eq!(ws.shown_page_for_test(), Some(home.clone()));
-    });
+    assert_eq!(tab_names(cx), std::slice::from_ref(&home));
+    assert_eq!(shown_page(cx), Some(home.clone()));
 }
 
 /// #581: clicking Home in the sidebar while a Home tab shows closes nothing, and "+" goes on
@@ -3637,7 +3636,7 @@ fn the_sidebar_home_row_closes_no_home_tab(cx: &mut TestAppContext) {
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     change(cx, |s| s.new_tab = NewTabAction::Home);
     let home = t!("home.title").into_owned();
-    ws.update_in(cx, Workspace::open_start_home_for_test);
+    start_on_home(&ws, cx);
     cx.run_until_parked();
     for _ in 0..2 {
         cx.simulate_keystrokes("ctrl-t");
@@ -3649,10 +3648,10 @@ fn the_sidebar_home_row_closes_no_home_tab(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     let all_home = vec![home.clone(); 3];
-    ws.update(cx, |ws, cx| {
+    ws.update(cx, |ws, _| {
         assert_eq!(ws.active, 2);
-        assert_eq!(ws.tab_titles_for_test(cx), all_home);
     });
+    assert_eq!(tab_names(cx), all_home);
 
     // On the last Home tab, then on the first: the row shows Home and closes nothing.
     for tab in [2, 0] {
@@ -3661,11 +3660,11 @@ fn the_sidebar_home_row_closes_no_home_tab(cx: &mut TestAppContext) {
         let row = cx.debug_bounds("open-home").expect("the Home row is drawn");
         cx.simulate_click(row.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        ws.update(cx, |ws, cx| {
+        ws.update(cx, |ws, _| {
             assert_eq!(ws.active, tab, "the tab stays");
-            assert_eq!(ws.tab_titles_for_test(cx), all_home, "no tab closed");
-            assert_eq!(ws.shown_page_for_test(), Some(home.clone()));
         });
+        assert_eq!(tab_names(cx), all_home, "no tab closed");
+        assert_eq!(shown_page(cx), Some(home.clone()));
     }
 
     // "+" from the last tab appends at the end.
@@ -3675,10 +3674,10 @@ fn the_sidebar_home_row_closes_no_home_tab(cx: &mut TestAppContext) {
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
+    ws.update(cx, |ws, _| {
         assert_eq!(ws.active, 3, "the new tab is the last one");
-        assert_eq!(ws.tab_titles_for_test(cx), vec![home.clone(); 4]);
     });
+    assert_eq!(tab_names(cx), vec![home.clone(); 4]);
 }
 
 /// #530: each Home tab has its own history. Back in one tab leaves the other on Home.
@@ -3692,15 +3691,11 @@ fn back_on_one_home_tab_does_not_touch_the_other(cx: &mut TestAppContext) {
     change(cx, |s| s.new_tab = NewTabAction::Home);
     let home = t!("home.title").into_owned();
     // Home over b: its history has Home after b. A second tab starts on Home.
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     cx.simulate_keystrokes("ctrl-t");
     cx.run_until_parked();
     let second = ws.update(cx, |ws, _| ws.active_view().clone());
-    ws.update(cx, |ws, cx| {
-        assert_eq!(ws.tab_titles_for_test(cx), [home.clone(), home.clone()]);
-    });
+    assert_eq!(tab_names(cx), [home.clone(), home.clone()]);
     assert!(!second.update(cx, |e, _| e.can_go(true)), "Home starts it");
 
     // The second tab has nothing before Home: Back does nothing, the first tab stays on Home.
@@ -3708,9 +3703,7 @@ fn back_on_one_home_tab_does_not_touch_the_other(cx: &mut TestAppContext) {
         second.update(cx, |e, cx| e.go_back(&crate::explorer::GoBack, window, cx));
     });
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        assert_eq!(ws.tab_titles_for_test(cx), [home.clone(), home.clone()]);
-    });
+    assert_eq!(tab_names(cx), [home.clone(), home.clone()]);
 
     // Back in the first tab goes to b; the second tab is still on Home.
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
@@ -3718,16 +3711,11 @@ fn back_on_one_home_tab_does_not_touch_the_other(cx: &mut TestAppContext) {
         first.update(cx, |e, cx| e.go_back(&crate::explorer::GoBack, window, cx));
     });
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        assert_eq!(ws.shown_page_for_test(), None);
-        assert_eq!(ws.tab_titles_for_test(cx), ["b".to_owned(), home.clone()]);
-    });
+    assert_eq!(shown_page(cx), None);
+    assert_eq!(tab_names(cx), ["b".to_owned(), home.clone()]);
     ws.update_in(cx, |ws, window, cx| ws.activate(1, window, cx));
     cx.run_until_parked();
-    assert_eq!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()),
-        Some(home.clone())
-    );
+    assert_eq!(shown_page(cx), Some(home.clone()));
 }
 
 /// #530: a session with several Home tabs brings each of them back, and saves them again.
@@ -3774,10 +3762,6 @@ fn session_restore_brings_back_several_home_tabs(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let home = t!("home.title").into_owned();
     ws.update(cx, |ws, cx| {
-        assert_eq!(
-            ws.tab_titles_for_test(cx),
-            [home.clone(), home.clone(), "r".to_owned()]
-        );
         let saved: Vec<bool> = ws
             .session_snapshot(cx)
             .tabs
@@ -3786,6 +3770,7 @@ fn session_restore_brings_back_several_home_tabs(cx: &mut TestAppContext) {
             .collect();
         assert_eq!(saved, [true, true, false]);
     });
+    assert_eq!(tab_names(cx), [home.clone(), home.clone(), "r".to_owned()]);
 }
 
 /// #598: Settings and the Recycle Bin were tabs of their own: a restored session brings them back
@@ -3838,15 +3823,6 @@ fn session_restore_brings_back_settings_and_recycle_bin_tabs(cx: &mut TestAppCon
     });
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert_eq!(
-            ws.tab_titles_for_test(cx),
-            [
-                "p".to_owned(),
-                t!("settings.title").into_owned(),
-                t!("recycle.title").into_owned(),
-                "r".to_owned()
-            ]
-        );
         let saved: Vec<Option<SessionPage>> = ws
             .session_snapshot(cx)
             .tabs
@@ -3863,6 +3839,15 @@ fn session_restore_brings_back_settings_and_recycle_bin_tabs(cx: &mut TestAppCon
             ]
         );
     });
+    assert_eq!(
+        tab_names(cx),
+        [
+            "p".to_owned(),
+            t!("settings.title").into_owned(),
+            t!("recycle.title").into_owned(),
+            "r".to_owned()
+        ]
+    );
 }
 
 /// #599: a middle click on Settings or the Recycle Bin opens the page in a new tab behind the
@@ -3874,36 +3859,26 @@ fn middle_click_opens_pages_in_background_tabs(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_settings_in_background_for_test(window, cx);
-    });
+    middle_click_drawn(cx, "open-settings");
     cx.run_until_parked();
     assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
-    ws.update(cx, |ws, cx| {
-        assert_eq!(
-            ws.tab_titles_for_test(cx),
-            ["a".to_owned(), t!("settings.title").into_owned()]
-        );
-    });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_recycle_in_background_for_test(window, cx);
-    });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_settings_in_background_for_test(window, cx);
-    });
+    assert_eq!(
+        tab_names(cx),
+        ["a".to_owned(), t!("settings.title").into_owned()]
+    );
+    middle_click_drawn(cx, "open-recycle");
+    middle_click_drawn(cx, "open-settings");
     cx.run_until_parked();
     assert_eq!(active(&ws, cx), 0);
-    ws.update(cx, |ws, cx| {
-        assert_eq!(
-            ws.tab_titles_for_test(cx),
-            [
-                "a".to_owned(),
-                t!("settings.title").into_owned(),
-                t!("recycle.title").into_owned()
-            ],
-            "Settings, already open, isn't opened twice"
-        );
-    });
+    assert_eq!(
+        tab_names(cx),
+        [
+            "a".to_owned(),
+            t!("settings.title").into_owned(),
+            t!("recycle.title").into_owned()
+        ],
+        "Settings, already open, isn't opened twice"
+    );
 }
 
 /// A split pane drops the Type column only when its columns leave Name less than its minimum:
@@ -4110,11 +4085,11 @@ fn middle_click_on_home_and_settings_opens_a_background_tab(cx: &mut TestAppCont
         // The selectors are leaked: a test's few strings, and `debug_bounds` wants 'static.
         let home_at: &'static str = Box::leak(home_at.into_boxed_str());
         let settings_at: &'static str = Box::leak(settings_at.into_boxed_str());
-        let before = ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx)).len();
+        let before = tab_names(cx).len();
         middle_click(cx, home_at);
         middle_click(cx, settings_at);
         assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
-        let titles = ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx));
+        let titles = tab_names(cx);
         assert!(
             titles.len() > before && titles.contains(&settings),
             "collapsed: {collapsed}: {titles:?}"
@@ -4135,15 +4110,10 @@ fn reopening_a_closed_tab_brings_its_page_back(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_in_background_for_test(window, cx);
-        ws.open_recycle_in_background_for_test(window, cx);
-        ws.open_settings_in_background_for_test(window, cx);
-    });
+    middle_click_drawn(cx, "open-home");
+    middle_click_drawn(cx, "open-recycle");
+    middle_click_drawn(cx, "open-settings");
     cx.run_until_parked();
-    let titles = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx))
-    };
     // Page tabs opened from the sidebar go to the end, in the order they were opened (#656).
     let expected = [
         "a".to_owned(),
@@ -4151,27 +4121,25 @@ fn reopening_a_closed_tab_brings_its_page_back(cx: &mut TestAppContext) {
         t!("recycle.title").into_owned(),
         t!("settings.title").into_owned(),
     ];
-    assert_eq!(titles(&ws, cx), expected);
+    assert_eq!(tab_names(cx), expected);
     // Each page's tab, closed from the end, comes back in the same place showing its page.
     for ix in (1..=3).rev() {
         ws.update_in(cx, |ws, window, cx| ws.close_tab(ix, window, cx));
         cx.run_until_parked();
-        assert_eq!(titles(&ws, cx).len(), expected.len() - 1);
+        assert_eq!(tab_names(cx).len(), expected.len() - 1);
         cx.simulate_keystrokes("ctrl-shift-t");
         cx.run_until_parked();
-        assert_eq!(titles(&ws, cx), expected, "tab {ix} came back as its page");
+        assert_eq!(tab_names(cx), expected, "tab {ix} came back as its page");
         assert_eq!(active(&ws, cx), ix);
-        ws.update(cx, |ws, _| {
-            assert_eq!(ws.shown_page_for_test(), Some(expected[ix].clone()));
-        });
+        assert_eq!(shown_page(cx), Some(expected[ix].clone()));
     }
     // A folder tab is still a folder.
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
     cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
-    assert_eq!(titles(&ws, cx), expected);
-    ws.update(cx, |ws, _| assert_eq!(ws.shown_page_for_test(), None));
+    assert_eq!(tab_names(cx), expected);
+    assert_eq!(shown_page(cx), None);
 }
 
 /// #656: tabs opened fresh (Ctrl+T, the sidebar) go to the end; tabs opened from a tab's content
@@ -4252,9 +4220,7 @@ fn new_tabs_go_to_the_end_and_tabs_from_content_follow_their_opener(cx: &mut Tes
     assert_eq!(paths(&ws, cx)[2], r"C:\d", "switching tabs resets the run");
 
     // A page opened from the sidebar goes last.
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_settings_in_background_for_test(window, cx);
-    });
+    middle_click_drawn(cx, "open-settings");
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 10);
     assert_eq!(active(&ws, cx), 1);

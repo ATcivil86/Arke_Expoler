@@ -234,13 +234,11 @@ fn home_and_settings_live_in_tabs(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\t", vec![dir("one")]);
     fs.insert_many(r"C:\t\one", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
-    let titles = |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx));
-    let shown = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let titles = tab_names;
+    let shown = shown_page;
 
     // Home opens in the current tab, with a folder tab next to it.
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     cx.run_until_parked();
     ws.update_in(cx, |ws, window, cx| {
         ws.open_tab(PathBuf::from(r"C:\t\one"), 1, true, window, cx);
@@ -255,12 +253,12 @@ fn home_and_settings_live_in_tabs(cx: &mut TestAppContext) {
     assert_eq!(shown(cx).as_deref(), Some(home.as_str()));
 
     // Settings opens in a new tab; closing settings closes that tab.
-    ws.update_in(cx, Workspace::open_settings_for_test);
+    cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
     let settings = rust_i18n::t!("settings.title").into_owned();
     assert_eq!(titles(cx).len(), 3);
     assert_eq!(shown(cx).as_deref(), Some(settings.as_str()));
-    ws.update_in(cx, Workspace::close_settings_for_test);
+    close_settings(cx);
     cx.run_until_parked();
     assert_eq!(titles(cx).len(), 2);
     assert_eq!(titles(cx)[0], home, "home should stay in its original tab");

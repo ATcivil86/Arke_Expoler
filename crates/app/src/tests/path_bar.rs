@@ -185,15 +185,13 @@ fn home_has_the_path_bar(cx: &mut TestAppContext) {
             cx.run_until_parked();
         }
     };
-    let page = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let page = shown_page;
     let stop =
         |cx: &mut VisualTestContext| cx.update(|window, cx| ws.read(cx).stop_for_test(window, cx));
     let editing = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.editing_path_for_test());
     let home = Some(t!("home.title").into_owned());
 
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     assert_eq!(page(cx), home);
     assert!(

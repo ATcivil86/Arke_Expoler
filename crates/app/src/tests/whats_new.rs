@@ -38,14 +38,6 @@ fn page_versions(
     Some(page.update(cx, |p, _| p.versions_for_test()))
 }
 
-fn shown_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    ws.update(cx, |ws, _| ws.shown_page_for_test())
-}
-
-fn tab_count(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
-    ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx).len())
-}
-
 /// Clicks what `id` names, in the window or in a menu's own window (a dropdown's list).
 fn click(cx: &mut VisualTestContext, id: &'static str) {
     if let Some(bounds) = cx.debug_bounds(id) {
@@ -72,15 +64,12 @@ fn opens_once_after_an_update(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.run_until_parked();
-    assert_eq!(shown_page(&ws, cx), None, "a dev build never opens it");
+    assert_eq!(shown_page(cx), None, "a dev build never opens it");
     change(cx, |s| s.whats_new_seen = Some("0.2.0".into()));
 
     restart_as(&ws, cx, "0.3.0", Some(Channel::Stable), false);
-    assert_eq!(
-        shown_page(&ws, cx),
-        Some(t!("whats_new.title").into_owned())
-    );
-    assert_eq!(tab_count(&ws, cx), 2, "a tab of its own");
+    assert_eq!(shown_page(cx), Some(t!("whats_new.title").into_owned()));
+    assert_eq!(tab_names(cx).len(), 2, "a tab of its own");
     assert_eq!(
         page_versions(&ws, cx),
         Some(vec![("0.3.0".to_string(), true)]),
@@ -91,11 +80,11 @@ fn opens_once_after_an_update(cx: &mut TestAppContext) {
     // Esc closes it with its tab.
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert_eq!(shown_page(&ws, cx), None);
-    assert_eq!(tab_count(&ws, cx), 1);
+    assert_eq!(shown_page(cx), None);
+    assert_eq!(tab_names(cx).len(), 1);
 
     restart_as(&ws, cx, "0.3.0", Some(Channel::Stable), false);
-    assert_eq!(shown_page(&ws, cx), None, "once per version");
+    assert_eq!(shown_page(cx), None, "once per version");
 }
 
 /// Skipped versions are all listed, newest first and open; older ones folded until clicked.
@@ -132,7 +121,7 @@ fn stays_closed_for_a_new_install_nightly_or_when_off(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
 
     restart_as(&ws, cx, "0.3.0", Some(Channel::Stable), true);
-    assert_eq!(shown_page(&ws, cx), None, "first install");
+    assert_eq!(shown_page(cx), None, "first install");
     assert_eq!(settings(cx).whats_new_seen.as_deref(), Some("0.3.0"));
 
     restart_as(
@@ -142,14 +131,14 @@ fn stays_closed_for_a_new_install_nightly_or_when_off(cx: &mut TestAppContext) {
         Some(Channel::Nightly),
         false,
     );
-    assert_eq!(shown_page(&ws, cx), None, "nightly");
+    assert_eq!(shown_page(cx), None, "nightly");
 
     change(cx, |s| {
         s.whats_new_seen = Some("0.2.0".into());
         s.whats_new_auto = false;
     });
     restart_as(&ws, cx, "0.3.0", Some(Channel::Stable), false);
-    assert_eq!(shown_page(&ws, cx), None, "turned off");
+    assert_eq!(shown_page(cx), None, "turned off");
     assert_eq!(settings(cx).whats_new_seen.as_deref(), Some("0.3.0"));
 }
 
@@ -173,10 +162,7 @@ fn settings_about_shows_it_and_turns_it_off(cx: &mut TestAppContext) {
     assert!(!settings(cx).whats_new_auto);
 
     click(cx, "whats-new-show");
-    assert_eq!(
-        shown_page(&ws, cx),
-        Some(t!("whats_new.title").into_owned())
-    );
+    assert_eq!(shown_page(cx), Some(t!("whats_new.title").into_owned()));
     let versions = page_versions(&ws, cx).unwrap();
     let names: Vec<&str> = versions.iter().map(|(v, _)| v.as_str()).collect();
     // Every released version, newest first: what the changelog has, down to the first release
@@ -282,10 +268,7 @@ fn update_notice_shows_the_notes_and_can_be_closed(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("update-notice").is_some());
 
     click(cx, "update-notice-notes");
-    assert_eq!(
-        shown_page(&ws, cx),
-        Some(t!("whats_new.title").into_owned())
-    );
+    assert_eq!(shown_page(cx), Some(t!("whats_new.title").into_owned()));
     assert_eq!(
         page_versions(&ws, cx),
         Some(vec![

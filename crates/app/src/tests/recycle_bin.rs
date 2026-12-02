@@ -38,7 +38,8 @@ fn a_late_recycle_bin_window_shows_in_the_page_opened_early(cx: &mut TestAppCont
     assert!(!merge(cx, &Target::Folder(PathBuf::from(r"C:\home"))));
     // Marked again (another launch), then the page closes: the mark goes with it.
     cx.update(|_, cx| ws.update(cx, |ws, cx| ws.mark_early(&Target::RecycleBin, cx)));
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_recycle_for_test(window, cx)));
+    // The page has a tab of its own and nothing before it: Back closes it.
+    click_drawn(cx, "back");
     cx.run_until_parked();
     assert!(
         !merge(cx, &Target::RecycleBin),
@@ -113,9 +114,7 @@ fn recycle_bin_page_restores_and_purges(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
-    });
+    open_recycle(cx);
     let page = ws
         .update(cx, |ws, _| ws.recycle_for_test())
         .expect("page should be open");
@@ -291,14 +290,11 @@ fn reopening_the_bin_while_it_empties_keeps_it_busy(cx: &mut TestAppContext) {
     page.update(cx, |p, cx| p.answer_for_test(true, cx));
     cx.run_until_parked();
 
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.close_recycle_for_test(window, cx));
-    });
+    // Back leaves the bin for the folder it was opened over, which closes the page.
+    click_drawn(cx, "back");
     cx.run_until_parked();
     drop(page);
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
-    });
+    open_recycle(cx);
     let page = ws
         .update(cx, |ws, _| ws.recycle_for_test())
         .expect("page should be open again");
@@ -336,11 +332,9 @@ fn the_recycle_bin_stays_open_when_its_tabs_drive_is_removed(cx: &mut TestAppCon
     let (ws, cx) = setup_workspace(cx, fs, r"E:\photos");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"E:\photos"));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
-    });
+    open_recycle(cx);
     cx.run_until_parked();
-    let shown = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let shown = shown_page;
     let bin = shown(cx);
     assert!(bin.is_some(), "the Recycle Bin shows");
 
@@ -371,19 +365,14 @@ fn the_recycle_bin_tab_keeps_nothing_of_a_removed_drive(cx: &mut TestAppContext)
         view.update(cx, |v, _| v.history.can_go_back()),
         "it has a way back"
     );
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
-    });
+    open_recycle(cx);
     cx.run_until_parked();
 
     cx.cx
         .update(|cx| crate::workspace::leave_drive_everywhere(Path::new(r"E:\"), cx));
     let home_str = home.to_string_lossy().into_owned();
     wait_until(cx, &view, "moved off the drive", loaded(&home_str));
-    assert!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()).is_some(),
-        "the Recycle Bin is still open"
-    );
+    assert!(shown_page(cx).is_some(), "the Recycle Bin is still open");
     view.update(cx, |v, _| {
         assert!(!v.history.can_go_back(), "no way back to the drive");
         assert!(!v.history.can_go_forward());
@@ -403,9 +392,7 @@ fn open_bin_page<'a>(
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(shell), r"C:\o");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
-    });
+    open_recycle(cx);
     let page = ws
         .update(cx, |ws, _| ws.recycle_for_test())
         .expect("page should be open");

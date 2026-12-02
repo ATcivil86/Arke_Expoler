@@ -275,7 +275,7 @@ fn a_recorded_key_is_stored_and_works_at_once(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
-    let page = ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let page = shown_page(cx);
     let up = cx.update(|_, cx| {
         let map = cx.key_bindings();
         map.borrow()
@@ -627,7 +627,7 @@ fn ctrl_n_opens_a_new_window_on_the_folder_and_without_one_on_a_page(cx: &mut Te
     // On a page there is no folder: the new window starts where new windows do.
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    assert!(ws.update(cx, |ws, _| ws.shown_page_for_test()).is_some());
+    assert!(shown_page(cx).is_some());
     cx.dispatch_action(crate::workspace::NewWindow);
     cx.run_until_parked();
     assert_eq!(crate::instance::take_new_windows(), [None]);

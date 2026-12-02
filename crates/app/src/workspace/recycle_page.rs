@@ -147,16 +147,6 @@ impl Workspace {
         self.pages.recycle.as_ref().map(|page| page.view.clone())
     }
 
-    #[cfg(test)]
-    pub(crate) fn open_recycle_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_recycle(false, window, cx);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn close_recycle_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_recycle(window, cx);
-    }
-
     /// Settings changes repaint the workspace, so no notify is needed.
     pub(super) fn set_recycle_pinned(pinned: bool, cx: &mut App) {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.recycle_pinned = pinned, cx));

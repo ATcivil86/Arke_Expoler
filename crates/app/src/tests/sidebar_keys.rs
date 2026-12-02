@@ -633,9 +633,7 @@ fn until_sidebar(
 #[gpui::test]
 fn tab_walks_the_stops_from_the_home_page(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     for _ in 0..6 {
         if stop(&ws, cx) == "list0" {
@@ -661,7 +659,7 @@ fn tab_walks_the_stops_from_the_home_page(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tab_walks_the_stops_from_the_recycle_bin(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
-    ws.update_in(cx, Workspace::open_recycle_for_test);
+    open_recycle(cx);
     refresh(cx);
     for _ in 0..6 {
         if stop(&ws, cx) == "list0" {

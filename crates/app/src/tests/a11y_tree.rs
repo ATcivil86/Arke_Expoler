@@ -403,7 +403,7 @@ fn a_screen_reader_can_press_and_open(cx: &mut TestAppContext) {
         gpui::AccessibleAction::Click,
     );
     assert_eq!(
-        ws.update(cx, |ws, cx| ws.all_paths_for_test(cx))[0].len(),
+        ws.update(cx, |ws, cx| all_pane_paths(ws, cx))[0].len(),
         2,
         "split by Click"
     );
@@ -1182,15 +1182,13 @@ fn the_settings_search_is_named(cx: &mut TestAppContext) {
 /// keyboard's ring is what a screen reader reads as focused as the arrow keys move it.
 #[gpui::test]
 fn home_cards_are_named_and_read_as_the_keyboard_moves(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(|st| st.favorites = Some(vec![PathBuf::from(r"C:\w")]), cx);
         });
     });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     let home = tree(cx);
     assert_eq!(unnamed(&home), Vec::<String>::new(), "Home");
     let link = |t: &Value, name: &str| nodes(t).any(|n| role(n) == "Button" && label(n) == name);
@@ -1221,9 +1219,7 @@ fn tab_from_the_first_home_card_walks_on(cx: &mut TestAppContext) {
             s.update(|st| st.favorites = Some(vec![PathBuf::from(r"C:\w")]), cx);
         });
     });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     let start = focused(&tree(cx));
     assert_eq!(start.0, "Button", "{start:?}");
     let mut went = vec![start.clone()];

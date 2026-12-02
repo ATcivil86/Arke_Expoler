@@ -105,9 +105,7 @@ fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, Arc<FakeShell>, &mut V
             );
         });
     });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     settle(cx, "the recent files", |cx| {
         ws.update(cx, |ws, cx| ws.home_recent_for_test(cx))
             .is_some_and(|r| r.len() == 2)

@@ -139,7 +139,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()),
+        shown_page(cx),
         Some(rust_i18n::t!("home.title").into_owned()),
         "it opens on Home"
     );
@@ -153,7 +153,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
         click_count: 1,
     });
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), None);
+    assert_eq!(shown_page(cx), None);
     assert!(!ws.update(cx, |ws, cx| ws.session_snapshot(cx)).tabs[0].home);
 }
 

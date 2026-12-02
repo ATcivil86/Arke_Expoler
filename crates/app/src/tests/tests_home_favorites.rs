@@ -43,9 +43,7 @@ fn home_lists_the_sidebar_favorites(cx: &mut TestAppContext) {
         st.favorite_names
             .insert(crate::place_names::key(&p("a")), "Alpha".to_owned());
     });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     assert_eq!(
         listed(&ws, cx),
@@ -77,9 +75,7 @@ fn home_favorites_reorder_by_drag(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\w"));
     change(cx, |st| st.favorites = Some(vec![p("a"), p("b"), p("c")]));
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     let card = |cx: &mut VisualTestContext, name: &str| {
         let selector: &'static str = format!("home-favorite {name}").leak();
@@ -147,9 +143,7 @@ fn home_cards_follow_the_single_click_setting(cx: &mut TestAppContext) {
             .is_some()
     };
     let open_home = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.update_in(cx, |ws, window, cx| {
-            ws.open_home_for_test(false, window, cx);
-        });
+        open_home(cx, false);
         refresh(cx);
         assert!(home_open(ws, cx), "Home is open");
     };
@@ -198,9 +192,7 @@ fn home_follows_hidden_favorites(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\w"));
     change(cx, |st| st.favorites = Some(vec![p("a")]));
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     let card_drawn = |cx: &mut VisualTestContext| cx.debug_bounds("home-favorite a").is_some();
     assert!(card_drawn(cx), "the card is shown");
@@ -233,9 +225,7 @@ fn home_cards_reorder_like_the_tiles(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\w"));
     change(cx, |st| st.favorites = Some(vec![p("a"), p("b")]));
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     let a = cx.debug_bounds("home-favorite a").expect("card a");
     let b = cx.debug_bounds("home-favorite b").expect("card b");

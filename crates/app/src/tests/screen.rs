@@ -238,10 +238,7 @@ fn the_screen_reads_and_presses_the_window(cx: &mut gpui::TestAppContext) {
     assert!(!list.label().is_empty(), "the list is named");
 
     click(cx, "Split into two panes");
-    assert_eq!(
-        ws.update(cx, |ws, cx| ws.all_paths_for_test(cx))[0].len(),
-        2
-    );
+    assert_eq!(ws.update(cx, |ws, cx| all_pane_paths(ws, cx))[0].len(), 2);
 
     expand(cx, "View options");
     assert_eq!(
