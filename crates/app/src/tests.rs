@@ -1901,16 +1901,12 @@ fn tab_paths(ws: &Workspace, cx: &App) -> Vec<Option<PathBuf>> {
 }
 
 /// A fake bin with `names` (deleted from `C:\o`, newest first in the list), and the open
-/// Recycle Bin page once they are listed.
+/// Recycle Bin page once they are listed, read by a screen reader.
 fn open_recycle_page<'a>(
     cx: &'a mut TestAppContext,
     shell: &Arc<FakeShell>,
     names: &[&str],
-) -> (
-    Entity<Workspace>,
-    Entity<crate::recycle_bin::RecycleBin>,
-    &'a mut VisualTestContext,
-) {
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     *shell.recycled.lock() = names
@@ -1928,29 +1924,30 @@ fn open_recycle_page<'a>(
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(shell), r"C:\o");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
+    recycle_bin::read_bin(cx);
     cx.update(|window, cx| {
         ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
     });
-    let page = ws
-        .update(cx, |ws, _| ws.recycle_for_test())
-        .expect("page should be open");
-    let want: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
-    wait_page(cx, &page, "items not listed", |p, _| {
-        p.items_for_test() == want
+    assert!(
+        ws.update(cx, |ws, _| ws.recycle_for_test()).is_some(),
+        "page should be open"
+    );
+    wait_screen(cx, "items not listed", |cx| {
+        recycle_bin::bin_rows(cx) == names
     });
-    (ws, page, cx)
+    (ws, cx)
 }
 
-fn wait_page(
+/// Waits until `done` holds for what the window shows.
+fn wait_screen(
     cx: &mut VisualTestContext,
-    page: &Entity<crate::recycle_bin::RecycleBin>,
     what: &str,
-    pred: impl Fn(&crate::recycle_bin::RecycleBin, &App) -> bool,
+    done: impl Fn(&mut VisualTestContext) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         cx.run_until_parked();
-        if page.update(cx, |p, cx| pred(p, cx)) {
+        if done(cx) {
             return;
         }
         assert!(Instant::now() < deadline, "timed out waiting for: {what}");

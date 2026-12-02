@@ -2,6 +2,8 @@
 //! Bin's filter and Home's search (#559), a page of the tests' own, and what the tab and the path
 //! bar say while search results show (#562).
 
+use super::recycle_bin::{bin_count, bin_focused, bin_rows, bin_selected, bin_status, read_bin};
+use super::screen::Screen;
 use super::*;
 use crate::explorer::scope::Scope;
 use crate::page_filter::{FilterItems, FilterPage, FilterTarget, ItemFilter, SearchBox};
@@ -15,6 +17,25 @@ fn recycled(name: &str, from: &str, secs: u64) -> crate::shell::RecycledItem {
         size: 1,
         is_dir: false,
     }
+}
+
+/// What a screen reader names the field with the keyboard: a search box is named by its
+/// placeholder.
+fn focused_box(cx: &mut VisualTestContext) -> String {
+    let screen = Screen::read(cx);
+    let focused = screen.focused().expect("something has the keyboard");
+    assert_eq!(focused.role(), "TextInput", "{}", focused.label());
+    focused.label().to_owned()
+}
+
+/// The Recycle Bin's status line for one selected item of 1 byte (as the tests' items are).
+fn one_selected() -> String {
+    t!(
+        "recycle.selected",
+        count = arke_core::format::format_count(1),
+        size = arke_core::format::format_size(1)
+    )
+    .into_owned()
 }
 
 /// The page's search box has the keyboard.
@@ -41,15 +62,15 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
+    read_bin(cx);
     ws.update_in(cx, crate::workspace::Workspace::open_recycle_for_test);
-    let page = ws
-        .update(cx, |ws, _| ws.recycle_for_test())
-        .expect("page should be open");
+    assert!(
+        ws.update(cx, |ws, _| ws.recycle_for_test()).is_some(),
+        "page should be open"
+    );
     let all = ["report.docx", "photo.jpg", "notes.txt"];
-    wait_page(cx, &page, "items not listed", |p, _| {
-        p.items_for_test() == all
-    });
-    let shown = |cx: &mut VisualTestContext| page.update(cx, |p, _| p.shown_for_test());
+    wait_screen(cx, "items not listed", |cx| bin_rows(cx) == all);
+    let shown = bin_rows;
     let bin = Some(t!("recycle.title").into_owned());
 
     cx.simulate_keystrokes("ctrl-f");
@@ -61,11 +82,7 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     );
     assert!(in_page_box(&ws, cx), "Ctrl+F is in the bin's own box");
     assert!(!cx.update(|window, cx| view.read(cx).filter_focused_for_test(window, cx)));
-    let search = ws.update(cx, |ws, cx| ws.page_search_for_test(cx)).unwrap();
-    assert_eq!(
-        search.update(cx, |b, cx| b.placeholder_for_test(cx)),
-        t!("recycle.search_placeholder")
-    );
+    assert_eq!(focused_box(cx), t!("recycle.search_placeholder"));
 
     // By name, fuzzily as in a folder.
     cx.simulate_input("rpt");
@@ -80,16 +97,20 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     assert_eq!(shown(cx), ["notes.txt"]);
 
     // Down: the list, with the first match picked; Ctrl+A there picks only what shows.
+    // The status counts every item selected, shown or not.
     cx.simulate_keystrokes("down");
     cx.run_until_parked();
-    assert!(cx.update(|window, cx| page.read(cx).list_focused_for_test(window)));
-    assert_eq!(page.update(cx, |p, _| p.selected_for_test()), ["notes.txt"]);
+    assert!(bin_focused(cx));
+    assert_eq!(bin_selected(cx), ["notes.txt"]);
+    assert_eq!(bin_status(cx), one_selected());
     cx.simulate_keystrokes("ctrl-a");
-    assert_eq!(page.update(cx, |p, _| p.selected_for_test()), ["notes.txt"]);
+    assert_eq!(bin_selected(cx), ["notes.txt"]);
+    assert_eq!(bin_status(cx), one_selected());
 
     // Esc on the list: the selection first, then the filter, then (once more) the page.
     cx.simulate_keystrokes("escape");
-    assert!(page.update(cx, |p, _| p.selected_for_test()).is_empty());
+    assert!(bin_selected(cx).is_empty());
+    assert_ne!(bin_status(cx), one_selected());
     assert_eq!(shown(cx), ["notes.txt"]);
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -103,13 +124,16 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert_eq!(shown(cx), all);
-    assert!(cx.update(|window, cx| page.read(cx).list_focused_for_test(window)));
+    assert!(bin_focused(cx));
 
-    // A selection the filter hides is dropped, so Delete can't reach an item that isn't shown.
-    page.update(cx, |p, _| p.select_for_test(&["report.docx", "photo.jpg"]));
+    // A selection the filter hides is dropped, so Delete can't reach an item that isn't shown:
+    // the status counts only the one shown.
+    cx.simulate_keystrokes("ctrl-a");
+    assert_eq!(bin_selected(cx), all);
     cx.simulate_keystrokes("ctrl-f");
     cx.simulate_input("photo");
-    assert_eq!(page.update(cx, |p, _| p.selected_for_test()), ["photo.jpg"]);
+    assert_eq!(bin_selected(cx), ["photo.jpg"]);
+    assert_eq!(bin_status(cx), one_selected());
 }
 
 /// A bin longer than a folder filters at once matches in the background, as a folder does, and
@@ -126,20 +150,17 @@ fn a_long_recycle_bin_filters_in_the_background(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
+    read_bin(cx);
     ws.update_in(cx, crate::workspace::Workspace::open_recycle_for_test);
-    let page = ws.update(cx, |ws, _| ws.recycle_for_test()).unwrap();
-    wait_page(cx, &page, "items not listed", |p, _| {
-        p.items_for_test().len() == count
-    });
+    assert!(ws.update(cx, |ws, _| ws.recycle_for_test()).is_some());
+    wait_screen(cx, "items not listed", |cx| bin_count(cx) == count as u64);
     cx.simulate_keystrokes("ctrl-f");
     cx.simulate_input("item_03999");
-    wait_page(cx, &page, "background filter", |p, _| {
-        p.shown_for_test() == ["item_03999"]
+    wait_screen(cx, "background filter", |cx| {
+        bin_count(cx) == 1 && bin_rows(cx) == ["item_03999"]
     });
     cx.simulate_keystrokes("escape");
-    wait_page(cx, &page, "filter cleared", |p, _| {
-        p.shown_for_test().len() == count
-    });
+    wait_screen(cx, "filter cleared", |cx| bin_count(cx) == count as u64);
 }
 
 /// #559: Home's search box names this PC, as Home lists places from all over it. Ctrl+F there
@@ -152,6 +173,7 @@ fn ctrl_f_on_home_searches_this_pc(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\t"));
+    read_bin(cx);
     let home = Some(t!("home.title").into_owned());
 
     for new_tab in [false, true] {
@@ -165,11 +187,7 @@ fn ctrl_f_on_home_searches_this_pc(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), home);
         assert!(in_page_box(&ws, cx), "Ctrl+F is in Home's box");
-        let search = ws.update(cx, |ws, cx| ws.page_search_for_test(cx)).unwrap();
-        assert_eq!(
-            search.update(cx, |b, cx| b.placeholder_for_test(cx)),
-            t!("filter.computer_placeholder")
-        );
+        assert_eq!(focused_box(cx), t!("filter.computer_placeholder"));
 
         cx.simulate_input("a");
         cx.run_until_parked();
@@ -392,10 +410,12 @@ impl FilterItems for FakePage {
 impl gpui::Render for FakePage {
     fn render(
         &mut self,
-        _: &mut gpui::Window,
+        window: &mut gpui::Window,
         _: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};
+        // As the app's root view does, so a screen reader reads the box.
+        crate::a11y::sync(window);
         gpui::div()
             .track_focus(&self.focus)
             .size_full()
@@ -429,12 +449,13 @@ fn a_page_of_its_own_plugs_into_the_search_box(cx: &mut TestAppContext) {
     let (page, cx) = fake_page_window(cx, items);
     let names = |cx: &mut VisualTestContext| page.update(cx, |p, _| p.shown_names());
     let search = page.update(cx, |p, _| p.search_box()).unwrap();
+    super::screen::connect(cx);
     page.update_in(cx, |p, window, cx| {
         p.search.update(cx, |b, cx| b.focus(window, cx));
     });
     cx.run_until_parked();
     assert_eq!(
-        search.update(cx, |b, cx| b.placeholder_for_test(cx)),
+        focused_box(cx),
         "Search the fakes",
         "the box says what the page answers"
     );

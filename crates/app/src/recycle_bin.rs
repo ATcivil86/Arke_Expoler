@@ -792,107 +792,6 @@ impl RecycleBin {
         })
         .detach();
     }
-
-    #[cfg(test)]
-    pub(crate) fn items_for_test(&self) -> Vec<String> {
-        self.items.iter().map(|item| item.name.clone()).collect()
-    }
-
-    /// Tests: the names in the rows shown (the filter's, or every item).
-    #[cfg(test)]
-    pub(crate) fn shown_for_test(&self) -> Vec<String> {
-        self.shown_items()
-            .map(|ix| self.items[ix].name.clone())
-            .collect()
-    }
-
-    /// Tests: the names selected, in list order.
-    #[cfg(test)]
-    pub(crate) fn selected_for_test(&self) -> Vec<String> {
-        self.selected
-            .iter()
-            .map(|&ix| self.items[ix].name.clone())
-            .collect()
-    }
-
-    /// Tests: whether the list has the keyboard.
-    #[cfg(test)]
-    pub(crate) fn list_focused_for_test(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn select_for_test(&mut self, names: &[&str]) {
-        self.selected = self
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| names.contains(&item.name.as_str()))
-            .map(|(ix, _)| ix)
-            .collect();
-    }
-
-    /// Tests: press a command bar button (restore, delete permanently, restore all, empty); returns
-    /// whether a confirmation opened.
-    #[cfg(test)]
-    pub(crate) fn press_for_test(&mut self, job: Job, all: bool, cx: &mut Context<Self>) -> bool {
-        match (job, all) {
-            (Job::Restore, false) => self.restore_chosen(cx),
-            (Job::Purge, false) => self.ask_purge_chosen(cx),
-            (job, true) => self.ask(job, self.items.clone(), true, cx),
-        }
-        self.ask.is_some()
-    }
-
-    /// Tests: the error toast's text, the command bar status, and whether a permanent delete runs.
-    #[cfg(test)]
-    pub(crate) fn failure_for_test(&self) -> Option<String> {
-        self.failure.as_ref().map(ToString::to_string)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn status_for_test(&self, cx: &App) -> String {
-        self.status(cx).to_string()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn purging_for_test(cx: &App) -> bool {
-        Self::progress(cx).is_some()
-    }
-
-    /// Tests: whether a listing runs, the page shows "Loading", the error shown in place of the
-    /// list, and whether Restore all and Empty are offered.
-    #[cfg(test)]
-    pub(crate) fn listing_for_test(&self) -> bool {
-        self.listing.is_some()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn loading_for_test(&self) -> bool {
-        self.shows_loading()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn error_for_test(&self) -> Option<String> {
-        self.error
-            .as_ref()
-            .filter(|_| self.items.is_empty())
-            .map(ToString::to_string)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn whole_bin_for_test(&self, cx: &App) -> bool {
-        self.whole_bin_offered(cx)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn answer_for_test(&mut self, yes: bool, cx: &mut Context<Self>) {
-        if yes {
-            self.confirm(cx);
-        } else {
-            self.ask = None;
-        }
-    }
 }
 
 impl Render for RecycleBin {
@@ -928,6 +827,7 @@ impl Render for RecycleBin {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
+                .debug_selector(|| "recycle-list".to_owned())
                 .child(list)
                 .child(crate::scrollbar::scrollbar(
                     self.scroll.0.borrow().base_handle.clone(),
@@ -1057,6 +957,13 @@ impl RecycleBin {
             .border_color(theme::line())
             .child(
                 div()
+                    .id("recycle-status")
+                    // What is running, what just finished or failed, and the count: a screen
+                    // reader user needs it as much as a sighted one.
+                    .a11y_text({
+                        let status = status.clone();
+                        move || status.to_string()
+                    })
                     .flex_1()
                     .min_w_0()
                     .px(theme::s_8())
@@ -1568,6 +1475,12 @@ fn message(icon: Icon, title: SharedString, hint: Option<SharedString>) -> AnyEl
         )
         .child(
             div()
+                .id("recycle-message")
+                // Read in place of the list, which has no rows to read.
+                .a11y_text({
+                    let title = title.clone();
+                    move || title.to_string()
+                })
                 .text_size(theme::fs_15())
                 .text_color(theme::text_muted())
                 .child(title),
