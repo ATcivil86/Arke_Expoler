@@ -27,8 +27,7 @@ fn accent_hex_field_applies_complete_codes(cx: &mut TestAppContext) {
     set(cx, Accent::Color(0x8e_4ec6));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    let input = ws
-        .update(cx, |ws, _| ws.accent_input_for_test())
+    let input = read_settings(&ws, cx, |p, _| p.accent_input_for_test())
         .expect("settings page should have a hex field");
     assert_eq!(input.update(cx, |i, _| i.text().to_string()), "#8E4EC6");
     cx.update(|window, cx| {
@@ -104,7 +103,7 @@ fn settings_export_import_and_undo(cx: &mut TestAppContext) {
         });
     };
     let note = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.update(cx, |ws, _| ws.backup_note_for_test())
+        read_settings(ws, cx, |p, _| p.backup_note_for_test()).flatten()
     };
     let wait_note = |ws: &Entity<Workspace>,
                      cx: &mut VisualTestContext,
@@ -154,8 +153,8 @@ fn settings_export_import_and_undo(cx: &mut TestAppContext) {
 
     // Change, then import: back to the exported state.
     set_density(cx, Density::Comfortable);
-    ws.update(cx, |ws, cx| {
-        ws.import_settings_for_test(exported[0].clone(), cx);
+    update_settings(&ws, cx, |p, _, cx| {
+        p.import_settings_for_test(exported[0].clone(), cx);
     });
     wait_note(&ws, cx, "import", &|n| {
         n.starts_with(imported_prefix.as_str())
@@ -163,14 +162,14 @@ fn settings_export_import_and_undo(cx: &mut TestAppContext) {
     assert_eq!(density(cx), Density::Compact);
 
     // Undo restores the pre-import state.
-    ws.update(cx, Workspace::undo_import_for_test);
+    update_settings(&ws, cx, |p, _, cx| p.undo_import_for_test(cx));
     cx.run_until_parked();
     assert_eq!(density(cx), Density::Comfortable);
 
     // Other JSON isn't applied.
     let other = sandbox.join("package.json");
     std::fs::write(&other, br#"{"name": "x"}"#).unwrap();
-    ws.update(cx, |ws, cx| ws.import_settings_for_test(other, cx));
+    update_settings(&ws, cx, |p, _, cx| p.import_settings_for_test(other, cx));
     wait_note(&ws, cx, "rejected", &|n| {
         n.contains(&*t!("backup.not_arke"))
     });
@@ -228,7 +227,7 @@ fn the_wheel_over_dimmed_settings_scrolls_the_page(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!settings(cx).global_search, "off by default");
     let page = |cx: &mut VisualTestContext| {
-        ws.update(cx, |ws, _| ws.settings_scroll_for_test())
+        read_settings(&ws, cx, |p, _| p.scroll_for_test())
             .expect("settings should be open")
             .0
     };
@@ -347,8 +346,8 @@ fn the_report_card_copies_the_support_address(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         ws.settings_category_for_test(&t!("settings.about"), cx);
-        ws.expand_settings_card_for_test("report", cx);
     });
+    update_settings(&ws, cx, |p, _, cx| p.expand_card_for_test("report", cx));
     cx.run_until_parked();
     let copy = cx
         .debug_bounds("report-email-copy")
@@ -375,15 +374,14 @@ fn the_wheel_over_the_report_scrolls_the_report_first(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         ws.settings_category_for_test(&t!("settings.about"), cx);
-        ws.expand_settings_card_for_test("report", cx);
     });
+    update_settings(&ws, cx, |p, _, cx| p.expand_card_for_test("report", cx));
     cx.run_until_parked();
     let report: Vec<String> = (0..200).map(|i| format!("- line {i}")).collect();
     cx.update(|_, cx| Workspace::set_report_text_for_test(report.join("\n"), cx));
     cx.run_until_parked();
     let offsets = |cx: &mut VisualTestContext| {
-        ws.update(cx, |ws, _| ws.settings_scroll_for_test())
-            .expect("settings should be open")
+        read_settings(&ws, cx, |p, _| p.scroll_for_test()).expect("settings should be open")
     };
     let preview = |cx: &mut VisualTestContext| {
         cx.debug_bounds("report-preview")
@@ -498,10 +496,12 @@ fn uninstall_asks_before_removing(cx: &mut TestAppContext) {
         cx.debug_bounds("about-source").is_some() && cx.debug_bounds("about-licenses").is_some(),
         "the license line links to the source code and the license texts"
     );
-    ws.update_in(cx, Workspace::open_uninstall_for_test);
+    update_settings(&ws, cx, |p, window, cx| {
+        p.open_uninstall_for_test(window, cx)
+    });
     cx.run_until_parked();
     assert_eq!(
-        ws.read_with(cx, |ws, _| ws.uninstall_ask_for_test()),
+        read_settings(&ws, cx, |p, _| p.uninstall_ask_for_test()).flatten(),
         Some(false)
     );
     assert!(cx.debug_bounds("uninstall-confirm").is_some());
@@ -511,12 +511,15 @@ fn uninstall_asks_before_removing(cx: &mut TestAppContext) {
     cx.simulate_click(keep.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(
-        ws.read_with(cx, |ws, _| ws.uninstall_ask_for_test()),
+        read_settings(&ws, cx, |p, _| p.uninstall_ask_for_test()).flatten(),
         Some(true)
     );
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert_eq!(ws.read_with(cx, |ws, _| ws.uninstall_ask_for_test()), None);
+    assert_eq!(
+        read_settings(&ws, cx, |p, _| p.uninstall_ask_for_test()).flatten(),
+        None
+    );
     assert!(
         cx.debug_bounds("uninstall-open").is_some(),
         "Esc closes the dialog, not the settings page"

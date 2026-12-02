@@ -7,8 +7,7 @@
 use gpui::{App, ClickEvent, Context, FocusHandle, KeyBinding, Window, actions, div, prelude::*};
 use rust_i18n::t;
 
-use super::Workspace;
-use super::settings_panel::card;
+use super::settings_panel::{SettingsPanel, card};
 use crate::assets::Icon;
 use crate::components::{Button, ButtonVariant, Dialog, DialogButtons, DialogWidth, error_line};
 use crate::motion::Leaving;
@@ -35,7 +34,7 @@ pub(super) struct UninstallAsk {
 }
 
 /// Settings > About row.
-pub(super) fn uninstall_card(cx: &mut Context<Workspace>) -> gpui::AnyElement {
+pub(super) fn uninstall_card(cx: &mut Context<SettingsPanel>) -> gpui::AnyElement {
     card(
         Icon::Trash,
         t!("uninstall.title"),
@@ -51,16 +50,13 @@ pub(super) fn uninstall_card(cx: &mut Context<Workspace>) -> gpui::AnyElement {
     )
 }
 
-impl Workspace {
+impl SettingsPanel {
     /// Opens the confirmation and asks Windows in the background whether the search service is
     /// installed.
     pub(super) fn ask_uninstall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = &mut self.pages.settings else {
-            return;
-        };
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        page.uninstall = Some(UninstallAsk {
+        self.uninstall = Some(UninstallAsk {
             keep_settings: false,
             service: None,
             error: None,
@@ -73,12 +69,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             if let Ok(installed) = rx.recv_async().await {
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(ask) = this
-                        .pages
-                        .settings
-                        .as_mut()
-                        .and_then(|p| p.uninstall.as_mut())
-                    {
+                    if let Some(ask) = this.uninstall.as_mut() {
                         ask.service = Some(installed);
                         cx.notify();
                     }
@@ -96,22 +87,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(page) = &mut self.pages.settings
-            && let Some(ask) = page.uninstall.take()
-        {
-            window.focus(&page.focus, cx);
+        if let Some(ask) = self.uninstall.take() {
+            window.focus(&self.focus, cx);
             Leaving::start_in(self, ask, uninstall_ghost, cx);
             cx.notify();
         }
     }
 
     fn toggle_keep_settings(&mut self, cx: &mut Context<Self>) {
-        if let Some(ask) = self
-            .pages
-            .settings
-            .as_mut()
-            .and_then(|p| p.uninstall.as_mut())
-        {
+        if let Some(ask) = self.uninstall.as_mut() {
             ask.keep_settings = !ask.keep_settings;
             cx.notify();
         }
@@ -119,12 +103,7 @@ impl Workspace {
 
     /// "Remove Arke": hands over to `arke --uninstall` and quits.
     fn confirm_uninstall(&mut self, cx: &mut Context<Self>) {
-        let Some(ask) = self
-            .pages
-            .settings
-            .as_mut()
-            .and_then(|p| p.uninstall.as_mut())
-        else {
+        let Some(ask) = self.uninstall.as_mut() else {
             return;
         };
         match uninstall::start_from_app(ask.keep_settings) {
@@ -149,11 +128,7 @@ impl Workspace {
     /// Whether the confirmation is open, and with "Keep my settings" ticked (tests).
     #[cfg(test)]
     pub(crate) fn uninstall_ask_for_test(&self) -> Option<bool> {
-        self.pages
-            .settings
-            .as_ref()
-            .and_then(|p| p.uninstall.as_ref())
-            .map(|a| a.keep_settings)
+        self.uninstall.as_ref().map(|a| a.keep_settings)
     }
 
     /// The confirmation over the settings page (or one cancelled, fading out), or `None` when
@@ -162,8 +137,7 @@ impl Workspace {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let page = self.pages.settings.as_ref()?;
-        let (ask, leaving) = match (&page.uninstall, &page.uninstall_closing) {
+        let (ask, leaving) = match (&self.uninstall, &self.uninstall_closing) {
             (Some(ask), _) => (ask, None),
             (None, Some(ghost)) => (&ghost.value, Some(ghost.id("uninstall-leave"))),
             (None, None) => return None,
@@ -225,9 +199,9 @@ impl Workspace {
                     t!("uninstall.keep"),
                     keep,
                     {
-                        let workspace = cx.entity().downgrade();
+                        let panel = cx.entity().downgrade();
                         move |cx| {
-                            let _ = workspace.update(cx, Self::toggle_keep_settings);
+                            let _ = panel.update(cx, Self::toggle_keep_settings);
                         }
                     },
                 ))
@@ -262,9 +236,6 @@ impl Workspace {
 }
 
 /// Where the cancelled confirmation fades out: on the settings page, while it is open.
-fn uninstall_ghost(ws: &mut Workspace) -> Option<&mut Option<Leaving<UninstallAsk>>> {
-    ws.pages
-        .settings
-        .as_mut()
-        .map(|page| &mut page.uninstall_closing)
+fn uninstall_ghost(panel: &mut SettingsPanel) -> Option<&mut Option<Leaving<UninstallAsk>>> {
+    Some(&mut panel.uninstall_closing)
 }

@@ -14,12 +14,12 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::Workspace;
+use super::settings_panel::{Browse, SettingsEvent, SettingsPanel};
 use crate::assets::Icon;
 use crate::menu_order::{self, Slot};
 use crate::reorder::Reorder;
 use crate::settings::{Settings, SettingsStore};
-use crate::text_input::{InputEvent, TextInput};
+use crate::text_input::TextInput;
 use crate::theme::{self, UiFont as _};
 
 /// Element ids for the remove buttons (caps the custom apps).
@@ -502,7 +502,7 @@ pub(super) fn menu_section(
     s: &Settings,
     app_input: &Entity<TextInput>,
     window: &Window,
-    cx: &mut Context<Workspace>,
+    cx: &mut Context<SettingsPanel>,
 ) -> Vec<AnyElement> {
     // Before the rows: a drag that ended puts its row back.
     REORDER.with(|r| r.frame(cx.has_active_drag()));
@@ -641,7 +641,7 @@ fn open_with_card(
     s: &Settings,
     input: &Entity<TextInput>,
     window: &Window,
-    cx: &mut Context<Workspace>,
+    cx: &mut Context<SettingsPanel>,
 ) -> AnyElement {
     let mut rows: Vec<AnyElement> = Vec::new();
     for (ix, exe) in s.open_with_extra.iter().enumerate().take(EXTRA_IDS.len()) {
@@ -688,8 +688,8 @@ fn open_with_card(
                 beside_field(div()).child(super::settings_panel::text_button(
                     "openwith-browse",
                     t!("settings.browse"),
-                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.browse(super::settings_panel::Browse::OpenWithProgram, window, cx);
+                    cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.emit(SettingsEvent::Browse(Browse::OpenWithProgram));
                     }),
                 )),
             )
@@ -728,42 +728,6 @@ fn app_row(name: String, path: Option<String>, control: AnyElement) -> AnyElemen
             d.child(crate::a11y::end_label_scope())
         })
         .into_any_element()
-}
-
-impl Workspace {
-    /// New app path field. Enter adds it (quotes from Explorer's "Copy as path" are stripped), Esc cancels.
-    pub(super) fn on_app_input(
-        &mut self,
-        input: &Entity<TextInput>,
-        event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if *event == InputEvent::Changed {
-            return;
-        }
-        if *event == InputEvent::Confirm {
-            let text = input.read(cx).committed_text();
-            let text = text.trim().trim_matches('"').trim().to_string();
-            if !text.is_empty() {
-                let exe = std::path::PathBuf::from(text);
-                input.update(cx, |input, cx| input.set_text("", cx));
-                SettingsStore::global(cx).update(cx, |store, cx| {
-                    store.update(
-                        |st| {
-                            if !st.open_with_extra.contains(&exe) {
-                                st.open_with_extra.push(exe);
-                            }
-                        },
-                        cx,
-                    );
-                });
-            }
-        }
-        if let Some(page) = &self.pages.settings {
-            window.focus(&page.focus, cx);
-        }
-    }
 }
 
 /// One label of the real menu, as it reads there (the archive's name is an example one).

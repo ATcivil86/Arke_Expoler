@@ -216,9 +216,7 @@ fn ctrl_f_elsewhere_is_unchanged(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-f");
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), settings);
-    let input = ws
-        .update(cx, |ws, _| ws.settings_search_for_test())
-        .unwrap();
+    let input = read_settings(&ws, cx, |p, _| p.search_for_test()).unwrap();
     assert!(cx.update(|window, cx| gpui::Focusable::focus_handle(&input, cx).is_focused(window)));
 }
 

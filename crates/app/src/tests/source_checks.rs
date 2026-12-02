@@ -349,20 +349,20 @@ const STAYS_LOCAL: &[&str] = &[
     // Settings sections and rows built from the components (Card, Switch, Button and the
     // dropdown); `card` and `wrapping_card` are a settings row, not the Card component.
     "workspace/report_page.rs report_card",
-    "workspace/settings_panel.rs single_click_card",
-    "workspace/settings_panel.rs tabs_card",
-    "workspace/settings_panel.rs preview_card",
-    "workspace/settings_panel.rs card",
-    "workspace/settings_panel.rs wrapping_card",
-    "workspace/settings_panel.rs font_card",
-    "workspace/settings_panel.rs folder_views_card",
-    "workspace/settings_panel.rs search_history_card",
+    "workspace/settings_panel/files.rs single_click_card",
+    "workspace/settings_panel/appearance.rs tabs_card",
+    "workspace/settings_panel/files.rs preview_card",
+    "workspace/settings_panel/rows.rs card",
+    "workspace/settings_panel/rows.rs wrapping_card",
+    "workspace/settings_panel/appearance.rs font_card",
+    "workspace/settings_panel/sorting.rs folder_views_card",
+    "workspace/settings_panel/search_page.rs search_history_card",
     "workspace/update_page.rs update_card",
     // Columns as toggled chips filled with the accent: no component has that look.
-    "workspace/settings_panel.rs column_toggles",
+    "workspace/settings_panel/sorting.rs column_toggles",
     // Shorthands for `switch_with`, which draws the Switch component.
-    "workspace/settings_panel.rs switch",
-    "workspace/settings_panel.rs flyout_switch",
+    "workspace/settings_panel/rows.rs switch",
+    "workspace/settings_panel/rows.rs flyout_switch",
     // The dragged tab beside the pointer: a drag preview, not a control.
     "workspace/tabghost.rs ghost_chip",
     // As tall as the tab strip and narrower than any IconButton (24 by 32).

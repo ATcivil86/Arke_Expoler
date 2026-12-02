@@ -2185,6 +2185,32 @@ fn read_locale_keys(
     }
 }
 
+/// Reads the Settings page's own state (it is a view of its own); `None` while it is closed.
+fn read_settings<R>(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    f: impl FnOnce(&crate::workspace::SettingsPanel, &App) -> R,
+) -> Option<R> {
+    let panel = ws.read_with(cx, |ws, _| ws.settings_panel_for_test())?;
+    Some(panel.read_with(cx, f))
+}
+
+/// Acts on the Settings page, which must be open.
+fn update_settings<R>(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    f: impl FnOnce(
+        &mut crate::workspace::SettingsPanel,
+        &mut gpui::Window,
+        &mut gpui::Context<crate::workspace::SettingsPanel>,
+    ) -> R,
+) -> R {
+    let panel = ws
+        .read_with(cx, |ws, _| ws.settings_panel_for_test())
+        .expect("Settings should be open");
+    panel.update_in(cx, f)
+}
+
 fn settings(cx: &mut VisualTestContext) -> crate::settings::Settings {
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx)

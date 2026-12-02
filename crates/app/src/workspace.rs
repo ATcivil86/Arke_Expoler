@@ -32,7 +32,6 @@ use crate::shell::WindowRef;
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme::{self, UiFont as _};
 
-mod backup;
 mod dialogs;
 mod home_page;
 pub(crate) mod menuprefs;
@@ -47,7 +46,6 @@ mod saved;
 mod session_save;
 mod settings_panel;
 mod shelf_view;
-mod shortcuts;
 mod sidebar;
 pub(crate) mod sidebar_keys;
 mod tabdrag;
@@ -60,7 +58,9 @@ mod uninstall_page;
 pub(crate) mod update_page;
 mod welcome;
 pub(crate) mod whats_new_page;
-use settings_panel::CloseSettings;
+// Tests read the Settings page's own state.
+#[cfg(test)]
+pub(crate) use settings_panel::SettingsPanel;
 pub(crate) use settings_panel::{OpenSettings, flyout_switch};
 pub(crate) use sidebar::{
     DraggedPin, leave_drive_everywhere, reload_places_everywhere, reload_remote_everywhere,
@@ -446,7 +446,8 @@ pub(crate) struct Workspace {
     /// A tab was just split: the new right pane (its view) slides in from the right as it fades in.
     split_cue: (Option<gpui::EntityId>, crate::motion::Cue),
     /// The window a settings dropdown's list was drawn in last frame, drawn again after this one.
-    dropdown_window: Option<gpui::AnyWindowHandle>,
+    /// The Settings page sets it as it draws; it stays here so the list goes once the page does.
+    dropdown_window: Rc<std::cell::Cell<Option<gpui::AnyWindowHandle>>>,
     /// The dividers being dragged: the sidebar's edge and the one between the panes (the line
     /// above the sidebar's tabs is the sidebar's own).
     pub(crate) dividers: Dividers,
@@ -720,7 +721,6 @@ impl Workspace {
         let store = SettingsStore::global(cx);
         let settings = cx.observe_in(&store, window, |this: &mut Self, store, window, cx| {
             this.sync_look(window, cx);
-            this.sync_accent_input(window, cx);
             this.start_from_settings(&store, window, cx);
             this.sync_nav_buttons(cx);
             cx.notify();
@@ -746,7 +746,7 @@ impl Workspace {
             sidebar,
             menu: None,
             split_cue: (None, crate::motion::Cue::default()),
-            dropdown_window: None,
+            dropdown_window: Rc::default(),
             tab_flash: None,
             opener_run: None,
             palette: PaletteOverlay::default(),
@@ -3178,8 +3178,14 @@ impl Render for Workspace {
         self.drop_stale_menu();
         note_menu_open(window, self.menu.is_some());
         let sidebar_menu = self.render_sidebar_menu(window, cx);
-        // Opened and redrawn after this frame, with the list the settings page draws in it.
-        self.sync_dropdown_popup(window, cx);
+        // The settings dropdown's list shown last frame draws again after this one: with the rows
+        // the page draws now, or not at all once its dropdown (or the page) closed, and its window
+        // goes.
+        if let Some(popup) = self.dropdown_window.take() {
+            App::defer(cx, move |cx| {
+                let _ = popup.update(cx, |_, window, _| window.refresh());
+            });
+        }
         self.after_drag(window, cx);
         self.tab_drag.frame();
         self.sidebar.update(cx, |s, cx| {
@@ -3221,7 +3227,7 @@ impl Render for Workspace {
             .min_h_0()
             .child(left)
             // Settings and Recycle Bin pages replace the panes; the sidebar stays.
-            .child(match self.render_settings_page(window, cx) {
+            .child(match self.render_settings_page() {
                 Some(page) => page,
                 None => match self.render_recycle_page(window, cx) {
                     Some(page) => page,

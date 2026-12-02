@@ -19,8 +19,7 @@ fn search_box(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Entity<crate::text_input::TextInput> {
-    ws.update(cx, |ws, _| ws.settings_search_for_test())
-        .expect("Settings is open")
+    read_settings(ws, cx, |p, _| p.search_for_test()).expect("Settings is open")
 }
 
 fn in_box(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
@@ -52,12 +51,11 @@ fn search(ws: &Entity<Workspace>, cx: &mut VisualTestContext, query: &str) -> Ve
 }
 
 fn hits(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(usize, String)> {
-    ws.update(cx, |ws, _| ws.settings_search_hits_for_test())
+    read_settings(ws, cx, |p, _| p.search_hits_for_test()).unwrap_or_default()
 }
 
 fn target(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (usize, Option<String>) {
-    ws.update(cx, |ws, _| ws.settings_search_target_for_test())
-        .expect("Settings is open")
+    read_settings(ws, cx, |p, _| p.search_target_for_test()).expect("Settings is open")
 }
 
 /// The names of the pages, in order.
@@ -165,9 +163,7 @@ fn enter_shows_the_page_and_lights_the_setting(cx: &mut TestAppContext) {
         lit.top() >= gpui::px(0.) && lit.bottom() <= viewport.height,
         "the row is scrolled into view: {lit:?} in {viewport:?}"
     );
-    let (scrolled, _) = ws
-        .update(cx, |ws, _| ws.settings_scroll_for_test())
-        .unwrap();
+    let (scrolled, _) = read_settings(&ws, cx, |p, _| p.scroll_for_test()).unwrap();
     assert!(scrolled < gpui::px(0.), "the page scrolled down to it");
 
     // Another page from the categories: nothing is lit there.
