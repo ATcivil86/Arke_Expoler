@@ -30,7 +30,7 @@ fn thumbnail_width(view: &Entity<Explorer>, cx: &mut VisualTestContext, keys: &s
     }
 }
 
-/// Draw orders in the last frame: the check box's quad, and the highest of the quads under its
+/// Draw orders in the last frame: the check box's top quad, and the highest of the quads under its
 /// middle (the tile's highlight and everything behind the tile).
 fn box_and_under_orders(cx: &mut VisualTestContext, check: Bounds<Pixels>) -> (u32, u32) {
     let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
@@ -53,11 +53,13 @@ fn box_and_under_orders(cx: &mut VisualTestContext, check: Bounds<Pixels>) -> (u
             && b.origin.y.0 <= middle.1
             && middle.1 <= b.origin.y.0 + b.size.height.0
     };
+    // The box is several quads (its frame, its fill); the last drawn is the one seen.
     let on_top = quads
         .iter()
-        .find(|&q| is_box(q))
-        .expect("the check box is drawn")
-        .order;
+        .filter(|&q| is_box(q))
+        .map(|q| q.order)
+        .max()
+        .expect("the check box is drawn");
     let under = quads
         .iter()
         .filter(|&q| !is_box(q) && holds_middle(q) && q.bounds.size.width.0 > w + 2.)
