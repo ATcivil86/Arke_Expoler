@@ -310,8 +310,8 @@ const STAYS_LOCAL: &[&str] = &[
     "explorer/preview/video.rs player_button",
     // Quick Look's zoom readouts are pills floating over the preview (R_FULL, overlay),
     // a number that resets the zoom when clicked.
-    "explorer/preview.rs doc_zoom_chip",
-    "explorer/preview.rs zoom_chip",
+    "explorer/preview/quick_look.rs doc_zoom_chip",
+    "explorer/preview/quick_look.rs zoom_chip",
     // The search box's scope: a part of the text box, not a button beside it.
     "explorer/scope.rs render_scope_chip",
     "page_filter.rs scope_chip",
