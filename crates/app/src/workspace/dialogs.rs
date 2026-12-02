@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 
-use super::{Workspace, reopen_path_after_sign_in};
+use super::Workspace;
+use super::events::reopen_path_after_sign_in;
 use crate::archive_password::{ArchivePasswordDialog, ArchivePasswordEvent, PasswordAsk};
 use crate::explorer::Explorer;
 use crate::motion::Leaving;
