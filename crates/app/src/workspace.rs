@@ -1006,7 +1006,7 @@ impl Workspace {
                 let front = others.remove(0);
                 self.restore_session_before(&front.session, window, cx);
                 if let Some(place) = front.place {
-                    crate::move_to_place(window, place, cx);
+                    crate::window_place::move_to_place(window, place, cx);
                 }
             }
             if !others.is_empty() {
@@ -1052,7 +1052,7 @@ impl Workspace {
                 self.restore_session(&front.session, window, cx);
                 // Opened at the default place, before the settings said where it was.
                 if let Some(place) = front.place {
-                    crate::move_to_place(window, place, cx);
+                    crate::window_place::move_to_place(window, place, cx);
                 }
                 if !others.is_empty() {
                     let services = self.services.clone();
