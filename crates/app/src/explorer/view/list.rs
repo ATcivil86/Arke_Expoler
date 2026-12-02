@@ -600,7 +600,7 @@ impl Explorer {
                                         .right(theme::s_4())
                                         .child(badge)
                                 });
-                        // Checkbox in the tile's top-left
+                        // Checkbox in the tile's top-left, over the thumbnail like Explorer's
                         let check = self.display.show_checkboxes.then(|| {
                             div()
                                 .absolute()
@@ -615,8 +615,6 @@ impl Explorer {
                             })
                             .relative()
                             .group(Self::check_group(ix))
-                            .children(check)
-                            .children(badge)
                             .w(tile.w)
                             .h(tile.h)
                             .flex_none()
@@ -630,6 +628,7 @@ impl Explorer {
                             .when(cut.get(k).copied().unwrap_or(false), |d| d.opacity(0.5))
                             .child(
                                 div()
+                                    .debug_selector(move || format!("tile-visual-{ix}"))
                                     .relative()
                                     .size(tile.image)
                                     .flex_none()
@@ -647,6 +646,10 @@ impl Explorer {
                                     .children(play),
                             )
                             .child(label)
+                            // Last, so they paint over a thumbnail that reaches the corners
+                            // (#746): GPUI draws overlapping children in paint order.
+                            .children(check)
+                            .children(badge)
                             .into_any_element()
                     })
                     .collect();
