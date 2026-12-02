@@ -434,19 +434,6 @@ impl Workspace {
         self.run_sidebar_action(row.0, window, cx);
     }
 
-    /// Chooses row `ix` of the open menu.
-    #[cfg(test)]
-    pub(crate) fn pick_menu_row_for_test(
-        &mut self,
-        ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(action) = self.sidebar_menu_action_for_test(ix) {
-            self.run_sidebar_action(action, window, cx);
-        }
-    }
-
     fn pane_can(view: &gpui::Entity<crate::explorer::Explorer>, back: bool, cx: &App) -> bool {
         view.read(cx).can_go(back)
     }

@@ -383,17 +383,14 @@ fn the_tab_menu_adds_and_removes_a_favorite(cx: &mut TestAppContext) {
     let add = t!("sidebar.add_favorite").into_owned();
     let remove = t!("sidebar.remove_favorite").into_owned();
 
-    let labels = ws.update(cx, |ws, cx| ws.tab_menu_labels_for_test(0, cx));
+    let labels = side_menus::tab_menu_labels(cx, 0);
     assert!(labels.contains(&add), "{labels:?}");
     let pins: Vec<&String> = labels
         .iter()
         .filter(|l| l.to_lowercase().contains("pin"))
         .collect();
     assert_eq!(pins, [&t!("sidebar.pin_tab").into_owned()], "{labels:?}");
-    ws.update_in(cx, |ws, window, cx| {
-        ws.run_tab_menu_for_test(0, &add, window, cx);
-    });
-    cx.run_until_parked();
+    side_menus::pick(cx, &add);
     assert_eq!(
         favorites(cx),
         Some(vec![p(r"C:\a"), p(r"C:\b"), p(r"C:\w")])
@@ -401,15 +398,12 @@ fn the_tab_menu_adds_and_removes_a_favorite(cx: &mut TestAppContext) {
     // It is on the tiles now: shown with its name.
     assert!(cx.debug_bounds("tile-slot-2").is_some());
 
-    let labels = ws.update(cx, |ws, cx| ws.tab_menu_labels_for_test(0, cx));
+    let labels = side_menus::tab_menu_labels(cx, 0);
     assert!(
         labels.contains(&remove) && !labels.contains(&add),
         "{labels:?}"
     );
-    ws.update_in(cx, |ws, window, cx| {
-        ws.run_tab_menu_for_test(0, &remove, window, cx);
-    });
-    cx.run_until_parked();
+    side_menus::pick(cx, &remove);
     assert_eq!(favorites(cx), Some(vec![p(r"C:\a"), p(r"C:\b")]));
 
     // Full tiles: the list below takes it, and the menu still says it is a favorite.
@@ -417,14 +411,11 @@ fn the_tab_menu_adds_and_removes_a_favorite(cx: &mut TestAppContext) {
         .map(|n| p(&format!(r"C:\t{n}")))
         .collect();
     with_settings(cx, |s| s.favorites = Some(full.clone()));
-    ws.update_in(cx, |ws, window, cx| {
-        ws.run_tab_menu_for_test(0, &add, window, cx);
-    });
-    cx.run_until_parked();
+    side_menus::run_tab_menu(cx, 0, &add);
     assert_eq!(favorites(cx), Some(full));
     let pinned = cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.pinned.clone());
     assert_eq!(pinned, [p(r"C:\w")]);
-    let labels = ws.update(cx, |ws, cx| ws.tab_menu_labels_for_test(0, cx));
+    let labels = side_menus::tab_menu_labels(cx, 0);
     assert!(labels.contains(&remove), "{labels:?}");
 }
 

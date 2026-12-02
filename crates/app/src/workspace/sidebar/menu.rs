@@ -422,19 +422,6 @@ impl Workspace {
         self.drawn_for_test(&items, cx)
     }
 
-    /// Tests: tab `ix`'s menu as drawn (`drawn_for_test`).
-    #[cfg(test)]
-    pub(crate) fn tab_menu_drawn_for_test(&self, ix: usize, cx: &App) -> Vec<String> {
-        self.drawn_for_test(&self.tab_menu(ix, cx), cx)
-    }
-
-    /// Tests: the open menu's rows as drawn (`drawn_for_test`).
-    #[cfg(test)]
-    pub(crate) fn open_menu_drawn_for_test(&self, cx: &App) -> Option<Vec<String>> {
-        let menu = self.menu.as_ref()?;
-        Some(self.drawn_for_test(&menu.items, cx))
-    }
-
     #[cfg(test)]
     pub(in crate::workspace) fn sidebar_menu_action_for_test(
         &self,
@@ -617,6 +604,9 @@ impl Workspace {
             if line_before(&menu.items, ix) {
                 rows.push(
                     div()
+                        // A screen reader tells the groups apart by the line, as the eye does.
+                        .id(("sidebar-menu-line", ix))
+                        .role(gpui::Role::Splitter)
                         .h(px(1.))
                         .my(theme::s_4())
                         .mx(theme::s_8())
@@ -865,90 +855,5 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.run_sidebar_action(SidebarAction::OpenInNewTab(path), window, cx);
-    }
-
-    /// Labels of tab `ix`'s context menu.
-    /// Opens tab `ix`'s context menu, as a right click on the tab does.
-    pub(crate) fn open_tab_menu_for_test(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let items = self.tab_menu(ix, cx);
-        self.open_sidebar_menu(
-            gpui::point(crate::theme::scaled_px(100.), crate::theme::scaled_px(100.)),
-            items,
-            cx,
-        );
-    }
-
-    pub(crate) fn tab_menu_labels_for_test(&self, ix: usize, cx: &App) -> Vec<String> {
-        self.tab_menu(ix, cx)
-            .into_iter()
-            .map(|(label, _)| label.to_string())
-            .collect()
-    }
-
-    /// Picks the entry labeled `label` in tab `ix`'s context menu.
-    pub(crate) fn run_tab_menu_for_test(
-        &mut self,
-        ix: usize,
-        label: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((_, action)) = self
-            .tab_menu(ix, cx)
-            .into_iter()
-            .find(|(l, _)| l.as_ref() == label)
-        else {
-            panic!("no {label:?} in the tab menu");
-        };
-        self.run_sidebar_action(action, window, cx);
-    }
-
-    /// The entries of the menu a right click on a favorite (tile or list row) opens.
-    pub(crate) fn favorite_menu_labels_for_test(
-        &self,
-        path: &Path,
-        cx: &mut Context<Self>,
-    ) -> Vec<String> {
-        self.favorite_menu(path, cx)
-            .into_iter()
-            .map(|(label, _)| label.to_string())
-            .collect()
-    }
-
-    /// "Rename" picked from a favorite's menu.
-    pub(crate) fn rename_favorite_from_menu_for_test(
-        &mut self,
-        path: &Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_sidebar_action(
-            SidebarAction::RenameFavorite(path.to_path_buf()),
-            window,
-            cx,
-        );
-    }
-
-    /// "Remove from sidebar" picked from the Recycle Bin row's menu.
-    pub(crate) fn unpin_recycle_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_sidebar_action(SidebarAction::SetRecyclePinned(false), window, cx);
-    }
-
-    /// Picks the row labeled `label` in the open sidebar menu.
-    pub(crate) fn run_open_menu_for_test(
-        &mut self,
-        label: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let action = self
-            .menu
-            .as_ref()
-            .and_then(|m| m.items.iter().find(|(l, _)| l.as_ref() == label))
-            .map_or_else(
-                || panic!("no {label:?} in the open menu"),
-                |(_, action)| action.clone(),
-            );
-        self.run_sidebar_action(action, window, cx);
     }
 }

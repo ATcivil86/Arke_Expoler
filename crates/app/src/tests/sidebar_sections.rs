@@ -427,8 +427,8 @@ fn right_click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
 }
 
 /// The open sidebar menu's rows, as drawn.
-fn menu(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
-    ws.update(cx, |ws, cx| ws.open_menu_drawn_for_test(cx))
+fn menu(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
+    side_menus::drawn(cx)
 }
 
 /// A section heading's menu: Hide, a line, then the sections list and the rest of the menu of the
@@ -451,10 +451,8 @@ fn checks(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Vec<bool
     ws.update(cx, |ws, _| ws.menu_checks())
 }
 
-fn pick(ws: &Entity<Workspace>, cx: &mut VisualTestContext, label: &str) {
-    ws.update_in(cx, |ws, window, cx| {
-        ws.run_open_menu_for_test(label, window, cx);
-    });
+fn pick(_ws: &Entity<Workspace>, cx: &mut VisualTestContext, label: &str) {
+    side_menus::pick(cx, label);
     refresh(cx);
 }
 
@@ -618,10 +616,8 @@ fn the_recycle_bin_comes_back_from_the_sidebars_menu(cx: &mut TestAppContext) {
     let rows = menu(&ws, cx).expect("a menu");
     assert!(!rows.contains(&add), "it is there already: {rows:?}");
 
-    ws.update_in(
-        cx,
-        super::super::workspace::Workspace::unpin_recycle_for_test,
-    );
+    side_menus::right_click(cx, "recycle-drop");
+    pick(&ws, cx, &t!("sidebar.remove_favorite"));
     change(cx, |st| st.set_hidden(SidebarSection::Favorites, true));
     refresh(cx);
     let at = bounds(cx, "tab-list-end").center();

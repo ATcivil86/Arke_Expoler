@@ -288,8 +288,7 @@ fn the_tab_menu_opens_in_a_window_of_its_own(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\a", vec![file("a.txt", 1)]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| ws.open_tab_menu_for_test(0, cx));
-    cx.run_until_parked();
+    side_menus::open_tab_menu(cx, 0);
     let popup = ws
         .update(cx, |ws, _| ws.menu_window())
         .expect("the menu has a window");

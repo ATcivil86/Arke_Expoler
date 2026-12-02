@@ -486,9 +486,7 @@ fn the_tree_does_not_follow_until_the_menu_turns_it_on(cx: &mut TestAppContext) 
     open_space_menu(cx);
     let (ix, checked) = follow_row(&ws, cx);
     assert!(!checked, "off, so no check");
-    ws.update_in(cx, |ws, window, cx| {
-        ws.pick_menu_row_for_test(ix, window, cx);
-    });
+    side_menus::pick_row(cx, ix);
     settle(cx, "the tree opens to 2026", |cx| {
         expanded(&ws, cx, r"C:\work\reports")
     });
@@ -514,9 +512,7 @@ fn turning_following_off_from_the_menu_leaves_the_tree(cx: &mut TestAppContext) 
     open_space_menu(cx);
     let (ix, checked) = follow_row(&ws, cx);
     assert!(checked, "on, so checked");
-    ws.update_in(cx, |ws, window, cx| {
-        ws.pick_menu_row_for_test(ix, window, cx);
-    });
+    side_menus::pick_row(cx, ix);
     refresh(cx);
     assert!(!follow_setting(cx));
     assert!(expanded(&ws, cx, r"C:\work") && expanded(&ws, cx, r"C:\work\reports"));
