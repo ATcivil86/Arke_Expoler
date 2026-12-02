@@ -102,7 +102,7 @@ impl Workspace {
 
     /// Shows or hides the items; opening rechecks which ones still exist.
     pub(super) fn toggle_shelf(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.update(cx, |s, _| {
+        self.sidebar_mut(cx, |s| {
             s.shelf_open = !s.shelf_open;
             s.shelf_cue.fire();
         });

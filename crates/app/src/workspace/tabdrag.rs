@@ -161,6 +161,11 @@ impl FavoriteDrag {
     }
 
     /// The pin drag ended (dropped or cancelled). Slides still running finish.
+    /// A favorite is still held as a tile or a list entry: [`Self::end_tile`] has something to end.
+    pub(super) const fn holds_any(&self) -> bool {
+        self.tile.is_some() || self.pin.is_some() || self.pin_out || self.grid_hold.is_some()
+    }
+
     pub(super) fn end_tile(&mut self) {
         self.tile = None;
         self.pin = None;
@@ -526,7 +531,7 @@ impl Workspace {
         self.sidebar.read(cx).favorite_drag.tiles.moving();
         self.sidebar.read(cx).favorite_drag.rows.moving();
         self.move_pin(&dragged, crate::settings::PinSlot::Tile(to), cx);
-        self.sidebar.update(cx, |s, _| s.favorite_drag.moved = true);
+        self.sidebar_mut(cx, |s| s.favorite_drag.moved = true);
         // From the list: it is a tile now, drawn as the gap where it would land.
         self.sidebar
             .update(cx, |s, _| s.favorite_drag.set_tile(Some(dragged)));
@@ -569,7 +574,7 @@ impl Workspace {
         self.sidebar.read(cx).favorite_drag.tiles.moving();
         self.sidebar.read(cx).favorite_drag.rows.moving();
         self.move_pin(&dragged, crate::settings::PinSlot::Tile(end), cx);
-        self.sidebar.update(cx, |s, _| s.favorite_drag.moved = true);
+        self.sidebar_mut(cx, |s| s.favorite_drag.moved = true);
         self.sidebar
             .update(cx, |s, _| s.favorite_drag.set_tile(Some(dragged)));
     }
@@ -586,7 +591,7 @@ impl Workspace {
             .update(cx, |s, _| s.favorite_drag.pin_dragging = false);
         self.sidebar
             .update(cx, |s, _| s.favorite_drag.origin = None);
-        self.sidebar.update(cx, |s, _| s.favorite_drag.end_tile());
+        self.sidebar_mut(cx, |s| s.favorite_drag.end_tile());
         pindrop::clear(cx);
         cx.notify();
     }

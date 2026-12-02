@@ -61,7 +61,7 @@ impl Workspace {
                     this.commit_place_rename(window, cx);
                 }),
             ];
-        self.sidebar.update(cx, |s, _| {
+        self.sidebar_mut(cx, |s| {
             s.place_rename = Some(PlaceRename {
                 path: path.to_path_buf(),
                 default,
@@ -74,7 +74,7 @@ impl Workspace {
     }
 
     fn commit_place_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rename) = self.sidebar.update(cx, |s, _| s.place_rename.take()) else {
+        let Some(rename) = self.sidebar_mut(cx, |s| s.place_rename.take()) else {
             return;
         };
         let typed = rename.input.read(cx).committed_text();
