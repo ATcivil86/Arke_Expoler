@@ -788,51 +788,6 @@ pub(super) struct RemovedFavorite {
     name: Option<String>,
 }
 
-impl Workspace {
-    /// Changes the sidebar's own state and redraws it. The sidebar is a cached view: a change
-    /// made through a plain `update` would not show until something else redrew it.
-    pub(super) fn sidebar_mut<R>(&self, cx: &mut App, f: impl FnOnce(&mut Sidebar) -> R) -> R {
-        self.sidebar.update(cx, |s, cx| {
-            let out = f(s);
-            cx.notify();
-            out
-        })
-    }
-}
-
-/// What the sidebar draws from the active pane ([`Sidebar::set_props`]).
-struct PaneSeen {
-    display: Option<PathBuf>,
-    current: Option<PathBuf>,
-    places: Arc<[Place]>,
-    nav: (bool, bool, bool),
-    tinted: bool,
-    icon_px: u32,
-}
-
-impl PaneSeen {
-    fn of(view: &Explorer) -> Self {
-        Self {
-            display: view.display_path().map(Path::to_path_buf),
-            current: view.current_path().map(Path::to_path_buf),
-            places: Arc::clone(&view.places),
-            nav: view.nav_state(),
-            tinted: view.refresh_tinted(),
-            icon_px: view.icon_px_for(px(16.)),
-        }
-    }
-
-    /// The places are compared by identity: a reload replaces the list.
-    fn same_as(&self, other: &Self) -> bool {
-        self.display == other.display
-            && self.current == other.current
-            && Arc::ptr_eq(&self.places, &other.places)
-            && self.nav == other.nav
-            && self.tinted == other.tinted
-            && self.icon_px == other.icon_px
-    }
-}
-
 /// What the sidebar draws from the window's state, which the window keeps current
 /// ([`Sidebar::set_props`]).
 #[derive(Clone, Default, PartialEq)]
@@ -933,11 +888,8 @@ pub(crate) struct Sidebar {
     /// What the sidebar draws from the window's state, kept current by the window.
     pub(super) props: SidebarProps,
     /// The active pane, which the sidebar draws from (its places, its folder, Back and
-    /// Forward), and its icons: the sidebar redraws when what it shows of them changes.
-    view_watch: Option<(gpui::EntityId, [Subscription; 2])>,
-    /// What the sidebar last drew from the active pane. A scroll or a selection in the list
-    /// notifies the pane every frame; the sidebar only redraws when one of these changed.
-    pane_seen: Option<PaneSeen>,
+    /// Forward): the sidebar redraws when it changes.
+    view_watch: Option<(gpui::EntityId, Subscription)>,
     /// The same for the shared state it draws from: the settings, the shelf, the saved
     /// workspaces and the update badge.
     _stores_watch: Vec<Subscription>,
@@ -1032,7 +984,6 @@ impl Sidebar {
             workspace,
             props: SidebarProps::default(),
             view_watch: None,
-            pane_seen: None,
             _stores_watch: crate::redraw::follow(
                 Stores::SETTINGS | Stores::SHELF | Stores::WORKSPACES | Stores::UPDATE,
                 cx,
@@ -2780,24 +2731,10 @@ impl Sidebar {
     pub(super) fn set_props(&mut self, props: SidebarProps, cx: &mut Context<Self>) {
         let view = props.view.as_ref().map(Entity::entity_id);
         if self.view_watch.as_ref().map(|(id, _)| *id) != view {
-            self.pane_seen = props.view.as_ref().map(|v| PaneSeen::of(v.read(cx)));
-            self.view_watch = props.view.as_ref().map(|v| {
-                let media = v.read(cx).media.clone();
-                let pane = cx.observe(v, |this: &mut Self, view, cx| {
-                    let now = PaneSeen::of(view.read(cx));
-                    if this
-                        .pane_seen
-                        .as_ref()
-                        .is_none_or(|seen| !seen.same_as(&now))
-                    {
-                        this.pane_seen = Some(now);
-                        cx.notify();
-                    }
-                });
-                // The favorites' own icons arrive in the pane's media store.
-                let icons = cx.observe(&media, |_, _, cx| cx.notify());
-                (v.entity_id(), [pane, icons])
-            });
+            self.view_watch = props
+                .view
+                .as_ref()
+                .map(|v| (v.entity_id(), cx.observe(v, |_, _, cx| cx.notify())));
         }
         if self.props != props {
             self.props = props;
@@ -3600,7 +3537,7 @@ impl Workspace {
             .update(cx, |s, _| s.favorite_drag.pin_dragging = false);
         self.sidebar
             .update(cx, |s, _| s.favorite_drag.origin = None);
-        self.sidebar_mut(cx, |s| s.favorite_drag.end_tile());
+        self.sidebar.update(cx, |s, _| s.favorite_drag.end_tile());
         pindrop::clear(cx);
         self.move_pin(path, slot, cx);
     }
@@ -3639,7 +3576,7 @@ impl Workspace {
             .update(cx, |s, _| s.favorite_drag.pin_dragging = false);
         self.sidebar
             .update(cx, |s, _| s.favorite_drag.origin = None);
-        self.sidebar_mut(cx, |s| s.favorite_drag.end_tile());
+        self.sidebar.update(cx, |s, _| s.favorite_drag.end_tile());
         pindrop::clear(cx);
         // Moved into the list on the way (`pin_over_list`): it is where it was let go.
         if SettingsStore::global(cx)
@@ -3878,7 +3815,7 @@ impl Workspace {
         self.sidebar.read(cx).favorite_drag.tiles.moving();
         self.sidebar.read(cx).favorite_drag.rows.moving();
         self.move_pin(&path, PinSlot::List(at), cx);
-        self.sidebar_mut(cx, |s| s.favorite_drag.mark_moved());
+        self.sidebar.update(cx, |s, _| s.favorite_drag.mark_moved());
         self.sidebar
             .update(cx, |s, _| s.favorite_drag.set_tile(None));
         pindrop::clear(cx);
@@ -3922,7 +3859,7 @@ impl Workspace {
         };
         self.sidebar
             .update(cx, |s, _| s.favorite_drag.pin_dragging = false);
-        self.sidebar_mut(cx, |s| s.favorite_drag.end_tile());
+        self.sidebar.update(cx, |s, _| s.favorite_drag.end_tile());
         pindrop::clear(cx);
         // It may have become a list entry or a tile on its way out, moving others: the order
         // goes back to how it was, so Undo puts it back where the drag started.
@@ -3938,7 +3875,7 @@ impl Workspace {
         }
         self.sidebar
             .update(cx, |s, _| s.favorite_drag.pin_dragging = false);
-        self.sidebar_mut(cx, |s| s.favorite_drag.end_tile());
+        self.sidebar.update(cx, |s, _| s.favorite_drag.end_tile());
         pindrop::clear(cx);
         self.restore_pins(cx);
         cx.notify();
@@ -4260,7 +4197,7 @@ impl Workspace {
         });
         if on {
             // The folder was followed before: forget it, so the tree opens to it again.
-            self.sidebar_mut(cx, |s| s.followed = None);
+            self.sidebar.update(cx, |s, _| s.followed = None);
             let here = self.sidebar_here(cx);
             self.follow_tree(here, cx);
         }
@@ -4318,7 +4255,7 @@ impl Workspace {
                     this.commit_favorite_rename(window, cx);
                 }),
             ];
-        self.sidebar_mut(cx, |s| {
+        self.sidebar.update(cx, |s, _| {
             s.favorite_rename = Some(FavoriteRename {
                 path: path.to_path_buf(),
                 default,
@@ -4331,7 +4268,7 @@ impl Workspace {
     }
 
     fn commit_favorite_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rename) = self.sidebar_mut(cx, |s| s.favorite_rename.take()) else {
+        let Some(rename) = self.sidebar.update(cx, |s, _| s.favorite_rename.take()) else {
             return;
         };
         let typed = rename.input.read(cx).committed_text();

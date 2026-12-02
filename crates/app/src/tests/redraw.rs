@@ -215,28 +215,3 @@ fn saving_a_workspace_redraws_every_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_redrawn(&views, "a workspace is saved");
 }
-
-/// Moving through the list notifies its pane every time. The sidebar is cached and draws nothing
-/// of the selection, so it isn't drawn again.
-#[gpui::test]
-fn moving_in_the_list_leaves_the_sidebar_alone(cx: &mut TestAppContext) {
-    let fs = FakeFs::new();
-    fs.insert_many(r"C:\a", 30);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
-    let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &view, "load", loaded(r"C:\a"));
-    cx.run_until_parked();
-    let sidebar = ws.update(cx, |ws, _| ws.sidebar().clone());
-    let list = Watched::new("list", &view, cx);
-    let side = Watched::new("sidebar", &sidebar, cx);
-    for ix in 1..6 {
-        cx.update(|_, cx| view.update(cx, |v, cx| v.select_index(ix, cx)));
-        cx.run_until_parked();
-    }
-    assert!(list.notified(), "the list was told");
-    assert!(list.drawn_again(), "the list was drawn again");
-    assert!(
-        !side.drawn_again(),
-        "the sidebar was drawn again for a move in the list"
-    );
-}

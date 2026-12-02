@@ -167,7 +167,7 @@ impl Workspace {
         if collapsing {
             self.fade_out_peek(cx);
         } else if !peeking {
-            self.sidebar_mut(cx, |s| s.expand_cue.fire());
+            self.sidebar.update(cx, |s, _| s.expand_cue.fire());
         }
         cx.notify();
     }
@@ -213,7 +213,7 @@ impl Workspace {
     /// once it has rested there, still, for a moment (when that is on). Moving again, clicking or
     /// leaving before then cancels it.
     fn rail_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        let ticket = self.sidebar_mut(cx, |s| s.peek.bump());
+        let ticket = self.sidebar.update(cx, |s, _| s.peek.bump());
         if !hovered
             || self.sidebar.read(cx).peek.open
             || !SettingsStore::global(cx).read(cx).settings.sidebar_peek
@@ -224,7 +224,7 @@ impl Workspace {
             cx.background_executor().timer(PEEK_OPEN).await;
             let _ = this.update(cx, |this, cx| {
                 if this.sidebar.read(cx).peek.is_current(ticket) && theme::sidebar_collapsed() {
-                    this.sidebar_mut(cx, |s| s.peek.open = true);
+                    this.sidebar.update(cx, |s, _| s.peek.open = true);
                     cx.notify();
                 }
             });
@@ -243,20 +243,20 @@ impl Workspace {
             && !self.sidebar.read(cx).favorite_drag.pin_dragging;
         if !outside {
             // Cancels a pending close.
-            self.sidebar_mut(cx, |s| s.peek.bump());
+            self.sidebar.update(cx, |s, _| s.peek.bump());
             return;
         }
         if self.sidebar.read(cx).peek.closing {
             return;
         }
-        self.sidebar_mut(cx, |s| s.peek.closing = true);
-        let ticket = self.sidebar_mut(cx, |s| s.peek.bump());
+        self.sidebar.update(cx, |s, _| s.peek.closing = true);
+        let ticket = self.sidebar.update(cx, |s, _| s.peek.bump());
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PEEK_CLOSE).await;
             let _ = this.update(cx, |this, cx| {
-                this.sidebar_mut(cx, |s| s.peek.closing = false);
+                this.sidebar.update(cx, |s, _| s.peek.closing = false);
                 if this.sidebar.read(cx).peek.is_current(ticket) {
-                    this.sidebar_mut(cx, |s| s.peek.open = false);
+                    this.sidebar.update(cx, |s, _| s.peek.open = false);
                     this.fade_out_peek(cx);
                     cx.notify();
                 }
@@ -279,12 +279,12 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.sidebar.read(cx).peek.ghost == Some(serial) {
-                    this.sidebar_mut(cx, |s| s.peek.ghost = None);
+                    this.sidebar.update(cx, |s, _| s.peek.ghost = None);
                     cx.notify();
                 }
             });
         });
-        self.sidebar_mut(cx, |s| {
+        self.sidebar.update(cx, |s, _| {
             s.peek.ghost = Some(serial);
             s.peek.ghost_task = Some(task);
         });
@@ -785,8 +785,8 @@ impl Sidebar {
             if !this.sidebar.read(cx).shelf_open {
                 this.toggle_shelf(cx);
             }
-            this.sidebar_mut(cx, |s| s.peek.bump());
-            this.sidebar_mut(cx, |s| s.peek.open = true);
+            this.sidebar.update(cx, |s, _| s.peek.bump());
+            this.sidebar.update(cx, |s, _| s.peek.open = true);
             cx.notify();
         }))
         .into_any_element()

@@ -2516,7 +2516,7 @@ impl Workspace {
     /// tall as they were drawn: a drag past what the tabs leave stops where they stopped. A press
     /// that didn't move saves nothing.
     pub(crate) fn finish_split_drag(&mut self, cx: &mut Context<Self>) {
-        let Some((_, from, to)) = self.sidebar_mut(cx, |s| s.places_divider.take()) else {
+        let Some((_, from, to)) = self.sidebar.update(cx, |s, _| s.places_divider.take()) else {
             return;
         };
         if from == to {
@@ -3149,12 +3149,7 @@ impl Workspace {
             self.tab_drag.tabs_origin = None;
             menuprefs::forget_reorder();
             self.close_tab_ghost(cx);
-            // Every frame without a drag comes here: redraw the sidebar only when a tile was held.
-            if self.sidebar.read(cx).favorite_drag.holds_any() {
-                self.sidebar_mut(cx, |s| s.favorite_drag.end_tile());
-            } else {
-                self.sidebar.update(cx, |s, _| s.favorite_drag.end_tile());
-            }
+            self.sidebar.update(cx, |s, _| s.favorite_drag.end_tile());
             pindrop::clear(cx);
         }
     }
@@ -3233,13 +3228,7 @@ impl Render for Workspace {
             .relative()
             .flex()
             .flex_col()
-            // Cached: a frame in which only the panes changed (a scroll, a selection, a hover in
-            // the list) reuses the sidebar's last drawing. It redraws when notified.
-            .child(
-                self.sidebar
-                    .clone()
-                    .cached(gpui::StyleRefinement::default().size_full()),
-            );
+            .child(self.sidebar.clone());
         let body = div()
             .relative()
             .flex()
