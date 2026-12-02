@@ -5,8 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::engine::{EngineUndo, perform_recorded};
-use super::{HIDE_PROGRESS, run_on_sta};
+use windows::Win32::Foundation::ERROR_CANCELLED;
+
+use super::engine::{Elevated, EngineUndo, perform_recorded};
+use super::{Com, HIDE_PROGRESS, run_on_sta};
 use crate::error::PlatformError;
 use crate::types::WindowRef;
 use crate::types::{FileOp, ItemFailure, Landing, OpOutcome, Placed, PutBack, SettledOp, Undo};
@@ -370,12 +372,14 @@ pub(super) fn with_failures(
 }
 
 /// Runs `op` as administrator (#586), after it failed for lack of permission. The system asks for
-/// that permission (UAC) and the engine shows no window of its own (`FOF_NO_UI`): progress goes to
-/// `progress`, and setting `progress.cancel` stops it before the next item, as for any operation
-/// Arke tracks. Arke has settled every name conflict ([`SettledOp`]); a name taken after that stops
-/// the operation instead of being replaced ([`guard`](super::guard)). Items too big for the Recycle
-/// Bin stay where they are and are reported, as in [`perform_tracked`]. Nothing is recorded to
-/// undo: putting the items back would need the same permission.
+/// that permission (UAC) once, before anything runs, and the copy engine then runs in an elevated
+/// server (`engine::Elevated`); a "no" comes back as a cancel. The engine shows no window of its
+/// own (`FOF_NO_UI`): progress goes to `progress`, and setting `progress.cancel` stops it before
+/// the next item, as for any operation Arke tracks. Arke has settled every name conflict
+/// ([`SettledOp`]); a name taken after that stops the operation instead of being replaced
+/// ([`guard`](super::guard)). Items too big for the Recycle Bin stay where they are and are
+/// reported, as in [`perform_tracked`]. Nothing is recorded to undo: putting the items back would
+/// need the same permission.
 ///
 /// The engine runs on a thread of its own, a single-threaded apartment ([`run_on_sta`]); this
 /// waits for it. Background thread.
@@ -406,9 +410,25 @@ pub fn perform_elevated(
         }
         _ => op,
     };
+    let is_transfer = matches!(op.op, FileOp::Copy { .. } | FileOp::Move { .. });
+    if is_transfer && op.items.is_empty() {
+        // Every item was skipped when its name was settled: nothing to ask permission for.
+        remove_emptied(&op.emptied);
+        return Ok(OpOutcome::Done);
+    }
     let progress = Arc::clone(progress);
-    let result = run_on_sta(move || {
-        if matches!(op.op, FileOp::Copy { .. } | FileOp::Move { .. }) {
+    let result = run_on_sta(move || -> Result<OpOutcome, PlatformError> {
+        // Held across every part, so the elevated server (and its proxies) outlive them all.
+        let _com = Com::init()?;
+        // The system asks here, once, before anything runs. Declared after `_com`: dropped first.
+        // SAFETY: COM is initialized on this thread until `_com` drops.
+        let _elevated = match unsafe { Elevated::begin(owner) } {
+            Ok(elevated) => elevated,
+            // The user said no: nothing ran, as with Cancel.
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(OpOutcome::Cancelled),
+            Err(e) => return Err(e.into()),
+        };
+        if is_transfer {
             let (result, _) = engine_settled(op, owner, &progress, true);
             remove_emptied(&op.emptied);
             result
