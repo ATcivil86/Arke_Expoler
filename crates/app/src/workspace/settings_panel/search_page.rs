@@ -393,7 +393,7 @@ fn search_scope_rows(s: &crate::settings::Settings, drives: Vec<PathBuf>) -> Vec
             t!("settings.search_network_readd").into_owned(),
             move |st| {
                 st.search_excluded
-                    .retain(|p| !arke_core::path::same(p, &target))
+                    .retain(|p| !arke_core::path::same(p, &target));
             },
         ));
     }
