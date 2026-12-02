@@ -1809,6 +1809,10 @@ fn count_folder(
 }
 
 /// [`count_folder`], and which way it was counted (`"index"`, `"file table"`, `"walk"`, ...).
+#[expect(
+    clippy::too_many_lines,
+    reason = "each way of counting, tried in order, read top to bottom"
+)]
 fn count_folder_by(
     fs: &dyn arke_core::fs::Fs,
     fast: &Fast,

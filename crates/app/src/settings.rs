@@ -2981,7 +2981,7 @@ mod tests {
     /// and its saved workspace, a session window and its place, the window place, the Properties
     /// window's place, a remote place, the column widths, the column view widths and a drive's
     /// table time.
-    const FUTURE_NESTED: &str = r##"{
+    const FUTURE_NESTED: &str = r#"{
         "show_hidden": true,
         "session": {
             "tabs": [{"panes": ["C:\\a"], "tab_color": "red"}],
@@ -3003,7 +3003,7 @@ mod tests {
         "column_widths": {"name": 300, "rating": 80},
         "column_view_widths": {"parent": 200, "preview": 400},
         "mft_list": {"C:\\": {"ms": 900, "done": true, "method": "usn"}}
-    }"##;
+    }"#;
 
     /// Where each of [`FUTURE_NESTED`]'s unknown keys is (a JSON pointer).
     const FUTURE_NESTED_KEYS: [&str; 12] = [
@@ -3079,6 +3079,10 @@ mod tests {
     /// nested objects hold their fields and nothing more: an empty map of kept keys writes
     /// nothing.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one value in every nested object, then each object checked"
+    )]
     fn a_current_file_saves_byte_for_byte_as_it_was() {
         let place = WindowPlace {
             x: 10.,
