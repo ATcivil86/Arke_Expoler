@@ -11,9 +11,8 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::{
-    DraggedPin, FileDropTarget as _, Sidebar, TileLook, here_layer, here_look, start_pin_drag,
-};
+use super::pin_drag::start_pin_drag;
+use super::{DraggedPin, FileDropTarget as _, Sidebar, TileLook, here_layer, here_look};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::{DraggedFiles, TakesDrops as _};
