@@ -113,6 +113,7 @@ mod network;
 mod path_bar;
 mod preview_pane;
 mod recycle_bin;
+mod redraw;
 mod rename;
 mod search;
 mod settings_page;
