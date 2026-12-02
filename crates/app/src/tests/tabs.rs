@@ -1466,7 +1466,7 @@ fn history_menu_jumps_to_and_over_pages(cx: &mut TestAppContext) {
         Some(vec!["x".into(), "Desktop".into(), home.clone(), "t".into()])
     );
     // Jump to Home: the folders passed over wait on the forward side.
-    pick_menu_row(&ws, cx, 2);
+    pick_menu_row(cx, 2);
     assert_eq!(
         ws.update(cx, |ws, _| ws.shown_page_for_test()),
         Some(home.clone())
@@ -1476,14 +1476,14 @@ fn history_menu_jumps_to_and_over_pages(cx: &mut TestAppContext) {
         Some(vec!["Desktop".into(), "x".into(), "y".into()])
     );
     // On to the folder under it, then back past Home to t.
-    pick_menu_row(&ws, cx, 0);
+    pick_menu_row(cx, 0);
     wait_until(cx, &view, "desktop again", loaded(r"C:\me\Desktop"));
     assert_eq!(ws.update(cx, |ws, _| ws.shown_page_for_test()), None);
     assert_eq!(
         open_history_menu(&ws, &view, cx, true),
         Some(vec![home.clone(), "t".into()])
     );
-    pick_menu_row(&ws, cx, 1);
+    pick_menu_row(cx, 1);
     wait_until(cx, &view, "t again", loaded(r"C:\t"));
     assert_eq!(
         open_history_menu(&ws, &view, cx, false),
@@ -2437,11 +2437,8 @@ fn open_history_menu(
     ws.update(cx, |ws, _| ws.menu_labels())
 }
 
-fn pick_menu_row(ws: &Entity<Workspace>, cx: &mut VisualTestContext, ix: usize) {
-    ws.update_in(cx, |ws, window, cx| {
-        ws.pick_menu_row_for_test(ix, window, cx);
-    });
-    cx.run_until_parked();
+fn pick_menu_row(cx: &mut VisualTestContext, ix: usize) {
+    side_menus::pick_row(cx, ix);
 }
 
 /// #152: right click on Back lists the folders behind, nearest first; choosing one goes there at
@@ -2475,7 +2472,7 @@ fn history_menu_jumps_back_and_keeps_forward_consistent(cx: &mut TestAppContext)
         open_history_menu(&ws, &view, cx, true).map(|m| m[2].clone()),
         Some("b".into())
     );
-    pick_menu_row(&ws, cx, 2);
+    pick_menu_row(cx, 2);
     wait_until(cx, &view, "b", loaded(r"C:\b"));
     assert_eq!(at(cx), Some(p(r"C:\b")));
     assert_eq!(
@@ -2506,7 +2503,7 @@ fn history_menu_jumps_back_and_keeps_forward_consistent(cx: &mut TestAppContext)
         open_history_menu(&ws, &view, cx, false),
         Some(vec!["d".into(), "e".into()])
     );
-    pick_menu_row(&ws, cx, 1);
+    pick_menu_row(cx, 1);
     wait_until(cx, &view, "e", loaded(r"C:\e"));
     assert_eq!(
         open_history_menu(&ws, &view, cx, true),
@@ -2689,11 +2686,7 @@ fn opening_a_folder_already_in_a_tab_switches_to_it(cx: &mut TestAppContext) {
     });
 
     // Duplicate tab still duplicates.
-    ws.update_in(cx, |ws, window, cx| {
-        let label = t!("sidebar.duplicate_tab").into_owned();
-        ws.run_tab_menu_for_test(1, &label, window, cx);
-    });
-    cx.run_until_parked();
+    side_menus::run_tab_menu(cx, 1, &t!("sidebar.duplicate_tab"));
     assert_eq!(tab_count(&ws, cx), 3);
 
     // Turned off, a second tab opens.
@@ -2727,31 +2720,19 @@ fn the_tab_menu_adds_its_folder_to_the_favorites(cx: &mut TestAppContext) {
         })
     };
     assert!(!on_sidebar(cx));
-    assert!(ws.update(cx, |ws, cx| {
-        ws.tab_menu_labels_for_test(0, cx).contains(&pin)
-    }));
-    ws.update_in(cx, |ws, window, cx| {
-        ws.run_tab_menu_for_test(0, &pin, window, cx);
-    });
-    cx.run_until_parked();
+    assert!(side_menus::tab_menu_labels(cx, 0).contains(&pin));
+    side_menus::pick(cx, &pin);
     assert!(on_sidebar(cx));
-    ws.update(cx, |ws, cx| {
-        let labels = ws.tab_menu_labels_for_test(0, cx);
-        assert!(labels.contains(&unpin) && !labels.contains(&pin));
-    });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.run_tab_menu_for_test(0, &unpin, window, cx);
-    });
-    cx.run_until_parked();
+    let labels = side_menus::tab_menu_labels(cx, 0);
+    assert!(labels.contains(&unpin) && !labels.contains(&pin));
+    side_menus::pick(cx, &unpin);
     assert!(!on_sidebar(cx));
 
     // A page has no folder to pin.
     ws.update_in(cx, |ws, window, cx| ws.open_home_for_test(true, window, cx));
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        let labels = ws.tab_menu_labels_for_test(1, cx);
-        assert!(!labels.contains(&pin) && !labels.contains(&unpin));
-    });
+    let labels = side_menus::tab_menu_labels(cx, 1);
+    assert!(!labels.contains(&pin) && !labels.contains(&unpin));
 }
 
 #[gpui::test]
@@ -2933,7 +2914,7 @@ fn a_history_jump_that_fails_leaves_the_timeline_alone(cx: &mut TestAppContext) 
         Some(vec!["d".into(), "c".into()])
     );
     fs.remove_dir(Path::new(r"C:\c"));
-    pick_menu_row(&ws, cx, 1);
+    pick_menu_row(cx, 1);
     wait_until(cx, &b, "the error", |e| e.error.is_some());
     assert_eq!(at(&b, cx), Some(p(r"C:\e")));
 
@@ -2963,7 +2944,7 @@ fn history_jumps_and_the_timeline_round_trip_across_tabs(cx: &mut TestAppContext
         open_history_menu(&ws, &b, cx, true),
         Some(vec!["f".into(), "d".into(), "c".into()])
     );
-    pick_menu_row(&ws, cx, 2);
+    pick_menu_row(cx, 2);
     wait_until(cx, &b, "B jumps to c", loaded(r"C:\c"));
 
     let here = |cx: &mut VisualTestContext| {
@@ -3010,7 +2991,7 @@ fn history_jumps_and_the_timeline_round_trip_across_tabs(cx: &mut TestAppContext
         open_history_menu(&ws, &b, cx, true).map(|m| m[0].clone()),
         Some("f".into())
     );
-    pick_menu_row(&ws, cx, 0);
+    pick_menu_row(cx, 0);
     assert_eq!(here(cx), (0, p(r"C:\f")));
 }
 
@@ -3027,7 +3008,7 @@ fn a_history_jump_on_the_other_side_of_a_split(cx: &mut TestAppContext) {
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
     let menu = open_history_menu(&ws, &left, cx, true).expect("a menu");
     assert_eq!(menu.last().map(String::as_str), Some("a"));
-    pick_menu_row(&ws, cx, menu.len() - 1);
+    pick_menu_row(cx, menu.len() - 1);
     wait_until(cx, &left, "left back to a", loaded(r"C:\a"));
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0);
     assert_eq!(at(&right, cx), Some(p(r"C:\c")));
@@ -3086,7 +3067,7 @@ fn a_history_jump_back_to_home_shows_home(cx: &mut TestAppContext) {
             t!("home.title").into_owned()
         ])
     );
-    pick_menu_row(&ws, cx, 2);
+    pick_menu_row(cx, 2);
     assert_eq!(
         ws.update(cx, |ws, _| ws.shown_page_for_test()),
         Some(t!("home.title").into_owned())
@@ -3125,15 +3106,12 @@ fn menus_close_on_keys_and_when_the_tabs_change(cx: &mut TestAppContext) {
 
     open_tabs(&ws, cx, &[r"C:\c"]);
     // The tab menu of the second tab, then a tab closes before a row is chosen.
-    ws.update(cx, |ws, cx| ws.open_tab_menu_for_test(1, cx));
-    assert!(ws.update(cx, |ws, _| ws.menu_row_for_test(0)).is_some());
+    side_menus::open_tab_menu(cx, 1);
+    assert!(side_menus::labels(cx).is_some_and(|rows| !rows.is_empty()));
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.menu_labels()), None);
-    assert!(
-        ws.update(cx, |ws, _| ws.menu_row_for_test(0)).is_none(),
-        "no stale row to choose"
-    );
+    assert_eq!(side_menus::labels(cx), None, "no stale row to choose");
     assert_eq!(tab_count(&ws, cx), 1);
 }
 
@@ -3513,13 +3491,20 @@ fn back_and_forward_tooltips_name_the_destination(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "a", loaded(r"C:\a"));
+    screen::connect(cx);
+    // The buttons are named by their tooltips, which end with their key.
     let tips = |cx: &mut VisualTestContext| {
-        ws.update(cx, |ws, cx| {
-            (
-                ws.nav_tip_for_test(true, cx),
-                ws.nav_tip_for_test(false, cx),
-            )
-        })
+        let screen = screen::Screen::read(cx);
+        let named = |key: &str| {
+            let found: Vec<String> = screen
+                .with_role("Button")
+                .map(|b| b.label().to_owned())
+                .filter(|label| label.ends_with(key))
+                .collect();
+            assert_eq!(found.len(), 1, "one button with {key}: {found:?}");
+            found[0].clone()
+        };
+        (named("(Alt+←)"), named("(Alt+→)"))
     };
     assert_eq!(
         tips(cx),

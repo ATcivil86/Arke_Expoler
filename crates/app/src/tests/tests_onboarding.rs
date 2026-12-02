@@ -63,8 +63,17 @@ fn chosen(cx: &mut VisualTestContext) -> Settings {
     s
 }
 
-fn step(cx: &mut VisualTestContext) -> Option<usize> {
-    cx.update(|_, cx| Workspace::guide_step_for_test(cx))
+/// The guide's step (0 to 3) as a screen reader reads it on the guide; `None` while it is
+/// closed.
+pub(super) fn step(cx: &mut VisualTestContext) -> Option<usize> {
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    let welcome = t!("onboarding.welcome");
+    let guide = screen.with_role("Dialog").find(|d| d.label() == welcome)?;
+    let read = guide.description();
+    let step = (0..4).find(|&ix| read.starts_with(&*t!("onboarding.step", n = ix + 1, total = 4)));
+    assert!(step.is_some(), "the guide reads its step: {read:?}");
+    step
 }
 
 fn shown(cx: &mut VisualTestContext) -> bool {

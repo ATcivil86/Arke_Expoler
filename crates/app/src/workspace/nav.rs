@@ -297,12 +297,6 @@ impl Workspace {
         })
     }
 
-    /// Tooltip of the active pane's back (or forward) button, for tests.
-    #[cfg(test)]
-    pub(crate) fn nav_tip_for_test(&self, back: bool, cx: &mut App) -> String {
-        self.nav_tip(back, cx)
-    }
-
     /// The step back (or forward) across tabs takes first, when it isn't one in `pane`'s own
     /// history: a menu row for the folder it goes to.
     fn timeline_entry(
@@ -432,19 +426,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.run_sidebar_action(row.0, window, cx);
-    }
-
-    /// Chooses row `ix` of the open menu.
-    #[cfg(test)]
-    pub(crate) fn pick_menu_row_for_test(
-        &mut self,
-        ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(action) = self.sidebar_menu_action_for_test(ix) {
-            self.run_sidebar_action(action, window, cx);
-        }
     }
 
     fn pane_can(view: &gpui::Entity<crate::explorer::Explorer>, back: bool, cx: &App) -> bool {

@@ -76,6 +76,7 @@ mod screen;
 mod search_columns;
 mod search_select;
 mod settings_search;
+mod side_menus;
 mod sidebar_keys;
 mod sidebar_sections;
 mod sidebar_tree;

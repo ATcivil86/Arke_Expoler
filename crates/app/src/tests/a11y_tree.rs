@@ -1398,7 +1398,7 @@ fn the_setup_guide_takes_the_focus_and_gives_it_back(cx: &mut TestAppContext) {
     );
     press(cx, "enter");
     assert_eq!(
-        cx.update(|_, cx| Workspace::guide_step_for_test(cx)),
+        super::tests_onboarding::step(cx),
         Some(0),
         "the guide opens"
     );
@@ -1430,11 +1430,7 @@ fn the_setup_guide_takes_the_focus_and_gives_it_back(cx: &mut TestAppContext) {
         "Tab moves between its controls: {went:?}"
     );
     cx.simulate_keystrokes("escape");
-    assert_eq!(
-        cx.update(|_, cx| Workspace::guide_step_for_test(cx)),
-        None,
-        "Esc closes it"
-    );
+    assert_eq!(super::tests_onboarding::step(cx), None, "Esc closes it");
     assert_eq!(
         focus_desc(&tree(cx)).as_deref(),
         Some(opener.as_str()),
