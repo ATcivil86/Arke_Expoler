@@ -2842,6 +2842,12 @@ impl Sidebar {
     pub(crate) fn tab_glide(&self) -> Option<Bounds<Pixels>> {
         self.tabs_glide.moving_from()
     }
+
+    /// Scrolls the places `y` down from the top.
+    pub(crate) fn scroll_places(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        self.places_scroll.set_offset(gpui::point(px(0.), -y));
+        cx.notify();
+    }
 }
 
 /// What the sidebar asks of the window it is in: it can't open tabs, navigate, expand a folder
@@ -6248,15 +6254,6 @@ impl Workspace {
     /// How much bigger a dragged tile is drawn under the pointer.
     pub(crate) const fn tile_lift_for_test() -> f32 {
         TILE_LIFT
-    }
-
-    /// Scrolls the sidebar's places `y` down from the top.
-    pub(crate) fn scroll_places_for_test(&mut self, y: Pixels, cx: &mut Context<Self>) {
-        self.sidebar
-            .read(cx)
-            .places_scroll
-            .set_offset(gpui::point(px(0.), -y));
-        cx.notify();
     }
 }
 

@@ -335,7 +335,10 @@ fn the_home_row_casts_a_shadow_only_when_scrolled(cx: &mut TestAppContext) {
     );
     assert!(!drawn(cx, "sidebar-scroll-shadow"), "at the top: none");
 
-    ws.update(cx, |ws, cx| ws.scroll_places_for_test(px(40.), cx));
+    ws.update(cx, |ws, cx| {
+        ws.sidebar()
+            .update(cx, |sidebar, cx| sidebar.scroll_places(px(40.), cx));
+    });
     refresh(cx);
     let shadow = bounds(cx, "sidebar-scroll-shadow");
     let frame = bounds(cx, "sidebar-places-frame");
@@ -345,7 +348,10 @@ fn the_home_row_casts_a_shadow_only_when_scrolled(cx: &mut TestAppContext) {
     );
     assert!(shadow.size.width >= frame.size.width, "across the sidebar");
 
-    ws.update(cx, |ws, cx| ws.scroll_places_for_test(px(0.), cx));
+    ws.update(cx, |ws, cx| {
+        ws.sidebar()
+            .update(cx, |sidebar, cx| sidebar.scroll_places(px(0.), cx));
+    });
     refresh(cx);
     assert!(!drawn(cx, "sidebar-scroll-shadow"), "back at the top");
 }
@@ -760,7 +766,10 @@ fn the_places_list_has_a_scrollbar_once_it_overflows(cx: &mut TestAppContext) {
     assert!(offset(&ws, cx) < px(-40.), "paged down");
 
     // The thumb dragged: from the top of the list to its end.
-    ws.update(cx, |ws, cx| ws.scroll_places_for_test(px(0.), cx));
+    ws.update(cx, |ws, cx| {
+        ws.sidebar()
+            .update(cx, |sidebar, cx| sidebar.scroll_places(px(0.), cx));
+    });
     refresh(cx);
     let frame = bounds(cx, "sidebar-places-frame");
     let grab = point(frame.right() + px(2.), frame.top() + px(3.));
