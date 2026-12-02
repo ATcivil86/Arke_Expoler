@@ -89,7 +89,7 @@ impl SettingsPanel {
     ) {
         if let Some(ask) = self.uninstall.take() {
             window.focus(&self.focus, cx);
-            Leaving::start_in(self, ask, uninstall_ghost, cx);
+            Leaving::start(self, ask, |this| &mut this.uninstall_closing, cx);
             cx.notify();
         }
     }
@@ -233,9 +233,4 @@ impl SettingsPanel {
         );
         Some(dialog.into_any_element())
     }
-}
-
-/// Where the cancelled confirmation fades out: on the settings page, while it is open.
-fn uninstall_ghost(panel: &mut SettingsPanel) -> Option<&mut Option<Leaving<UninstallAsk>>> {
-    Some(&mut panel.uninstall_closing)
 }

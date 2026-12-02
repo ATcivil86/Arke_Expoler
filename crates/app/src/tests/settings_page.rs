@@ -497,7 +497,7 @@ fn uninstall_asks_before_removing(cx: &mut TestAppContext) {
         "the license line links to the source code and the license texts"
     );
     update_settings(&ws, cx, |p, window, cx| {
-        p.open_uninstall_for_test(window, cx)
+        p.open_uninstall_for_test(window, cx);
     });
     cx.run_until_parked();
     assert_eq!(

@@ -30,6 +30,10 @@ use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 use crate::workspace::chosen_accent;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page's cards, in the order shown"
+)]
 pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElement> {
     let Page {
         s,
@@ -162,11 +166,10 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElem
     // Theme and colors first (material is Windows 11 only); the last five are layout.
     // The groups' headings are noted too.
     let layout = appearance.split_off(appearance.len() - 5);
-    let appearance = vec![
+    vec![
         group(Some(t!("settings.group_colors")), appearance),
         group(Some(t!("settings.group_layout")), layout),
-    ];
-    appearance
+    ]
 }
 
 /// The background image card's thumbnail.

@@ -14,6 +14,10 @@ use crate::keynav::KeyStop as _;
 use crate::settings::{FolderOrder, Settings, SortBy};
 use crate::theme;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page's cards, in the order shown"
+)]
 pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElement> {
     let Page { s, ui, .. } = *p;
     let sorting = vec![
@@ -138,15 +142,14 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElem
         ),
         folder_views_card(s, cx),
     ];
-    let sorting = regroup(
+    regroup(
         sorting,
         &[
             (Some(t!("settings.group_new_tabs")), &[3, 4, 5, 8]),
             (Some(t!("settings.group_folder_views")), &[9]),
             (Some(t!("settings.group_details")), &[0, 1, 2, 6, 7]),
         ],
-    );
-    sorting
+    )
 }
 
 /// The "Folders" dropdown's options (#499): before files (File Explorer), always first, mixed.

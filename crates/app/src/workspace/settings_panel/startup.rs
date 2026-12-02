@@ -10,7 +10,11 @@ use crate::assets::Icon;
 use crate::settings::StartLocation;
 use crate::theme;
 
-pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElement> {
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page's cards, in the order shown"
+)]
+pub(super) fn draw(p: &Page<'_>, _cx: &mut Context<SettingsPanel>) -> Vec<AnyElement> {
     let Page { s, ui, .. } = *p;
     let mut startup = vec![
         card(
@@ -133,6 +137,5 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElem
                 .into_any_element(),
         );
     }
-    let startup = regroup(startup, &[(None, &startup_order[..])]);
-    startup
+    regroup(startup, &[(None, &startup_order[..])])
 }

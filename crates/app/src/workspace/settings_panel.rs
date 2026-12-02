@@ -587,6 +587,10 @@ impl Workspace {
 }
 
 impl SettingsPanel {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the page's whole state is made here, field by field"
+    )]
     fn new(
         workspace: WeakEntity<Workspace>,
         fs: Arc<dyn arke_core::Fs>,

@@ -15,6 +15,10 @@ use crate::settings::{NavScope, Settings};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page's cards, in the order shown"
+)]
 pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElement> {
     let Page {
         s,
