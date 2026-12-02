@@ -295,7 +295,7 @@ fn a_click_in_the_preview_pane_leaves_the_search_box(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_press_outside_the_path_input_ends_editing(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1000.);
-    let editing = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.editing_path_for_test());
+    let editing = super::path_bar::editing_path;
     for target in ["headers", "title", "search"] {
         cx.dispatch_action(FocusPathBar);
         settle(cx);
@@ -488,7 +488,8 @@ fn the_path_bar_is_a_field_in_each_pane(cx: &mut TestAppContext) {
         v.focus_path_bar(&crate::explorer::FocusPathBar, window, cx);
     });
     settle(cx);
-    assert!(right.update(cx, |v, _| v.editing_path_for_test()));
+    // A bar is edited; the right pane's, as its field drawn below says.
+    assert!(super::path_bar::editing_path(cx));
     let (editing_bar, editing_field) = field(cx, &right);
     assert_eq!(
         editing_field,
