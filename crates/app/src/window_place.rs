@@ -123,6 +123,29 @@ fn place_on_screens(
     }
 }
 
+/// Device pixels per logical pixel on a monitor `device_width` device pixels wide, which gpui gives
+/// as `logical_width` logical ones. `None` for an empty monitor.
+pub(crate) fn monitor_scale(device_width: i32, logical_width: f32) -> Option<f32> {
+    let device_width = device_width as f32;
+    (logical_width > 0. && device_width > 0.).then(|| device_width / logical_width)
+}
+
+/// The window rectangle (left, top, width, height in device pixels) that puts a window's content
+/// at `bounds`, logical pixels of a monitor with `scale`. `frame` is what the frame (the invisible
+/// resize borders) adds to the content's width and height at the DPI the window has when it is
+/// placed; it is split in half on each side, as gpui does when it places a window and reads its
+/// position back.
+pub(crate) fn device_rect(bounds: Bounds<gpui::Pixels>, scale: f32, frame: (i32, i32)) -> [i32; 4] {
+    let device = |v: gpui::Pixels| (f32::from(v) * scale).round() as i32;
+    let (extra_width, extra_height) = frame;
+    [
+        device(bounds.origin.x) - extra_width / 2,
+        device(bounds.origin.y) - extra_height / 2,
+        device(bounds.size.width) + extra_width,
+        device(bounds.size.height) + extra_height,
+    ]
+}
+
 /// Settings read only after the first window opened (a slow disk): it moves to where the window
 /// it takes the tabs of was.
 pub(crate) fn move_to_place(window: &mut gpui::Window, place: settings::WindowPlace, cx: &App) {
@@ -219,6 +242,51 @@ mod tests {
             place_on_screens(small, &screens, Some(main)).map(|r| r.bounds),
             Some(WindowBounds::Windowed(screen(10., 10., 720., 480.)))
         );
+    }
+
+    /// A monitor's scale is its own: 2560×1440 at 125% is 2048 logical pixels wide.
+    #[test]
+    fn the_scale_comes_from_the_monitor_itself() {
+        assert_eq!(monitor_scale(2560, 2048.), Some(1.25));
+        assert_eq!(monitor_scale(3840, 2560.), Some(1.5));
+        assert_eq!(monitor_scale(2560, 0.), None);
+        assert_eq!(monitor_scale(0, 2048.), None);
+    }
+
+    /// The saved 1000×700 at (−1600, 480) on a 125% monitor is 1250×875 device pixels at
+    /// (−2000, 600), with the frame added around it, half on each side (#466).
+    #[test]
+    fn the_rect_is_converted_once_at_the_target_monitors_scale() {
+        let saved = screen(-1600., 480., 1000., 700.);
+        assert_eq!(device_rect(saved, 1.25, (0, 0)), [-2000, 600, 1250, 875]);
+        assert_eq!(device_rect(saved, 1.25, (20, 10)), [-2010, 595, 1270, 885]);
+        // Read back the way gpui does (content in device pixels over the scale), the size is the
+        // saved one: nothing shrinks from one start to the next.
+        let [x, y, width, height] = device_rect(saved, 1.25, (20, 10));
+        let back = screen(
+            (x + 10) as f32 / 1.25,
+            (y + 5) as f32 / 1.25,
+            (width - 20) as f32 / 1.25,
+            (height - 10) as f32 / 1.25,
+        );
+        assert_eq!(back, saved);
+    }
+
+    /// A Properties window opens on the screen of the window it came from. Given only that screen,
+    /// another screen whose logical pixels overlap it (each monitor has its own) can't take it.
+    #[test]
+    fn properties_stay_on_the_screen_they_were_opened_from() {
+        use crate::properties::place_window;
+        // 3840×2160 at 150% and, to its right, 3840×2160 at 200%: logical 0..2560 and 1920..3840.
+        let main = screen(0., 0., 2560., 1440.);
+        let second = screen(1920., 0., 1920., 1080.);
+        let source = screen(2000., 200., 800., 600.);
+        let fresh = size(px(760.), px(520.));
+        let both = place_window(Some((source, 2.)), &[main, second], fresh, None).unwrap();
+        assert!(main.contains(&both.center()) && both.right() <= main.right());
+        let got = place_window(Some((source, 2.)), &[second], fresh, None).unwrap();
+        assert_eq!(got.center(), source.center());
+        assert!(second.contains(&got.origin));
     }
 
     /// Later windows open at the remembered size, never larger than the usable screen and never
