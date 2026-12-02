@@ -400,8 +400,10 @@ fn on_folder_renamed(wparam: WPARAM, lparam: LPARAM) {
         return;
     }
     if !pidls.is_null() {
-        // SAFETY: a rename notice carries two lists: the old item and the new one.
-        let (from, to) = unsafe { (path_of(*pidls), path_of(*pidls.add(1))) };
+        // SAFETY: a rename notice carries two lists, the old item and the new one, valid while
+        // the notice is locked.
+        let (old, new) = unsafe { (*pidls, *pidls.add(1)) };
+        let (from, to) = (path_of(old), path_of(new));
         if let (Some(from), Some(to)) = (from, to) {
             WATCHER.with(|cell| {
                 if let Ok(watcher) = cell.try_borrow()
@@ -513,7 +515,7 @@ fn run(events: flume::Sender<DriveEvent>) -> windows::core::Result<()> {
         SHChangeNotifyRegister(
             hwnd,
             SHCNRF_ShellLevel | SHCNRF_NewDelivery,
-            SHCNE_RENAMEFOLDER.0 as i32,
+            SHCNE_RENAMEFOLDER.0.cast_signed(),
             WM_FOLDER_RENAMED,
             1,
             &raw const everywhere,

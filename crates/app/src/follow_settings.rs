@@ -1,6 +1,7 @@
 //! What the app keeps in step from its start: settings that reach outside Arke's windows
 //! (startup and Start menu shortcuts, taskbar pins, the jump list, File Explorer's takeover,
-//! Win+E, the update route, the language), drives coming and going, folders renamed outside Arke, and file type names.
+//! Win+E, the update route, the language), drives coming and going, folders renamed outside
+//! Arke, and file type names.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
