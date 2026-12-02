@@ -273,8 +273,9 @@ const SEP: char = '/';
 ///   is the current folder on C:, not its root).
 /// - Elsewhere: as written (paths are case-sensitive), no trailing `/` except the root's.
 ///
-/// Saved as the key of settings maps (custom place names and favorite names): a change to its
-/// output needs a settings migration that re-keys them (`Settings::migrate_to_2` in the app).
+/// Saved as the key of settings maps (custom place names and favorite names, with a drive root
+/// written `c:` as older versions read it; `place_names::key` in the app): a change to its output
+/// needs a settings migration that re-keys them (`Settings::migrate_to_2` in the app).
 /// Frecency and folder views save paths, not keys, and key them again on load; the saved index
 /// holds a hash of the excluded folders' keys, so a change there rebuilds it once
 /// (`BuildRules::fingerprint`).
@@ -867,8 +868,8 @@ mod tests {
         }
     }
 
-    /// A key keyed again is the same key. (Older versions wrote a drive root `c:`, which is not a
-    /// key of the root now; the settings migration turns it into `c:\`.)
+    /// A key keyed again is the same key. (A drive root's key is `c:\`; `c:` is another place,
+    /// although the custom names in settings still save a root that way for older versions.)
     #[test]
     fn keys_are_stable() {
         for path in [

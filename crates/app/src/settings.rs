@@ -1851,17 +1851,14 @@ const OLD_TAB_SWITCH: &str = "open_external_in_tab";
 /// This PC collapsed, before 0.8 (see [`Settings::migrate_this_pc_collapsed`]).
 const OLD_THIS_PC_COLLAPSED: &str = "this_pc_collapsed";
 
-/// Keys a map saved under path keys of settings version 1 or earlier again with
-/// [`arke_core::path::key`] (see [`Settings::migrate_to_2`]).
+/// Keys a map of custom names saved by settings version 1 or earlier again, in the form
+/// [`crate::place_names::key`] saves (see [`Settings::migrate_to_2`]).
 fn rekey_paths<V>(names: &mut std::collections::BTreeMap<String, V>) {
     // New keys whose entry came from an old key without `\\?\`.
     let mut plain = std::collections::HashSet::new();
     for (old, value) in std::mem::take(names) {
-        let mut new = arke_core::path::key(Path::new(&old));
-        // The old key wrote a drive root `z:`.
-        if let Some(root) = bare_drive_root(&new) {
-            new = root.to_string_lossy().into_owned();
-        }
+        // An old drive root `z:` stays `z:`, which is also the saved form.
+        let new = crate::place_names::key(Path::new(&old));
         let is_plain = !old.starts_with(r"\\?\");
         if names.contains_key(&new) && (!is_plain || plain.contains(&new)) {
             continue;
@@ -1898,9 +1895,11 @@ impl Settings {
     }
 
     /// Version 1 to 2: paths compare by one rule, [`arke_core::path::key`], where each feature
-    /// had its own. The maps saved under a path key are keyed again: the old key kept a `\\?\`
-    /// prefix and wrote a drive root as `z:` (now `z:\`). Two old keys of one place keep the
-    /// entry of the one without `\\?\` (what a lookup found before), else the first.
+    /// had its own. The custom names are keyed again in the form they are now saved under
+    /// ([`crate::place_names::key`]): the old key kept a `\\?\` prefix, and a hand-edited file
+    /// may hold `/` or capitals. A drive root stays `z:`, the form older versions read, so a
+    /// downgrade still finds the name. Two old keys of one place keep the entry of the one
+    /// without `\\?\` (what a lookup found before), else the first.
     ///
     /// Lists of folders keep their paths as written, except a drive written bare (`D:`): the old
     /// rules took it as the drive's root, the new one as the current folder on the drive, so it
@@ -3614,8 +3613,8 @@ mod tests {
     }
 
     /// Names saved under the path keys of version 1 (a drive root as `z:`, a `\\?\` path, letter
-    /// case) are found through `arke_core::path::key` after loading; a file already at version 2
-    /// is read as it is.
+    /// case) are found after loading, and a drive root stays `z:` so older versions still find it;
+    /// a file already at version 2 is read as it is.
     #[cfg(windows)]
     #[test]
     fn path_keyed_maps_are_keyed_again() {
@@ -3626,6 +3625,7 @@ mod tests {
                 "version": 1,
                 "place_names": {
                     "z:": "Media",
+                    "\\\\?\\z:": "Media (verbatim)",
                     "\\\\?\\c:\\users\\me\\nas": "Verbatim",
                     "\\\\?\\unc\\nas\\docs": "Docs (verbatim)",
                     "\\\\nas\\docs": "Docs",
@@ -3638,6 +3638,11 @@ mod tests {
         );
         assert_eq!(old.version, SETTINGS_VERSION);
         assert_eq!(old.place_name(Path::new(r"Z:\")), Some("Media"));
+        assert_eq!(
+            old.place_names["z:"], "Media",
+            "a renamed drive keeps the key older versions look up"
+        );
+        assert!(!old.place_names.contains_key(r"z:\"));
         assert_eq!(
             old.place_name(Path::new(r"C:\Users\Me\NAS")),
             Some("Verbatim")
@@ -3657,10 +3662,21 @@ mod tests {
         );
         assert_eq!(old.search_excluded, [PathBuf::from(r"e:\")]);
 
-        let current = read(r#"{"version": 2, "place_names": {"z:": "Media"}, "pinned": ["D:"]}"#);
-        assert_eq!(current.place_names["z:"], "Media");
-        assert_eq!(current.place_name(Path::new(r"Z:\")), None);
+        let current = read(
+            r#"{"version": 2, "place_names": {"z:": "Media", "Y:/": "Mixed"}, "pinned": ["D:"]}"#,
+        );
+        assert_eq!(
+            current.place_names["z:"], "Media",
+            "a version 2 file keeps a drive root under `z:`, the old key"
+        );
+        assert_eq!(current.place_name(Path::new(r"Z:\")), Some("Media"));
+        assert_eq!(current.place_names["Y:/"], "Mixed", "not migrated again");
         assert_eq!(current.pinned, [PathBuf::from("D:")]);
+
+        // Renaming a drive now writes the old key too.
+        let mut renamed = Settings::default();
+        renamed.rename_place(Path::new(r"X:\"), "Backup", "");
+        assert_eq!(renamed.place_names["x:"], "Backup");
     }
 
     /// A backup exported from a later version's settings keeps its unknown keys and version
