@@ -5,10 +5,12 @@ use gpui::{AnyElement, ClickEvent, Context, Entity, Focusable as _, Window, div,
 use rust_i18n::t;
 
 use super::rows::{
-    card, choice, command_field, group, regroup, set, sub_row, sub_row_with, switch, text_button,
+    Ui, card, choice, command_field, group, regroup, set, sub_row, sub_row_with, switch,
+    text_button,
 };
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
+use crate::explorer::drop_policy::DragDefault;
 use crate::settings::{NavScope, Settings};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
@@ -184,7 +186,7 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElem
     let copy_focused = page.copy_input.focus_handle(cx).is_focused(window);
     files.push(group(
         Some(t!("settings.group_file_ops")),
-        file_ops_rows(s, (&page.copy_input, copy_focused)),
+        file_ops_rows(s, (&page.copy_input, copy_focused), ui),
     ));
     files
 }
@@ -269,12 +271,31 @@ fn preview_card(s: &crate::settings::Settings, input: (&Entity<TextInput>, bool)
         .into_any_element()
 }
 
-/// Copy and move engine: the same-drive queue, verify after copy, and the external copy program.
+/// Copy and move: what a plain drag does, the same-drive queue, verify after copy, and the external
+/// copy program.
 fn file_ops_rows(
     s: &crate::settings::Settings,
     copy: (&Entity<TextInput>, bool),
+    ui: &Ui,
 ) -> Vec<AnyElement> {
     vec![
+        // The onboarding's Total / Double Commander preset sets this too; here it can be changed
+        // back without redoing the setup.
+        card(
+            Icon::Copy,
+            t!("settings.drag_default"),
+            None,
+            choice(
+                "drag-default",
+                &[
+                    (DragDefault::Explorer, t!("settings.drag_default_explorer")),
+                    (DragDefault::Copy, t!("settings.drag_default_copy")),
+                ],
+                s.drag_default,
+                |st, v| st.drag_default = v,
+                ui,
+            ),
+        ),
         card(
             Icon::Drive,
             t!("settings.queue_same_drive"),

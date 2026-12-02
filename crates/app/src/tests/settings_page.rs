@@ -579,3 +579,50 @@ fn first_run_card_can_be_dismissed(cx: &mut TestAppContext) {
     assert!(s.onboarding_done, "not shown again on this first run");
     assert!(cx.debug_bounds("welcome").is_none());
 }
+
+/// Settings › Files › Copy and move: the dropdown for a drag with no key held opens on the current
+/// choice, and picking the other one changes the setting (the store writes it to disk).
+#[gpui::test]
+fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppContext) {
+    use crate::explorer::drop_policy::DragDefault;
+    use crate::settings::SettingsStore;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    // Tall enough that the whole Files page is in view.
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(4000.)));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.drag_default = DragDefault::Copy, cx);
+        });
+    });
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        ws.settings_category_for_test(&t!("settings.files"), cx);
+    });
+    cx.run_until_parked();
+    let cursor = |cx: &mut VisualTestContext| {
+        read_settings(&ws, cx, |p, _| p.dropdown_cursor_for_test())
+            .flatten()
+            .expect("the list is open")
+    };
+
+    let button = cx
+        .debug_bounds("drag-default")
+        .expect("the drag dropdown is drawn on the Files page");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cursor(cx), (1, false), "the list opens on \"Always copy\"");
+
+    cx.simulate_keystrokes("up");
+    assert_eq!(cursor(cx), (0, true));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(settings(cx).drag_default, DragDefault::Explorer);
+    assert_eq!(
+        read_settings(&ws, cx, |p, _| p.dropdown_cursor_for_test()).flatten(),
+        None,
+        "Enter closes the list"
+    );
+}

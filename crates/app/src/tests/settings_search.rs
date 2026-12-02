@@ -251,3 +251,15 @@ fn a_category_ends_the_search(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("settings-search-results").is_none());
     assert_eq!(target(&ws, cx), (2, None));
 }
+
+/// What a drag with no key does is found by its name, on the Files page.
+#[gpui::test]
+fn the_drag_default_setting_is_found(cx: &mut TestAppContext) {
+    let (ws, cx) = settings_window(cx);
+    let title = t!("settings.drag_default").into_owned();
+    let found = search(&ws, cx, &title.to_lowercase());
+    assert_eq!(found.first(), Some(&(1, title.clone())), "{found:?}");
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(target(&ws, cx), (1, Some(title)), "Files, with the row lit");
+}
