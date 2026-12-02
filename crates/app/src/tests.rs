@@ -34,6 +34,7 @@ mod blank_disc;
 mod click_parity;
 mod column_view;
 mod compress;
+mod confirm_keys;
 mod conflicts;
 mod dialog_keys;
 mod dividers;

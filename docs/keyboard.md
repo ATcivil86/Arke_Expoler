@@ -80,7 +80,15 @@ Changing files:
 | Ctrl+Shift+A | Add to shelf |
 | Ctrl+H | Show or hide hidden items |
 
-In confirmation dialogs, Enter confirms and Esc cancels.
+In confirmation dialogs (before deleting, on an extension change), the keyboard starts on the
+confirm button:
+
+| Keys | Action |
+| --- | --- |
+| Left · Right · Tab · Shift+Tab | Move between the buttons |
+| Enter · Space | Press the button the keyboard is on |
+| Y | Confirm |
+| N · Esc | Cancel |
 
 When a copy or move meets names that are already taken, Arke lists them in one dialog:
 
