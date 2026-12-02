@@ -100,6 +100,7 @@ mod quick_access;
 mod recycle_bin;
 mod remote_shell;
 mod resident;
+mod resident_service;
 mod saved_workspaces;
 mod search_history;
 mod session;
@@ -150,10 +151,12 @@ use crate::follow_settings::{
 };
 use crate::instance::{NEW_WINDOW_ARG, OpenRequest, Page, Request, SendOutcome};
 use crate::open_request::{
-    bring_forward_to_search, handle_open, handle_search, open_fresh, open_target, search_computer,
-    select_items, shell_window, unix_ms_now,
+    bring_forward_to_search, open_fresh, open_target, search_computer, shell_window, unix_ms_now,
 };
 use crate::platform::SystemShell;
+use crate::resident_service::{
+    HandOff, hand_off, quit_with_last_window_unless_resident, start_resident_service,
+};
 use crate::window_place::use_mica;
 use crate::workspace::Workspace;
 use arke_core::takeover::Target;
@@ -607,102 +610,6 @@ fn app_main(mut args: Args) {
             cx.activate(true);
         }
     });
-}
-
-/// In resident mode with "Keep running in background" off: quit when the last window closes.
-fn quit_with_last_window_unless_resident(cx: &mut App) {
-    cx.on_window_closed(|cx, _| {
-        let keep = settings::SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .keep_running;
-        if !keep && cx.windows().is_empty() {
-            log::info!("background residency off: last window closed, quitting");
-            update_quiet::quit(update_quiet::QuitReason::User, cx);
-        }
-    })
-    .detach();
-}
-
-enum HandOff {
-    /// Resident process opened the window; this process can exit
-    Done,
-    /// No resident process; this one becomes resident
-    BecomeResident(instance::Listener),
-    /// Resident process unresponsive (or we lost the race and can't connect); open a window here
-    /// without residency
-    Standalone,
-}
-
-fn hand_off(request: &Request) -> HandOff {
-    for _ in 0..2 {
-        match instance::send(request, instance::CLIENT_TIMEOUT) {
-            SendOutcome::Delivered => return HandOff::Done,
-            SendOutcome::Failed => {
-                log::warn!("resident process did not respond in time, running standalone");
-                return HandOff::Standalone;
-            }
-            SendOutcome::NoServer => {
-                if matches!(request, Request::Quit) {
-                    return HandOff::Standalone;
-                }
-                if let Some(listener) = instance::listen() {
-                    return HandOff::BecomeResident(listener);
-                }
-                // Two Arkes launched together and the other became resident first: retry the
-                // handoff once.
-            }
-        }
-    }
-    HandOff::Standalone
-}
-
-fn start_resident_service(
-    cx: &mut App,
-    listener: instance::Listener,
-    services: Services,
-    api_queue: flume::Sender<api::Action>,
-) {
-    let (tx, rx) = flume::unbounded::<(Request, Instant, flume::Sender<bool>)>();
-    instance::serve(listener, move |request| {
-        // `arke.exe --api`: answered here, from the snapshot, without waiting for the UI thread.
-        if let Request::Api(json) = &request {
-            return instance::Reply::Data(api::serve(
-                json.as_bytes(),
-                api::Target::LastUsed,
-                &api_queue,
-            ));
-        }
-        let received = Instant::now();
-        let (ack_tx, ack_rx) = flume::bounded(1);
-        if tx.send((request, received, ack_tx)).is_err() {
-            return instance::Reply::Status(false);
-        }
-        // If the UI thread doesn't handle it in time, reply failure so the sender opens its own
-        // window.
-        instance::Reply::Status(
-            ack_rx
-                .recv_timeout(instance::SERVER_ACK_TIMEOUT)
-                .unwrap_or(false),
-        )
-    });
-    cx.spawn(async move |cx| {
-        while let Ok((request, received, ack)) = rx.recv_async().await {
-            let handled = cx.update(|cx| match request {
-                Request::Quit => {
-                    update_quiet::quit(update_quiet::QuitReason::Other, cx);
-                    true
-                }
-                Request::Select { folder, items } => select_items(cx, &services, &folder, &items),
-                Request::Open(open) => handle_open(cx, &services, open, received),
-                Request::Search(text) => handle_search(cx, &services, text, received),
-                // Answered on the pipe thread.
-                Request::Api(_) => false,
-            });
-            let _ = ack.send(handled);
-        }
-    })
-    .detach();
 }
 
 /// The integration API (`api.rs`): requests sent to any window as `WM_COPYDATA` are answered in its
