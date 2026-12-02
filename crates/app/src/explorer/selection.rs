@@ -431,6 +431,20 @@ impl Explorer {
             self.toggle_similar(cx);
             return;
         }
+        // Enter on several selected items opens them all, as in File Explorer (#747).
+        // Folders alone keep the old way: Enter enters the one under the cursor.
+        if self.search.mode || self.selection.len() > 1 {
+            let targets = self.menu_targets();
+            let files: Vec<PathBuf> = targets
+                .into_iter()
+                .filter(|(_, is_dir)| !is_dir)
+                .map(|(path, _)| path)
+                .collect();
+            if files.len() > 1 {
+                self.open_files(files, cx);
+                return;
+            }
+        }
         if let Some(ix) = self.current_cursor() {
             self.open_index(ix, cx);
         }
@@ -530,6 +544,42 @@ impl Explorer {
                 return;
             }
             if let Err(error) = shell.open(&path, Some(sort)) {
+                let _ = tx.send(AppEvent::OpenFailed { path, error });
+            }
+        });
+    }
+
+    /// Opens several files at once (#747): those that open with the same program go to it in one
+    /// call, as File Explorer hands them over, so three videos open as one playlist in one
+    /// window. Shortcuts open one by one (one to a folder opens it in Arke). A single file
+    /// takes [`Self::open_file`]'s way.
+    pub(in crate::explorer) fn open_files(&self, mut paths: Vec<PathBuf>, cx: &mut App) {
+        if paths.len() < 2 {
+            if let Some(path) = paths.pop() {
+                self.open_file(path, cx);
+            }
+            return;
+        }
+        let is_shortcut =
+            |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+        let (shortcuts, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(is_shortcut);
+        for path in shortcuts {
+            self.open_file(path, cx);
+        }
+        if files.len() < 2 {
+            for path in files {
+                self.open_file(path, cx);
+            }
+            return;
+        }
+        for path in &files {
+            crate::search_history::SearchHistory::record(path, false, cx);
+        }
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        let sort = self.sort;
+        spawn_thread("shell-open", move || {
+            for (path, error) in shell.open_many(&files, Some(sort)) {
                 let _ = tx.send(AppEvent::OpenFailed { path, error });
             }
         });
