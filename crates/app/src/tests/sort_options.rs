@@ -47,11 +47,7 @@ fn open_sort_submenu(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
         .position(|l| *l == sort_by)
         .unwrap_or_else(|| panic!("no Sort by in {labels:?}"));
     assert_eq!(labels[ix - 1], format!("{} ›", t!("menu.view")));
-    view.update(cx, |v, _| {
-        if let Some(menu) = v.context_menu.open.as_mut() {
-            menu.highlight_for_test(ix);
-        }
-    });
+    super::popup_menus::highlight_row(cx, &t!("settings.sort_by"));
     cx.simulate_keystrokes("right");
 }
 

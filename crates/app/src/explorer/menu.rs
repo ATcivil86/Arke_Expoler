@@ -842,13 +842,6 @@ impl ContextMenu {
         entries
     }
 
-    /// Test helper: highlight top-level row `ix`, as the keyboard would.
-    #[cfg(test)]
-    pub(crate) const fn highlight_for_test(&mut self, ix: usize) {
-        self.highlighted = Some(ix);
-        self.keyboard = true;
-    }
-
     /// Test helper: the shortcut shown on the top-level item labeled `label`.
     #[cfg(test)]
     pub(crate) fn shortcut_of(&self, label: &str) -> Option<&'static str> {

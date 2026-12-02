@@ -156,16 +156,7 @@ fn a_pinned_command_shows_before_the_whole_windows_menu(cx: &mut TestAppContext)
     assert!(!rows.contains(&"Desktop".to_owned()), "{rows:?}");
 
     // Choosing it runs it in 7-Zip's own menu; the whole menu is released when it comes.
-    let at = rows
-        .iter()
-        .position(|r| r == "Compress with 7-Zip")
-        .unwrap();
-    view.update(cx, |v, cx| {
-        if let Some(menu) = v.context_menu.open.as_mut() {
-            menu.highlight_for_test(at);
-        }
-        cx.notify();
-    });
+    super::popup_menus::highlight_row(cx, "Compress with 7-Zip");
     cx.simulate_keystrokes("enter");
     wait_shell("ran in 7-Zip's menu", || {
         !shell.shell_invoked.lock().is_empty()
@@ -337,15 +328,9 @@ fn registry_and_packaged_commands_show_and_run_on_their_own(cx: &mut TestAppCont
         std::thread::sleep(Duration::from_millis(5));
     }
     let rows = rows_above_more_options(&view, cx);
-    let git = rows.iter().position(|r| r == "Open Git Bash here").unwrap();
     assert!(rows.contains(&"Open in Terminal".to_owned()), "{rows:?}");
     // Chosen before its source answered: nothing runs yet.
-    view.update(cx, |v, cx| {
-        if let Some(menu) = v.context_menu.open.as_mut() {
-            menu.highlight_for_test(git);
-        }
-        cx.notify();
-    });
+    super::popup_menus::highlight_row(cx, "Open Git Bash here");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(shell.shell_invoked.lock().is_empty());
@@ -433,14 +418,7 @@ fn a_command_in_a_packaged_submenu_shows_on_its_own(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
-    let rows = rows_above_more_options(&view, cx);
-    let at = rows.iter().position(|r| r == "Extract here").unwrap();
-    view.update(cx, |v, cx| {
-        if let Some(menu) = v.context_menu.open.as_mut() {
-            menu.highlight_for_test(at);
-        }
-        cx.notify();
-    });
+    super::popup_menus::highlight_row(cx, "Extract here");
     cx.simulate_keystrokes("enter");
     wait_shell("ran in NanaZip's menu", || {
         !shell.shell_invoked.lock().is_empty()
@@ -644,16 +622,7 @@ fn a_command_in_a_cascading_menu_shows_on_its_own(cx: &mut TestAppContext) {
     wait_for(cx, "row drawn ahead", |cx| {
         rows_above_more_options(&view, cx).contains(&"01_one".to_owned())
     });
-    let at = rows_above_more_options(&view, cx)
-        .iter()
-        .position(|r| r == "01_one")
-        .unwrap();
-    view.update(cx, |v, cx| {
-        if let Some(menu) = v.context_menu.open.as_mut() {
-            menu.highlight_for_test(at);
-        }
-        cx.notify();
-    });
+    super::popup_menus::highlight_row(cx, "01_one");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(
@@ -1223,17 +1192,7 @@ fn more_options_explains_its_pins_once(cx: &mut TestAppContext) {
     assert!(items(&view, cx).contains(&hint), "{:?}", items(&view, cx));
     assert!(!seen(cx), "not until More options opens");
 
-    let more = format!("{} ›", t!("menu.more_options"));
-    let at = menu_labels(&view, cx)
-        .unwrap_or_default()
-        .iter()
-        .position(|l| *l == more)
-        .expect("More options in the menu");
-    view.update(cx, |v, _| {
-        if let Some(menu) = v.context_menu.open.as_mut() {
-            menu.highlight_for_test(at);
-        }
-    });
+    super::popup_menus::highlight_row(cx, &t!("menu.more_options"));
     cx.simulate_keystrokes("right");
     cx.run_until_parked();
     assert!(seen(cx), "shown once");

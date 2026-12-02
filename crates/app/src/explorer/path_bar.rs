@@ -348,12 +348,6 @@ fn matching<'a>(names: impl IntoIterator<Item = (&'a str, bool)>, prefix: &str) 
 }
 
 impl Explorer {
-    /// A path is being typed in the path bar.
-    #[cfg(test)]
-    pub(crate) const fn editing_path_for_test(&self) -> bool {
-        self.path_bar.editing
-    }
-
     // ───────────────────────── Folder menus (› and "…") ─────────────────────────
 
     /// List folders in `dir` in the background. Results go to `handle_path_folders`.

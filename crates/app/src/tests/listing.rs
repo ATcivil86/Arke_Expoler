@@ -43,15 +43,15 @@ fn hung_network_share_never_blocks_ui(cx: &mut TestAppContext) {
     // While hung, navigate elsewhere via the path bar using the keyboard.
     cx.dispatch_action(FocusPathBar);
     cx.run_until_parked();
-    assert!(view.update(cx, |v, _| v.editing_path_for_test()));
+    assert!(super::path_bar::editing_path(cx));
     cx.simulate_input(r"C:\other");
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "load C:\\other", loaded(r"C:\other"));
     view.update(cx, |v, _| {
         assert_eq!(names(v).len(), 5);
         assert!(!v.show_loading);
-        assert!(!v.editing_path_for_test());
     });
+    assert!(!super::path_bar::editing_path(cx));
 
     // Release the hung share: the result is stale and must be dropped.
     fs.release_all();

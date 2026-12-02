@@ -582,13 +582,6 @@ impl Explorer {
         px(self.path_bar_share())
     }
 
-    /// Tests: "⋯" pressed, wherever it is.
-    #[cfg(test)]
-    pub(crate) fn open_more_menu_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let size = window.viewport_size();
-        self.open_more_menu(gpui::point(size.width / 2., size.height / 3.), window, cx);
-    }
-
     /// Tests: the pane row's slots and what its layout was decided from, to say why a row came
     /// out as it did.
     #[cfg(test)]

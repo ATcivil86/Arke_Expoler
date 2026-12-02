@@ -422,15 +422,16 @@ fn a_screen_reader_can_press_and_open(cx: &mut TestAppContext) {
 /// header buttons (there even while nothing has finished) and a running job's Cancel.
 #[gpui::test]
 fn the_ops_list_is_named(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     let _running = cx.update(|_, cx| {
         crate::op_center::OpCenter::begin(cx, "op.copy", Some(("a.txt".to_owned(), 4))).1
     });
-    let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    view.update(cx, |v, cx| {
-        v.ops_list.open_for_test();
-        cx.notify();
-    });
+    // Its button pressed where it is drawn.
+    tree(cx);
+    let button = cx
+        .debug_bounds("op-center")
+        .expect("the operation center's button");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
     let t = tree(cx);
     assert_eq!(unnamed(&t), Vec::<String>::new(), "operation center open");
     assert_eq!(role(named(&t, &t!("ops.center_title"))), "List");

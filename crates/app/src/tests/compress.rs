@@ -170,7 +170,7 @@ fn typing_in_the_path_bar_is_left_alone(cx: &mut TestAppContext) {
     list(&fs, &view, cx, &dir, "Report.zip");
     assert_eq!(renaming(&view, cx), None);
     assert_eq!(selected(&view, cx), ["Report.zip"]);
-    assert!(view.update(cx, |v, _| v.editing_path_for_test()));
+    assert!(super::path_bar::editing_path(cx));
 }
 
 #[gpui::test]

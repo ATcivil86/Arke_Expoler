@@ -52,14 +52,9 @@ fn first(key: &str) -> Vec<String> {
         .collect()
 }
 
-/// Highlights top-level row `ix` of the open menu, as the keyboard would.
-fn highlight(view: &Entity<Explorer>, cx: &mut VisualTestContext, ix: usize) {
-    view.update(cx, |v, cx| {
-        if let Some(menu) = v.context_menu.open.as_mut() {
-            menu.highlight_for_test(ix);
-        }
-        cx.notify();
-    });
+/// Highlights the row labelled `label` in the level the keys move in, as the keyboard does.
+fn highlight(cx: &mut VisualTestContext, label: &str) {
+    super::popup_menus::highlight_row(cx, label);
 }
 
 fn labels_at(view: &Entity<Explorer>, cx: &mut VisualTestContext, level: usize) -> Vec<String> {
@@ -103,8 +98,7 @@ fn the_new_entries_are_grouped_and_move_to_new_folder_can_be_hidden(cx: &mut Tes
         labels.last(),
         Some(&icons(Some(t!("menu.new_folder").into_owned())))
     );
-    let at = labels.iter().position(|l| *l == new).unwrap();
-    highlight(&view, cx, at);
+    highlight(cx, &t!("menu.new"));
     cx.simulate_keystrokes("right");
     assert_eq!(
         labels_at(&view, cx, 1),
@@ -345,8 +339,7 @@ fn a_whole_windows_submenu_can_be_pinned(cx: &mut TestAppContext) {
 
     right_click(&view, cx, Some(0));
     wait_more_options(&view, cx);
-    let slot = row_of(&view, cx, &more);
-    highlight(&view, cx, slot);
+    highlight(cx, &t!("menu.more_options"));
     cx.simulate_keystrokes("right");
     let rows = labels_at(&view, cx, 1);
     let send_to = rows.iter().position(|l| l == "Send to ›").unwrap();
@@ -363,7 +356,7 @@ fn a_whole_windows_submenu_can_be_pinned(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     let at = row_of(&view, cx, &more) - 1;
     assert_eq!(menu_labels(&view, cx).unwrap()[at], "Send to ›");
-    highlight(&view, cx, at);
+    highlight(cx, "Send to");
     cx.simulate_keystrokes("right");
     assert_eq!(labels_at(&view, cx, 1), ["Desktop", "Mail recipient"]);
     let session = view
@@ -425,7 +418,7 @@ fn a_pinned_submenu_filled_on_opening_fills_once(cx: &mut TestAppContext) {
         shell.submenus_filled.lock().is_empty(),
         "nothing fills before it opens"
     );
-    highlight(&view, cx, at);
+    highlight(cx, "Give access to");
     cx.simulate_keystrokes("right");
     assert_eq!(labels_at(&view, cx, 1), [t!("menu.loading").into_owned()]);
     let _ = open_gate.send(());
@@ -439,14 +432,9 @@ fn a_pinned_submenu_filled_on_opening_fills_once(cx: &mut TestAppContext) {
 
     // Under "More options" it is filled already.
     cx.simulate_keystrokes("left");
-    let more_at = row_of(&view, cx, &more);
-    highlight(&view, cx, more_at);
+    highlight(cx, &t!("menu.more_options"));
     cx.simulate_keystrokes("right");
-    let give = labels_at(&view, cx, 1)
-        .iter()
-        .position(|l| l == "Give access to ›")
-        .unwrap();
-    highlight(&view, cx, give);
+    highlight(cx, "Give access to");
     cx.simulate_keystrokes("right");
     assert_eq!(labels_at(&view, cx, 2), ["Remove access"]);
     cx.run_until_parked();
@@ -454,7 +442,7 @@ fn a_pinned_submenu_filled_on_opening_fills_once(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("left left");
 
     // Back up top: the keyboard goes in and the first row runs in the Windows menu.
-    highlight(&view, cx, at);
+    highlight(cx, "Give access to");
     cx.simulate_keystrokes("right enter");
     wait_shell("ran the pinned submenu's command", || {
         !shell.shell_invoked.lock().is_empty()

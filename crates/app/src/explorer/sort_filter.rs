@@ -430,11 +430,6 @@ impl Explorer {
     }
 
     #[cfg(test)]
-    pub(crate) fn focus_list_for_test(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.list_focus, cx);
-    }
-
-    #[cfg(test)]
     pub(crate) fn filter_focused_for_test(&self, window: &Window, cx: &App) -> bool {
         self.filter_input
             .read(cx)
