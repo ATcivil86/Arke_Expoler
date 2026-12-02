@@ -43,6 +43,7 @@ mod elevate;
 mod external_programs;
 mod extract_queue;
 mod favorites;
+mod focus_back_by_size;
 mod follow_rename;
 mod folder_views;
 mod idle;

@@ -522,6 +522,7 @@ impl Explorer {
             // The folder we came from goes to the middle, as in Explorer.
             self.scroll_to_cursor = (!keep.is_empty()).then_some(ScrollStrategy::Center);
             self.selection = Selection::default();
+            self.arrival_focus = keep.first().cloned();
             if !keep.is_empty() {
                 let first = Arc::clone(&keep[0]);
                 self.selection.select_names(keep);
