@@ -19,11 +19,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use arke_core::dirsize::{self, Category, Space, Usage};
+use arke_core::dirsize::{Category, Space, Usage};
 use arke_core::exif::PhotoInfo;
-use arke_core::filetype::{
-    FileKind, can_thumbnail, can_video_thumbnail, file_kind, wants_system_icon, wants_type_icon,
-};
+use arke_core::filetype::{FileKind, file_kind};
 use arke_core::format::{format_count, format_size, type_label};
 use arke_core::takeover::Target;
 use arke_core::{Entry, EntryKind};
@@ -45,9 +43,13 @@ use crate::theme::{self, UiFont as _};
 
 mod count;
 mod hash;
+mod read;
 
 use count::{Fast, coalesce, count_space, service_profiles, table_reader};
 use hash::hash_file;
+use read::read_items;
+
+pub(crate) use read::on_disk_of;
 
 actions!(properties, [CloseProperties]);
 
@@ -72,8 +74,6 @@ fn sc(base: f32) -> f32 {
 const LABEL_W: gpui::Pixels = px(100.);
 /// Picture or icon of the item at the top.
 const HERO: gpui::Pixels = px(96.);
-/// The picture is decoded this big (device pixels).
-const HERO_DECODE: u32 = 320;
 /// Estimated heights, to size the window to its content.
 const EST_TITLE: f32 = 44.;
 const EST_FOOTER: f32 = 56.;
@@ -1429,8 +1429,6 @@ fn show_in_arke(folder: PathBuf, select: Vec<Arc<str>>, new_tab: bool, cx: &mut 
     });
 }
 
-// ───────────────────────────── Background reads ─────────────────────────────
-
 /// Every file and folder below `root`, links not followed. Background thread.
 fn descendants(fs: &dyn arke_core::Fs, root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -1452,145 +1450,6 @@ fn descendants(fs: &dyn arke_core::Fs, root: &Path) -> Vec<PathBuf> {
         }
     }
     found
-}
-
-/// Reads what the window shows about `targets`. Background thread.
-///
-/// `ready` is called with what counting needs (the rows, their details and the drive's cluster
-/// size) as soon as that is read, before the slower shell calls (picture, program, places).
-fn read_items(
-    services: &Services,
-    targets: &[(PathBuf, bool)],
-    ready: &mut dyn FnMut(&[Row], FileDetails, u64),
-) -> Loaded {
-    let shell = &services.shell;
-    let root = targets.first().and_then(|(p, _)| root_of(p));
-    let volume = root.as_deref().and_then(|r| shell.volume_info(r));
-    let cluster = volume.as_ref().map_or(0, |v| v.cluster);
-    let mut rows = Vec::new();
-    let mut unreadable = 0;
-    for (path, _) in targets {
-        if is_drive_root(path) {
-            rows.push(Row {
-                path: path.clone(),
-                entry: Entry::new(path.display().to_string(), EntryKind::Dir, 0, None, 0),
-            });
-            continue;
-        }
-        match services.fs.stat(path) {
-            Ok(entry) => rows.push(Row {
-                path: path.clone(),
-                entry,
-            }),
-            Err(err) => {
-                log::info!("properties: cannot read {}: {err}", path.display());
-                unreadable += 1;
-            }
-        }
-    }
-    let single = (targets.len() == 1).then(|| rows.first()).flatten();
-    let details = single
-        .filter(|r| !is_drive_root(&r.path))
-        .map_or_default(|r| shell.file_details(&r.path));
-    ready(&rows, details, cluster);
-    let target = single
-        .filter(|r| r.entry.extension().eq_ignore_ascii_case("lnk"))
-        .and_then(|r| shell.shortcut_target(&r.path))
-        .map(|(target, _)| target);
-    let app = single
-        .filter(|r| !r.entry.is_dir_like())
-        .and_then(|r| shell.default_app(&r.path));
-    let drive = single.filter(|r| is_drive_root(&r.path)).map(|r| {
-        let (free, total) = shell
-            .disk_spaces(std::slice::from_ref(&r.path))
-            .first()
-            .map_or((0, 0), |(_, space)| *space);
-        let volume = volume.clone().unwrap_or_default();
-        Drive {
-            label: volume.label,
-            file_system: volume.file_system,
-            free,
-            total,
-        }
-    });
-    let (icon, picture, photo) = single.map_or((None, false, None), |r| hero_of(services, r));
-    // The mark is looked for on files that are here; a cloud file that is not is left alone.
-    let blocked = single
-        .filter(|r| !r.entry.is_dir_like() && !r.entry.is_cloud_placeholder())
-        .is_some_and(|r| shell.is_blocked(&r.path));
-    let places = if single.is_some_and(|r| r.entry.is_dir_like()) {
-        shell.load_places()
-    } else {
-        Vec::new()
-    };
-    Loaded {
-        rows,
-        unreadable,
-        details,
-        target,
-        app,
-        drive,
-        cluster,
-        icon,
-        picture,
-        photo,
-        blocked,
-        places,
-    }
-}
-
-/// The big picture at the top: a photo or a frame of a video where there is one, else the icon
-/// Windows has for the item. A cloud file that is not on this device is never opened for it
-/// (`can_thumbnail` and `wants_system_icon` leave those out), so it gets the kind icon.
-fn hero_of(services: &Services, row: &Row) -> (Option<Arc<RenderImage>>, bool, Option<PhotoMeta>) {
-    let entry = &row.entry;
-    if can_thumbnail(entry)
-        && let Ok(bytes) = services
-            .fs
-            .read(&row.path, arke_core::filetype::MAX_THUMBNAIL_SOURCE)
-        && let Ok(photo) = arke_core::thumbs::decode_photo(&bytes, HERO_DECODE)
-    {
-        let image = crate::media::to_render_image(photo.image);
-        return (
-            image.clone(),
-            image.is_some(),
-            Some(PhotoMeta {
-                width: photo.width,
-                height: photo.height,
-                info: photo.info,
-            }),
-        );
-    }
-    if can_video_thumbnail(entry)
-        && let Ok(Some(frame)) = services.shell.video_thumbnail(&row.path, HERO_DECODE)
-    {
-        let image = crate::media::to_render_image(frame);
-        return (image.clone(), image.is_some(), None);
-    }
-    let thumb = if wants_system_icon(entry) {
-        services
-            .shell
-            .file_icon(&row.path, crate::media::SYSTEM_ICON_SIZE)
-    } else if wants_type_icon(entry) {
-        services.shell.type_icon(entry.extension(), 0)
-    } else {
-        None
-    };
-    (thumb.and_then(crate::media::to_render_image), false, None)
-}
-
-/// What one file takes on disk: Windows' own number when it gave one, else estimated from the
-/// cluster size. A cloud file that is not on this device takes nothing, whatever was asked.
-pub(crate) fn on_disk_of(entry: &Entry, details: FileDetails, cluster: u64) -> u64 {
-    if entry.is_cloud_placeholder() {
-        return 0;
-    }
-    // Windows gives the bytes stored (the file's own size unless it is compressed or sparse);
-    // they take whole clusters, as File Explorer shows.
-    details.size_on_disk.map_or_else(
-        || dirsize::file_on_disk(entry, cluster),
-        |bytes| dirsize::round_to_clusters(bytes, cluster),
-    )
 }
 
 // ───────────────────────────── Drawing ─────────────────────────────
