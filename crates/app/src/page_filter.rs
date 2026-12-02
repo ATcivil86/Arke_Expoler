@@ -118,6 +118,10 @@ impl SearchBox {
         let input = cx.new(|cx| TextInput::new(SharedString::default(), cx));
         let events = cx.subscribe_in(&input, window, Self::on_input);
         let watched = page.clone();
+        #[expect(
+            clippy::used_underscore_binding,
+            reason = "the subscription is only kept so it lives as long as the box"
+        )]
         cx.defer_in(window, move |this: &mut Self, _, cx| {
             if let Some(page) = watched.upgrade() {
                 this._page = Some(cx.observe(&page, |_, _, cx| cx.notify()));

@@ -377,7 +377,7 @@ fn details(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestContext
     wait_until(cx, &view, "load", loaded(r"C:\w"));
     cx.simulate_resize(gpui::size(px(1600.), px(800.)));
     cx.update(|_, cx| {
-        crate::prefs::apply(&SettingsStore::global(cx).read(cx).settings.clone(), cx)
+        crate::prefs::apply(&SettingsStore::global(cx).read(cx).settings.clone(), cx);
     });
     cx.run_until_parked();
     (view, cx)

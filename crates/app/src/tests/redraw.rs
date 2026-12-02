@@ -155,7 +155,7 @@ fn dragging_a_column_width_redraws_every_list(cx: &mut TestAppContext) {
     cx.dispatch_action(NewTab);
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
-        assert_eq!(tab_paths(ws, cx).len(), 2, "a second tab")
+        assert_eq!(tab_paths(ws, cx).len(), 2, "a second tab");
     });
     let in_front = ws.update(cx, |ws, _| ws.active_view().clone());
     assert_ne!(in_front, behind, "the new tab is in front");

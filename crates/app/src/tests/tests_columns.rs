@@ -19,7 +19,7 @@ fn change_settings(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settin
 
 fn apply_prefs(cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
-        crate::prefs::apply(&SettingsStore::global(cx).read(cx).settings.clone(), cx)
+        crate::prefs::apply(&SettingsStore::global(cx).read(cx).settings.clone(), cx);
     });
     cx.run_until_parked();
 }
