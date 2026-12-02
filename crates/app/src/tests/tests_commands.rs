@@ -52,9 +52,7 @@ fn current(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> PathBuf {
 fn open_shortcuts(ws: &Entity<Workspace>, cx: &mut VisualTestContext, query: &str) {
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.shortcuts"), cx);
-    });
+    settings_category(cx, &t!("settings.shortcuts"));
     cx.run_until_parked();
     let search = read_settings(ws, cx, |p, _| p.shortcuts_search_for_test())
         .expect("the search box should be drawn");

@@ -720,13 +720,11 @@ fn grouped_details_have_clickable_headers(cx: &mut TestAppContext) {
 fn column_chips_wrap_in_a_narrow_window(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.simulate_resize(gpui::size(gpui::px(820.), gpui::px(900.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.sorting"), cx);
-    });
+    settings_category(cx, &t!("settings.sorting"));
     for _ in 0..3 {
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();

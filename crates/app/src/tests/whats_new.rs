@@ -152,9 +152,7 @@ fn settings_about_shows_it_and_turns_it_off(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
 
     assert!(settings(cx).whats_new_auto, "on by default");
@@ -191,13 +189,11 @@ fn opened_urls(cx: &mut VisualTestContext) -> Vec<String> {
 fn the_about_star_button_only_opens_github(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
     let before = settings(cx);
     assert_eq!(opened_urls(cx), Vec::<String>::new());
@@ -399,14 +395,12 @@ fn corner_cards_stay_in_the_corner_with_motion_on(cx: &mut TestAppContext) {
 fn switching_the_channel_drops_the_old_answer(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
     change(cx, |st| st.update_channel_choice = Some(Channel::Stable));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
     click(cx, "update");
     cx.update(|_, cx| UpdateState::set_for_test(cx, UpdateState::UpToDate));

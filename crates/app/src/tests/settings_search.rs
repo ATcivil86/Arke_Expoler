@@ -167,9 +167,7 @@ fn enter_shows_the_page_and_lights_the_setting(cx: &mut TestAppContext) {
     assert!(scrolled < gpui::px(0.), "the page scrolled down to it");
 
     // Another page from the categories: nothing is lit there.
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.sorting"), cx);
-    });
+    settings_category(cx, &t!("settings.sorting"));
     settle(cx);
     assert!(cx.debug_bounds("settings-search-target").is_none());
 }
@@ -234,15 +232,7 @@ fn a_category_ends_the_search(cx: &mut TestAppContext) {
     let (ws, cx) = settings_window(cx);
     assert!(search(&ws, cx, "zzzz no such setting").is_empty());
     assert!(cx.debug_bounds("settings-search-results").is_some());
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.files"), cx);
-    });
-    settle(cx);
-    // The test hook only picks the page; pressing Down on the categories does what a click does.
-    cx.simulate_keystrokes("f6");
-    cx.run_until_parked();
-    assert!(!in_box(&ws, cx));
-    cx.simulate_keystrokes("down");
+    settings_category(cx, &t!("settings.files"));
     settle(cx);
     assert_eq!(typed(&ws, cx), "");
     assert!(cx.debug_bounds("settings-search-results").is_none());

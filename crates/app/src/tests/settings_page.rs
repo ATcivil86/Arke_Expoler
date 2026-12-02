@@ -183,13 +183,11 @@ fn search_settings_need_search_this_pc(cx: &mut TestAppContext) {
     use crate::settings::SettingsStore;
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     let skip_build = |cx: &mut VisualTestContext| settings(cx).search_skip_build_dirs;
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.search"), cx);
-    });
+    settings_category(cx, &t!("settings.search"));
     cx.run_until_parked();
     assert!(!settings(cx).global_search, "off by default");
     let click_switch = |cx: &mut VisualTestContext| {
@@ -221,9 +219,7 @@ fn the_wheel_over_dimmed_settings_scrolls_the_page(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1200.), px(500.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.search"), cx);
-    });
+    settings_category(cx, &t!("settings.search"));
     cx.run_until_parked();
     assert!(!settings(cx).global_search, "off by default");
     let page = |cx: &mut VisualTestContext| {
@@ -257,7 +253,7 @@ fn an_outdated_search_service_offers_an_update(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
-    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\o");
+    let (_ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\o");
     cx.update(|_, cx| {
         crate::global_search::GlobalSearch::init(
             Arc::clone(&fs) as Arc<dyn arke_core::Fs>,
@@ -270,9 +266,7 @@ fn an_outdated_search_service_offers_an_update(cx: &mut TestAppContext) {
     });
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.search"), cx);
-    });
+    settings_category(cx, &t!("settings.search"));
     let set = |cx: &mut VisualTestContext, outdated: Option<&str>| {
         cx.update(|_, cx| {
             let global = crate::global_search::GlobalSearch::global(cx).expect("global search");
@@ -309,9 +303,7 @@ fn the_settings_file_is_shown_in_arke(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
     let button = cx
         .debug_bounds("reveal-settings")
@@ -344,9 +336,7 @@ fn the_report_card_copies_the_support_address(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(2400.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     update_settings(&ws, cx, |p, _, cx| p.expand_card_for_test("report", cx));
     cx.run_until_parked();
     let copy = cx
@@ -372,9 +362,7 @@ fn the_wheel_over_the_report_scrolls_the_report_first(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1200.), px(600.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     update_settings(&ws, cx, |p, _, cx| p.expand_card_for_test("report", cx));
     cx.run_until_parked();
     let report: Vec<String> = (0..200).map(|i| format!("- line {i}")).collect();
@@ -484,9 +472,7 @@ fn uninstall_asks_before_removing(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.about"), cx);
-    });
+    settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
     assert!(
         cx.debug_bounds("uninstall-open").is_some(),
@@ -598,9 +584,7 @@ fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppConte
     });
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.files"), cx);
-    });
+    settings_category(cx, &t!("settings.files"));
     cx.run_until_parked();
     let cursor = |cx: &mut VisualTestContext| {
         read_settings(&ws, cx, |p, _| p.dropdown_cursor_for_test())

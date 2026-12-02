@@ -139,13 +139,11 @@ fn the_new_entries_are_grouped_and_move_to_new_folder_can_be_hidden(cx: &mut Tes
 fn menu_entries_reorder_by_drag_in_settings(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.simulate_resize(size(px(1400.), px(3000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.context_menu"), cx);
-    });
+    settings_category(cx, &t!("settings.context_menu"));
     refresh(cx);
     let above = |cx: &mut VisualTestContext, what: &str, a: &str, b: &str| {
         drawn(cx, &format!("{what} {a}")).top() < drawn(cx, &format!("{what} {b}")).top()
@@ -211,13 +209,11 @@ fn menu_entries_reorder_by_drag_in_settings(cx: &mut TestAppContext) {
 fn menu_rows_reorder_live_with_the_shared_drag(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.simulate_resize(size(px(1400.), px(3000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    ws.update(cx, |ws, cx| {
-        ws.settings_category_for_test(&t!("settings.context_menu"), cx);
-    });
+    settings_category(cx, &t!("settings.context_menu"));
     refresh(cx);
     let (from, to) = (drawn(cx, "menu-row properties"), drawn(cx, "menu-row open"));
     cx.simulate_mouse_down(from.center(), MouseButton::Left, Modifiers::none());
