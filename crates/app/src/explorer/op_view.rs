@@ -136,12 +136,6 @@ impl OpsList {
     pub(crate) const fn is_open(&self) -> bool {
         self.open
     }
-
-    /// Opens the list without marking the jobs seen, for a test that only looks at it.
-    #[cfg(test)]
-    pub(crate) const fn open_for_test(&mut self) {
-        self.open = true;
-    }
 }
 
 impl Explorer {

@@ -183,11 +183,10 @@ fn ctrl_f_opens_the_search_box_in_the_default_scope(cx: &mut TestAppContext) {
                 s.update(|st| st.search_default = wanted, cx);
             });
         });
-        // Out of the box (back to the list), then Ctrl+F.
-        view.update_in(cx, |v, window, cx| {
-            v.set_scope(Scope::Here, cx);
-            v.focus_list_for_test(window, cx);
-        });
+        // Out of the box (a click on the list's empty space), then Ctrl+F.
+        view.update(cx, |v, cx| v.set_scope(Scope::Here, cx));
+        let list = view.update(cx, |v, _| v.list_bounds_for_test());
+        cx.simulate_click(list.center(), Modifiers::none());
         cx.dispatch_action(FocusFilter);
         cx.run_until_parked();
         assert_eq!(scope(cx), wanted);
