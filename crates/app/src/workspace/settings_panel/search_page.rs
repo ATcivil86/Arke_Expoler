@@ -9,12 +9,11 @@ use gpui::{AnyElement, App, ClickEvent, Context, SharedString, div, prelude::*};
 use rust_i18n::t;
 
 use super::rows::{
-    Ui, card, choice, group, group_with, needs, row, row_desc, row_icon, row_text, set, sub_row,
-    switch, text_button,
+    Ui, card, card_min_h, choice, group, group_with, needs, row, row_desc, row_icon, row_text, set,
+    sub_row, switch, text_button,
 };
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
-use crate::keynav::KeyStop as _;
 use crate::settings::Settings;
 use crate::theme;
 

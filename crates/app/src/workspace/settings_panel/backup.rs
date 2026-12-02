@@ -230,6 +230,10 @@ impl Workspace {
 
 #[cfg(test)]
 impl SettingsPanel {
+    #[expect(
+        clippy::unused_self,
+        reason = "tests reach every settings hook through the panel entity"
+    )]
     pub(crate) fn import_settings_for_test(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         import_settings(path, Some(cx.entity().downgrade()), cx);
     }

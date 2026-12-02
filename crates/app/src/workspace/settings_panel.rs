@@ -23,9 +23,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable as _, KeyBinding,
-    Pixels, ScrollHandle, SharedString, Subscription, UniformListScrollHandle, WeakEntity, Window,
-    actions, div, point, prelude::*, px, svg,
+    AnimationExt as _, AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle,
+    Focusable as _, KeyBinding, Pixels, ScrollHandle, SharedString, Subscription,
+    UniformListScrollHandle, WeakEntity, Window, actions, div, point, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
@@ -502,7 +502,7 @@ impl Workspace {
     ) {
         // Esc closes the dropdown first; a second Esc leaves the page.
         if let Some(page) = &self.pages.settings
-            && page.panel.update(cx, |panel, cx| panel.close_dropdown(cx))
+            && page.panel.update(cx, SettingsPanel::close_dropdown)
         {
             return;
         }

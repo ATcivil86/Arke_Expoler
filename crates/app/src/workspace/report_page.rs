@@ -482,7 +482,7 @@ pub(super) fn report_card(
             // Settings closes and the log shows, selected, in the active tab.
             cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
                 if let Some(path) = crate::crashlog::log_path() {
-                    cx.emit(SettingsEvent::Reveal(path));
+                    cx.emit(SettingsEvent::Reveal(path.to_path_buf()));
                 }
             }),
         ));
