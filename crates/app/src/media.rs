@@ -421,8 +421,10 @@ fn folder_icon(
 
 /// Side to ask Windows for a system icon of a key with `px` (0: the fixed size).
 const fn icon_request_px(px: u32) -> u32 {
-    if px == 0 || px > MAX_ICON_PX {
+    if px == 0 {
         SYSTEM_ICON_SIZE
+    } else if px > MAX_ICON_PX {
+        MAX_ICON_PX
     } else {
         px
     }
