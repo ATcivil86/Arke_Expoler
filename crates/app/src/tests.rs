@@ -44,6 +44,7 @@ mod external_programs;
 mod extract_queue;
 mod favorites;
 mod focus_back_by_size;
+mod folder_merge;
 mod folder_views;
 mod follow_rename;
 mod idle;
