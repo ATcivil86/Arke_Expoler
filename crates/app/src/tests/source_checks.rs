@@ -88,8 +88,11 @@ fn ui_text_comes_from_locales() {
             if name == "tests.rs" {
                 continue;
             }
-            // Test code may spell out the text it expects; its keys must still exist.
-            let test_code = name.starts_with("tests/");
+            // Test code may spell out the text it expects; its keys must still exist. That
+            // includes a module's own `tests.rs` and `tests/` folder.
+            let test_code = name.starts_with("tests/")
+                || name.ends_with("/tests.rs")
+                || name.contains("/tests/");
             let source = std::fs::read_to_string(&path).unwrap();
             let lines: Vec<&str> = source.lines().collect();
             let mut in_dev_macro = false;
