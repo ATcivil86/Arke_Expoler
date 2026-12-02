@@ -2,7 +2,7 @@
 //! larger ones of dialogs, the quiet ones of the context bar and the subtle ones of lists.
 
 use gpui::{
-    AnyView, App, ClickEvent, Div, ElementId, Pixels, Rgba, SharedString, Stateful,
+    AnyView, App, ClickEvent, Div, ElementId, FocusHandle, Pixels, Rgba, SharedString, Stateful,
     StyleRefinement, Window, div, prelude::*, svg,
 };
 
@@ -79,6 +79,7 @@ pub struct Button {
     size: ButtonSize,
     disabled: bool,
     key_stop: bool,
+    focus: Option<FocusHandle>,
     in_row: bool,
     selector: Option<String>,
     on_click: Option<ClickHandler>,
@@ -97,6 +98,7 @@ impl Button {
             size: ButtonSize::default(),
             disabled: false,
             key_stop: false,
+            focus: None,
             in_row: false,
             selector: None,
             on_click: None,
@@ -133,6 +135,13 @@ impl Button {
     /// shows when it has the keyboard. Settings pages and their dialogs use this.
     pub fn key_stop(mut self) -> Self {
         self.key_stop = true;
+        self
+    }
+
+    /// Uses `focus` as its focus handle, so the caller can give it the keyboard (a dialog that
+    /// opens with the keyboard on its action). Ignored while disabled.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
         self
     }
 
@@ -182,6 +191,7 @@ impl Button {
             size,
             disabled,
             key_stop,
+            focus,
             in_row,
             selector,
             on_click,
@@ -215,6 +225,10 @@ impl Button {
         };
         let mut el = el
             .when(key_stop && enabled, KeyStop::key_stop)
+            // GPUI makes its own handles Tab stops each frame, not a caller's: the same here.
+            .when_some(focus.filter(|_| enabled), |d, focus| {
+                d.track_focus(&focus.tab_stop(key_stop))
+            })
             .when_some(group.clone(), InteractiveElement::group)
             .h(look.height)
             .px(pad)
