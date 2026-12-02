@@ -15,7 +15,7 @@ use std::rc::Rc;
 use arke_core::SortColumn;
 use gpui::{
     AnyElement, Context, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, ObjectFit,
-    Pixels, Window, div, img, prelude::*, px,
+    Pixels, Window, div, prelude::*, px,
 };
 
 use super::drop_policy::Role;
