@@ -600,22 +600,6 @@ impl SettingsPanel {
         cx.notify();
     }
 
-    #[cfg(test)]
-    pub(crate) fn search_for_test(&self) -> Entity<TextInput> {
-        self.search.input.clone()
-    }
-
-    /// The hits as last drawn: each one's page and title.
-    #[cfg(test)]
-    pub(crate) fn search_hits_for_test(&self) -> Vec<(usize, String)> {
-        self.search
-            .hits
-            .borrow()
-            .iter()
-            .map(|r| (r.page, r.title.to_string()))
-            .collect()
-    }
-
     /// The page shown and the row a hit lit there, if any.
     #[cfg(test)]
     pub(crate) fn search_target_for_test(&self) -> (usize, Option<String>) {
