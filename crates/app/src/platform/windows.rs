@@ -763,11 +763,7 @@ impl Shell for WinShell {
         }
         log_hidden_drives(hidden);
         places.extend(network_shortcuts());
-        places.extend(wsl_distros().into_iter().map(|name| Place {
-            path: PathBuf::from(format!(r"\\wsl.localhost\{name}")),
-            label: name,
-            kind: PlaceKind::Wsl,
-        }));
+        places.extend(wsl_distros().into_iter().map(wsl_place));
         places
     }
 
@@ -2782,6 +2778,15 @@ fn expand_env(text: &str) -> String {
     String::from_utf16_lossy(&buf[..len.saturating_sub(1)])
 }
 
+/// The place of the WSL distro `name`.
+fn wsl_place(name: String) -> Place {
+    Place {
+        path: PathBuf::from(format!(r"\\wsl.localhost\{name}")),
+        label: name,
+        kind: PlaceKind::Wsl,
+    }
+}
+
 /// Installed WSL distros, read from the registry where WSL keeps them (`Lxss\{id}`,
 /// `DistributionName`). No process is started: running `wsl.exe` on every drive listing made
 /// behavior-based antivirus flag Arke (#734), and it cost up to 3 seconds when WSL was slow.
@@ -3004,7 +3009,11 @@ mod network_shortcut_tests {
         // Missing CLSID2 -> skipped.
         let plain = root.join("PlainFolder");
         std::fs::create_dir(&plain).unwrap();
-        std::fs::write(plain.join("desktop.ini"), "[.ShellClassInfo]\r\nFlags=2\r\n").unwrap();
+        std::fs::write(
+            plain.join("desktop.ini"),
+            "[.ShellClassInfo]\r\nFlags=2\r\n",
+        )
+        .unwrap();
         std::fs::write(plain.join("target.lnk"), b"lnk").unwrap();
 
         // Missing target.lnk -> skipped.

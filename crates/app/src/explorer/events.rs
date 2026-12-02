@@ -487,9 +487,7 @@ impl Explorer {
     fn arrived_at_folder_shortcut(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.refresh_failed();
         let pending = self.pending.take();
-        let restore = pending
-            .as_ref()
-            .is_some_and(|p| p.kind != NavKind::Refresh);
+        let restore = pending.as_ref().is_some_and(|p| p.kind != NavKind::Refresh);
         if let Some(pending) = pending {
             self.folder_view_on_fail(pending.folder_view, cx);
         }

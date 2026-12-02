@@ -5,6 +5,22 @@ use std::borrow::Cow;
 /// Shell class ID used by Windows Explorer for folder shortcuts (`NetHood`, links).
 const FOLDER_SHORTCUT_CLSID: &str = "{0AFACED1-E828-11D1-9187-B532F1E9575D}";
 
+/// [`marker`] of `desktop.ini` and of `target.lnk`: both are in a folder shortcut.
+pub const BOTH_MARKERS: u8 = 0b11;
+
+/// The bit a folder shortcut's file named `name` sets: 1 for `desktop.ini`, 2 for `target.lnk`,
+/// 0 for any other name. Pure; costs a length check for most names.
+#[must_use]
+pub fn marker(name: &str) -> u8 {
+    if name.eq_ignore_ascii_case("desktop.ini") {
+        1
+    } else if name.eq_ignore_ascii_case("target.lnk") {
+        2
+    } else {
+        0
+    }
+}
+
 /// Whether the text of a `desktop.ini` marks a Windows folder shortcut.
 #[must_use]
 pub fn is_folder_shortcut_ini(ini: &str) -> bool {
@@ -41,15 +57,19 @@ pub fn is_folder_shortcut_bytes(bytes: &[u8]) -> bool {
 fn decode_ini(bytes: &[u8]) -> Cow<'_, str> {
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         return Cow::Owned(String::from_utf16_lossy(&units));
     }
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_be_bytes(*pair))
             .collect();
         return Cow::Owned(String::from_utf16_lossy(&units));
     }
@@ -62,7 +82,8 @@ mod tests {
 
     #[test]
     fn detects_standard_folder_shortcut_crlf() {
-        let ini = "[.ShellClassInfo]\r\nCLSID2={0AFACED1-E828-11D1-9187-B532F1E9575D}\r\nFlags=2\r\n";
+        let ini =
+            "[.ShellClassInfo]\r\nCLSID2={0AFACED1-E828-11D1-9187-B532F1E9575D}\r\nFlags=2\r\n";
         assert!(is_folder_shortcut_ini(ini));
     }
 
@@ -80,18 +101,17 @@ mod tests {
 
     #[test]
     fn wrong_clsid2_or_wrong_section_is_false() {
-        let wrong_clsid =
-            "[.ShellClassInfo]\r\nCLSID2={11111111-1111-1111-1111-111111111111}\r\n";
+        let wrong_clsid = "[.ShellClassInfo]\r\nCLSID2={11111111-1111-1111-1111-111111111111}\r\n";
         assert!(!is_folder_shortcut_ini(wrong_clsid));
 
-        let wrong_section =
-            "[ViewState]\r\nCLSID2={0AFACED1-E828-11D1-9187-B532F1E9575D}\r\n";
+        let wrong_section = "[ViewState]\r\nCLSID2={0AFACED1-E828-11D1-9187-B532F1E9575D}\r\n";
         assert!(!is_folder_shortcut_ini(wrong_section));
     }
 
     #[test]
     fn detects_utf16le_bom_bytes() {
-        let text = "[.ShellClassInfo]\r\nCLSID2={0AFACED1-E828-11D1-9187-B532F1E9575D}\r\nFlags=2\r\n";
+        let text =
+            "[.ShellClassInfo]\r\nCLSID2={0AFACED1-E828-11D1-9187-B532F1E9575D}\r\nFlags=2\r\n";
         let mut bytes = vec![0xFF, 0xFE];
         for unit in text.encode_utf16() {
             bytes.extend_from_slice(&unit.to_le_bytes());

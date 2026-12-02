@@ -485,6 +485,36 @@ impl Job {
         }
     }
 
+    /// Whether `path` is a folder shortcut (`desktop.ini` naming the folder-shortcut class and
+    /// `target.lnk`, both seen in its listing as `markers`), answered with
+    /// [`IoEvent::FolderShortcut`] instead of a listing. `desktop.ini` is read only then.
+    fn answered_as_folder_shortcut(&self, markers: u8, path: &Path) -> bool {
+        if markers != crate::folder_shortcut::BOTH_MARKERS
+            || !self
+                .fs
+                .read(&path.join("desktop.ini"), 64 * 1024)
+                .is_ok_and(|bytes| crate::folder_shortcut::is_folder_shortcut_bytes(&bytes))
+        {
+            return false;
+        }
+        if let Some(id) = self.watch_stop.lock().take()
+            && let Some(hub) = watch_hub::hub()
+        {
+            let _ = hub.send(watch_hub::Msg::Stop(id));
+        }
+        if !self.is_stale() {
+            self.send(IoEvent::FolderShortcut {
+                generation: self.generation,
+                path: path.to_path_buf(),
+            });
+        }
+        true
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass: list, watch, snapshot, sort, answer"
+    )]
     fn list_dir(self, path: PathBuf, opts: ListOptions, requested_at: Instant) {
         let generation = self.generation;
         let unc = self.probe.as_ref().and_then(|p| p.unc(&path));
@@ -520,8 +550,7 @@ impl Job {
                 .spawn(move || job.watch_dir(&dir, opts.show_hidden));
         }
 
-        let mut has_desktop_ini = false;
-        let mut has_target_lnk = false;
+        let mut markers = 0u8;
         let mut entries: Vec<Entry> = Vec::new();
         // Entries up to here have their name order keys (made before each snapshot is cloned, so
         // each key is made once).
@@ -533,11 +562,7 @@ impl Job {
                 return;
             }
             let Ok(entry) = item else { continue };
-            if entry.name.eq_ignore_ascii_case("desktop.ini") {
-                has_desktop_ini = true;
-            } else if entry.name.eq_ignore_ascii_case("target.lnk") {
-                has_target_lnk = true;
-            }
+            markers |= crate::folder_shortcut::marker(&entry.name);
             if entry.concealed(opts.show_hidden) {
                 hidden_count += 1;
                 continue;
@@ -569,22 +594,8 @@ impl Job {
                 });
             }
         }
-        // Windows folder shortcuts (`desktop.ini` with folder-shortcut CLSID2 + `target.lnk`):
-        // only read `desktop.ini` when both marker filenames appeared in this folder.
-        if !shares
-            && has_desktop_ini
-            && has_target_lnk
-            && let Ok(bytes) = self.fs.read(&path.join("desktop.ini"), 64 * 1024)
-            && crate::folder_shortcut::is_folder_shortcut_bytes(&bytes)
-        {
-            if let Some(id) = self.watch_stop.lock().take()
-                && let Some(hub) = watch_hub::hub()
-            {
-                let _ = hub.send(watch_hub::Msg::Stop(id));
-            }
-            if !self.is_stale() {
-                self.send(IoEvent::FolderShortcut { generation, path });
-            }
+        // A folder shortcut (#744) is opened at its target, not listed.
+        if !shares && self.answered_as_folder_shortcut(markers, &path) {
             return;
         }
         let enumerate = start.elapsed();
