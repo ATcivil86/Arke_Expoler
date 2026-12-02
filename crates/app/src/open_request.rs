@@ -411,12 +411,20 @@ pub(crate) fn select_items(
         let Some(workspace) = handle.downcast::<Workspace>() else {
             continue;
         };
-        let done = workspace.update(cx, |workspace, _, cx| {
-            workspace.active_view().update(cx, |view, cx| {
+        let done = workspace.update(cx, |workspace, window, cx| {
+            let done = workspace.active_view().update(cx, |view, cx| {
                 view.select_in_folder(folder, shown.clone(), cx)
-            })
+            });
+            // Selecting in a folder that is open already must also bring the window forward (a
+            // minimized one only came back, behind the caller: #669). `raise` restores first,
+            // then activates, and returns at once for a window that is in front.
+            if done {
+                bring_to_front(window, None);
+            }
+            done
         });
         if matches!(done, Ok(true)) {
+            cx.activate(true);
             log::info!(
                 "selected {} items in the window showing {}",
                 shown.len(),
