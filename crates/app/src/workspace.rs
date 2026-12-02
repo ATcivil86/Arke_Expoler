@@ -3237,7 +3237,7 @@ impl Render for Workspace {
             .min_h_0()
             .child(left)
             // Settings and Recycle Bin pages replace the panes; the sidebar stays.
-            .child(match self.render_settings_page() {
+            .child(match self.render_settings_page(window, cx) {
                 Some(page) => page,
                 None => match self.render_recycle_page(window, cx) {
                     Some(page) => page,
