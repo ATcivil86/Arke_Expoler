@@ -30,12 +30,31 @@ fn restart_as(
     cx.run_until_parked();
 }
 
-fn page_versions(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Option<Vec<(String, bool)>> {
-    let page = ws.update(cx, |ws, _| ws.whats_new_for_test())?;
-    Some(page.update(cx, |p, _| p.versions_for_test()))
+/// The versions What's new lists, in order, and whether each is open, as a screen reader reads
+/// their headers ("0.3.0 · What's new, date"); `None` while the page isn't shown.
+fn page_versions(cx: &mut VisualTestContext) -> Option<Vec<(String, bool)>> {
+    if shown_page(cx)? != t!("whats_new.title") {
+        return None;
+    }
+    let screen = screen::Screen::read(cx);
+    let marker = format!(" · {}", t!("whats_new.title"));
+    // The window's node: the one that is no other node's child. Its descendants are in order.
+    let children: Vec<_> = screen
+        .nodes()
+        .flat_map(|n| n.children())
+        .map(|n| n.id())
+        .collect();
+    let root = screen.nodes().find(|n| !children.contains(&n.id()))?;
+    Some(
+        root.descendants()
+            .into_iter()
+            .filter(|n| n.role() == "Button")
+            .filter_map(|n| {
+                let (version, _) = n.label().split_once(marker.as_str())?;
+                Some((version.to_owned(), n.expanded() == Some(true)))
+            })
+            .collect(),
+    )
 }
 
 /// Clicks what `id` names, in the window or in a menu's own window (a dropdown's list).
@@ -71,7 +90,7 @@ fn opens_once_after_an_update(cx: &mut TestAppContext) {
     assert_eq!(shown_page(cx), Some(t!("whats_new.title").into_owned()));
     assert_eq!(tab_names(cx).len(), 2, "a tab of its own");
     assert_eq!(
-        page_versions(&ws, cx),
+        page_versions(cx),
         Some(vec![("0.3.0".to_string(), true)]),
         "only what changed since 0.2.0, open"
     );
@@ -96,7 +115,7 @@ fn lists_every_version_since_the_last_one_run(cx: &mut TestAppContext) {
     change(cx, |s| s.whats_new_seen = Some("0.1.1".into()));
     restart_as(&ws, cx, "0.3.0", Some(Channel::Stable), false);
     assert_eq!(
-        page_versions(&ws, cx),
+        page_versions(cx),
         Some(vec![
             ("0.3.0".to_string(), true),
             ("0.2.0".to_string(), false)
@@ -104,7 +123,7 @@ fn lists_every_version_since_the_last_one_run(cx: &mut TestAppContext) {
     );
     click(cx, "whats-new-section-1");
     assert_eq!(
-        page_versions(&ws, cx),
+        page_versions(cx),
         Some(vec![
             ("0.3.0".to_string(), true),
             ("0.2.0".to_string(), true)
@@ -148,7 +167,7 @@ fn stays_closed_for_a_new_install_nightly_or_when_off(cx: &mut TestAppContext) {
 fn settings_about_shows_it_and_turns_it_off(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
@@ -161,7 +180,7 @@ fn settings_about_shows_it_and_turns_it_off(cx: &mut TestAppContext) {
 
     click(cx, "whats-new-show");
     assert_eq!(shown_page(cx), Some(t!("whats_new.title").into_owned()));
-    let versions = page_versions(&ws, cx).unwrap();
+    let versions = page_versions(cx).unwrap();
     let names: Vec<&str> = versions.iter().map(|(v, _)| v.as_str()).collect();
     // Every released version, newest first: what the changelog has, down to the first release
     // (not a fixed list, so a release doesn't break this test).
@@ -218,16 +237,9 @@ fn the_whats_new_star_line_only_opens_github(cx: &mut TestAppContext) {
     let before = settings(cx);
     assert_eq!(opened_urls(cx), Vec::<String>::new());
 
-    // The notes can be longer than the window: scroll down to the line first.
-    let page = ws
-        .update(cx, |ws, _| ws.whats_new_for_test())
-        .expect("What's new is open");
-    page.update(cx, |page, cx| {
-        page.scroll_to_end_for_test();
-        cx.notify();
-    });
-    cx.run_until_parked();
-    click(cx, "whats-new-star");
+    // The notes can be longer than the window: the line is pressed as a screen reader does,
+    // wherever it is.
+    press_as(cx, "Link", &t!("whats_new.star"));
     assert_eq!(opened_urls(cx), [crate::build_info::SOURCE_URL]);
     assert_eq!(settings(cx), before, "no setting changes");
 }
@@ -266,7 +278,7 @@ fn update_notice_shows_the_notes_and_can_be_closed(cx: &mut TestAppContext) {
     click(cx, "update-notice-notes");
     assert_eq!(shown_page(cx), Some(t!("whats_new.title").into_owned()));
     assert_eq!(
-        page_versions(&ws, cx),
+        page_versions(cx),
         Some(vec![
             ("0.4.0".to_string(), true),
             ("0.3.0".to_string(), false)
