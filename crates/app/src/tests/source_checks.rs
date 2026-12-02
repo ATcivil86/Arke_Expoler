@@ -975,7 +975,7 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "video helper process handle; never drawn",
     ),
     (
-        "workspace.rs EARLY_MARKS",
+        "workspace/requests.rs EARLY_MARKS",
         "order of tabs opened early; never drawn",
     ),
     (
