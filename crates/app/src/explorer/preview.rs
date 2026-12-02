@@ -69,6 +69,7 @@ mod video;
 mod zoom;
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
+pub(super) use pane::preview_frame;
 pub(crate) use pane::{PreviewEvent, PreviewPane, PreviewProps};
 pub(crate) use pdf_pane::RenderedPage;
 use text::TextHead;
@@ -859,40 +860,26 @@ impl Explorer {
         self.preview.read(cx).a11y_description()
     }
 
-    pub(super) fn render_preview_pane(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_preview_pane(&self) -> Option<AnyElement> {
         if !self.preview_shown() || self.quick_look.open {
             return None;
         }
-        Some(
-            self.preview_column(
-                Self::preview_frame(self.measured.fit.preview_w)
-                    .border_l_1()
-                    .border_color(theme::line()),
-                cx,
-            ),
-        )
+        Some(self.side_preview(|| {
+            preview_frame(self.measured.fit.preview_w)
+                .border_l_1()
+                .border_color(theme::line())
+        }))
     }
 
-    /// What the side preview shows in `pane` (from [`Self::preview_frame`]): a summary of a
-    /// multiple selection (previewing the cursor item means little then), else the preview's
-    /// own column.
-    pub(super) fn preview_column(&self, pane: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
+    /// What the side preview shows: a summary of a multiple selection in `frame` (previewing the
+    /// cursor item means little then), else the preview, which draws its own frame from the
+    /// props (`sync_preview` hands them over before this is drawn). Drawn as its own view, the
+    /// preview redraws without this pane when a read lands.
+    pub(super) fn side_preview(&self, frame: impl FnOnce() -> gpui::Div) -> AnyElement {
         if self.selection.len() > 1 && !self.search.mode {
-            return self.selection_summary(pane);
+            return self.selection_summary(frame());
         }
-        self.preview.update(cx, |p, cx| p.preview_column(pane, cx))
-    }
-
-    /// The side preview's box, `width` wide.
-    pub(super) fn preview_frame(width: Pixels) -> gpui::Div {
-        div()
-            .w(width)
-            .flex_none()
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap(theme::s_12())
-            .p(theme::s_16())
+        self.preview.clone().into_any_element()
     }
 
     /// Modified-date range of the selection, from its oldest and newest modified time (a single

@@ -1179,17 +1179,13 @@ impl PreviewPane {
         cx.notify();
     }
 
-    /// What the side preview shows in `pane` (from `Explorer::preview_frame`): the item, or a
-    /// note that nothing is selected. A multiple selection's summary is the Explorer's.
+    /// What the side preview shows in `pane` (from [`preview_frame`]): the item, or a note that
+    /// nothing is selected. A multiple selection's summary is the Explorer's.
     #[expect(
         clippy::too_many_lines,
         reason = "Layouts for each kind (no selection, archive, folder, other) are kept together for easy comparison"
     )]
-    pub(in crate::explorer) fn preview_column(
-        &self,
-        pane: gpui::Div,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn preview_column(&self, pane: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         let Some(preview) = &self.preview else {
             return pane
                 .items_center()
@@ -1428,6 +1424,31 @@ impl PreviewPane {
             ))
             .into_any_element()
     }
+}
+
+/// The side preview draws itself, so a read that lands redraws it and not the pane around it.
+/// Its pane puts the entity where the preview goes (`Explorer::side_preview`) and draws a
+/// multiple selection's summary there instead; Quick Look is the pane's floating layer
+/// ([`PreviewPane::render_quick_look`]).
+impl Render for PreviewPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame = preview_frame(self.props.width).when(self.props.bordered, |frame| {
+            frame.border_l_1().border_color(theme::line())
+        });
+        self.preview_column(frame, cx)
+    }
+}
+
+/// The side preview's box, `width` wide.
+pub(in crate::explorer) fn preview_frame(width: Pixels) -> gpui::Div {
+    div()
+        .w(width)
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .gap(theme::s_12())
+        .p(theme::s_16())
 }
 
 /// Width of the label column in the preview pane's Info list: the icon and the longest of

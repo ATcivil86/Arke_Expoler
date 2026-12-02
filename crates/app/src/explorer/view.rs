@@ -3955,7 +3955,7 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let pane = self.render_preview_pane(cx)?;
+        let pane = self.render_preview_pane()?;
         let description = crate::a11y::active()
             .then(|| self.preview_a11y_description(cx))
             .flatten();
@@ -4009,14 +4009,16 @@ impl Explorer {
         // The workspace draws this before the pane renders: catch up with the cursor now, so
         // switching sides never shows the other side's item for a frame.
         self.sync_preview(cx);
-        let frame = Self::preview_frame(shared.width);
+        // This pane's preview draws itself here (`PreviewProps::width` is the shared one's then):
+        // one preview per pane, so switching sides shows the other side's own.
+        let frame = || super::preview::preview_frame(shared.width);
         let contents = if self.quick_look.open {
             // Quick Look shows the item; the paper stays so neither side moves meanwhile.
             None
         } else if self.preview_shown() {
             // The column view previews in its own last column (when it has room for one).
             Some(
-                frame
+                frame()
                     .items_center()
                     .justify_center()
                     .text_size(theme::fs_12())
@@ -4025,7 +4027,7 @@ impl Explorer {
                     .into_any_element(),
             )
         } else {
-            Some(self.preview_column(frame, cx))
+            Some(self.side_preview(frame))
         };
         let description = crate::a11y::active()
             .then(|| self.preview_a11y_description(cx))
