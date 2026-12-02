@@ -294,7 +294,7 @@ fn a_click_in_the_preview_pane_leaves_the_search_box(cx: &mut TestAppContext) {
 /// the column headers, the title row, the search box.
 #[gpui::test]
 fn a_press_outside_the_path_input_ends_editing(cx: &mut TestAppContext) {
-    let (_ws, view, cx) = open_deep(cx, 1000.);
+    let (_ws, _view, cx) = open_deep(cx, 1000.);
     let editing = super::path_bar::editing_path;
     for target in ["headers", "title", "search"] {
         cx.dispatch_action(FocusPathBar);

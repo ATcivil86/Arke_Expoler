@@ -1111,10 +1111,6 @@ fn wheel_down(popup_cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
 /// kept on it; its rows scroll by the wheel a notch at a time and by the keys, every row can be
 /// reached, and the buttons at its bottom stay in view below them.
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one menu, reached by the wheel and by each key in turn"
-)]
 fn a_menu_taller_than_the_screen_fits_on_it_and_every_row_can_be_reached(cx: &mut TestAppContext) {
     let work = ScreenRect::new(0, 0, 1600, 300);
     crate::popup::set_test_monitors(one_monitor(work));
