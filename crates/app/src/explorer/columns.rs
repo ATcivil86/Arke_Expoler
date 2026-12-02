@@ -32,7 +32,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::drop_policy::Role;
-use super::view::listed_visual;
+use super::view::cells::listed_visual;
 use super::{
     AppEvent, DragPreview, DraggedFiles, DropPlace, Explorer, Look, TakesDrops as _, ViewMode,
     layout,
@@ -370,7 +370,7 @@ impl Explorer {
         let entries = Arc::clone(&listing.model.entries);
         let dir = listing.model.path.clone();
         let here = self.current_path().map(Path::to_path_buf);
-        let shares = super::view::lists_shares(Some(&dir));
+        let shares = super::view::cells::lists_shares(Some(&dir));
         // System icons for .exe/.lnk/.ico like the middle column, loaded after it so they don't
         // compete.
         let images: Vec<Option<Arc<gpui::RenderImage>>> = if self.media_ok(&dir, cx) {
@@ -402,7 +402,7 @@ impl Explorer {
                 let is_dir = entry.is_dir_like();
                 let name: Arc<str> = Arc::clone(&entry.name);
                 let parent = dir.clone();
-                let shown = super::view::shown_name(entry, show_ext);
+                let shown = super::view::cells::shown_name(entry, show_ext);
                 let cut = name_width(window, &shown) > width - parent_row_chrome(is_dir);
                 let drop_to = is_dir.then(|| path.clone());
                 div()
@@ -610,7 +610,7 @@ impl Explorer {
                 .model
                 .entries
                 .iter()
-                .map(|e| super::view::shown_name(e, self.display.show_extensions))
+                .map(|e| super::view::cells::shown_name(e, self.display.show_extensions))
                 .collect(),
             None => self
                 .column_drives()
@@ -684,7 +684,7 @@ impl Explorer {
             ViewColumn::Current => self.view().map_or_else(Vec::new, |entries| {
                 entries
                     .iter()
-                    .map(|e| super::view::shown_name(e, show_ext))
+                    .map(|e| super::view::cells::shown_name(e, show_ext))
                     .collect()
             }),
         };
@@ -764,7 +764,7 @@ impl Explorer {
                 }
                 name_width(
                     window,
-                    &super::view::shown_name(entry, self.display.show_extensions),
+                    &super::view::cells::shown_name(entry, self.display.show_extensions),
                 ) > room
             })
             .collect()
@@ -877,7 +877,7 @@ fn parent_failed(column: Div, dir: &Path, reason: &str) -> AnyElement {
 /// The parent column when its folder lists nothing (all hidden, or a server without shares),
 /// like the list's empty state.
 fn parent_empty(column: Div, dir: &Path) -> AnyElement {
-    let state = if super::view::lists_shares(Some(dir)) {
+    let state = if super::view::cells::lists_shares(Some(dir)) {
         Explorer::empty_state(
             crate::assets::tinted(Icon::NetDrive, theme::icon_empty(), theme::text_subtle()),
             t!("list.no_shares").into_owned(),

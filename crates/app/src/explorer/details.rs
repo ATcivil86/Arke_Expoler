@@ -27,7 +27,7 @@ use gpui::{
     SharedString, Window, div, prelude::*, px, svg,
 };
 
-use super::view::{date_cell, size_cell};
+use super::view::cells::{date_cell, size_cell};
 use super::{AppEvent, Explorer, ViewMode, layout, spawn_thread};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -597,7 +597,8 @@ impl Explorer {
                     )
                 }
                 Col::Size => {
-                    let text = super::view::size_text(entry, self.folder_size(&entry.name)).0;
+                    let text =
+                        super::view::cells::size_text(entry, self.folder_size(&entry.name)).0;
                     text_w(&text, theme::fs_14())
                 }
                 Col::Type => text_w(&arke_core::format::type_label(entry), theme::fs_12()),
@@ -637,7 +638,7 @@ impl Explorer {
                 Col::Name => self.name_lead(None) + text_w(&entry.name, theme::fs_14()),
                 Col::Modified => text_w(&self.date_text(entry.modified, true), theme::fs_12()),
                 Col::Location => text_w(
-                    &super::view::hit_location(base.as_deref(), hit),
+                    &super::view::cells::hit_location(base.as_deref(), hit),
                     theme::fs_12(),
                 ),
                 Col::Size if !entry.is_dir_like() => {

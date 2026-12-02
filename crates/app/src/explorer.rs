@@ -106,9 +106,10 @@ pub(crate) use ops::{
 #[cfg(test)]
 pub(crate) use ops::{changes_share_list, typing_problem};
 pub(crate) use view::buttons::{caption_buttons, ghost_button, ghost_button_signal};
+pub(crate) use view::cells::kind_icon;
 #[cfg(test)]
-pub(crate) use view::{date_cell, location_box};
-pub(crate) use view::{error_toast, kind_icon};
+pub(crate) use view::cells::{date_cell, location_box};
+pub(crate) use view::error_toast;
 
 use crate::bench::Bench;
 use crate::media::MediaStore;
