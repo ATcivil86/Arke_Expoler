@@ -749,7 +749,7 @@ impl Sidebar {
 
     /// The Shelf: files dropped on it join the shelf; a click opens the full sidebar with the
     /// shelf's items, which need its width.
-    fn rail_shelf(&self, cx: &App) -> AnyElement {
+    fn rail_shelf(&self, cx: &mut App) -> AnyElement {
         let held = crate::shelf::ShelfStore::global(cx).read(cx).shelf().len();
         rail_button(
             "rail-shelf",

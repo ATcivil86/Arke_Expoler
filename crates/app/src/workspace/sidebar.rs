@@ -5718,7 +5718,7 @@ impl Sidebar {
 
     /// The places' height set by dragging the line above the tabs: while dragged, else as saved.
     /// `None`: the room is shared by itself.
-    fn places_split(&self, cx: &App) -> Option<Pixels> {
+    fn places_split(&self, cx: &mut App) -> Option<Pixels> {
         if let Some((_, _, height)) = self.places_divider {
             return Some(height);
         }
