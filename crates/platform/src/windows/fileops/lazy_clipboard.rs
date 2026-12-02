@@ -33,10 +33,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use super::{
-    Com, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, Global, OpenedClipboard,
-    drop_effect_format, hdrop_bytes,
-};
+use super::clipboard::{OpenedClipboard, drop_effect_format, hdrop_bytes};
+use super::{Com, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, Global};
 use crate::error::PlatformError;
 use crate::types::ClipboardFiles;
 
