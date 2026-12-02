@@ -673,7 +673,7 @@ fn the_path_bar_lists_the_drives_before_the_first_segment(cx: &mut TestAppContex
     cx.simulate_keystrokes("up up up enter");
     cx.run_until_parked();
     assert!(
-        ws.update(cx, |ws, cx| ws.home_favorites_for_test(cx).is_some()),
+        shown_page(cx) == Some(t!("home.title").into_owned()),
         "Home opens"
     );
 }

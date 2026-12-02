@@ -138,9 +138,8 @@ fn home_cards_follow_the_single_click_setting(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
     };
-    let home_open = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.update(cx, |ws, cx| ws.home_favorites_for_test(cx))
-            .is_some()
+    let home_open = |_: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        shown_page(cx) == Some(t!("home.title").into_owned())
     };
     let open_home = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
         open_home(cx, false);
