@@ -547,11 +547,12 @@ fn alt_drop_asks_what_to_do(cx: &mut TestAppContext) {
         (sources.clone(), dest.clone())
     );
 
-    // Dropping into the source folder shows no menu.
+    // Dropping into one of the dragged items shows no menu. (Into the folder they are in, the
+    // policy offers a copy or shortcuts, #667.)
     cx.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.open_drop_menu(
-                crate::explorer::PendingDrop::paths(sources.clone(), Some(PathBuf::from(r"C:\d"))),
+                crate::explorer::PendingDrop::paths(sources.clone(), Some(sources[0].clone())),
                 Choice::Transfer(Transfer::Move),
                 Offers::Transfers(Allowed::ALL),
                 gpui::point(gpui::px(1.), gpui::px(1.)),
@@ -637,9 +638,7 @@ fn the_drop_menu_offers_only_what_the_policy_said(cx: &mut TestAppContext) {
 }
 
 /// Dragging with the right button and dropping on a folder asks (move, copy, shortcut, cancel)
-/// instead of moving; a right click without moving still opens the item's menu on release. Let go
-/// in the folder the item is in, it asks too, with a copy and shortcuts and no move, as File
-/// Explorer does (#667).
+/// instead of moving; a right click without moving still opens the item's menu on release.
 #[gpui::test]
 fn right_button_drag_asks_what_to_do_on_drop(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point, px};
@@ -727,8 +726,24 @@ fn right_button_drag_asks_what_to_do_on_drop(cx: &mut TestAppContext) {
             dest: PathBuf::from(r"C:\rd\sub"),
         }]
     );
+}
 
-    // Released on empty space in the folder it is in: a copy or shortcuts here, no move (#667).
+/// #667: a right drag let go on empty space in the folder the item is in asks too, with a copy
+/// first and shortcuts and no move, as File Explorer does. Copy runs into that same folder.
+#[gpui::test]
+fn a_right_drag_in_its_own_folder_offers_a_copy_or_shortcuts(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\rd", vec![dir("sub"), file("a.txt", 1)]);
+    fs.insert_dir(r"C:\rd\sub", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\rd");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\rd"));
+    cx.run_until_parked();
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let on_a = point(bounds.left() + px(60.), bounds.top() + row * 1.5);
+
     cx.simulate_mouse_down(on_a, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
     cx.simulate_mouse_move(
@@ -772,19 +787,19 @@ fn right_button_drag_asks_what_to_do_on_drop(cx: &mut TestAppContext) {
             Some(PathBuf::from(r"C:\rd"))
         ))
     );
-    assert_eq!(shell.ops().len(), 1, "nothing happens before choosing");
+    assert!(shell.ops().is_empty(), "nothing happens before choosing");
     cx.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.run_menu_command(MenuCommand::DropCopy, window, cx);
         });
     });
-    wait_shell("copy here", || shell.ops().len() > 1);
+    wait_shell("copy here", || !shell.ops().is_empty());
     assert_eq!(
-        shell.ops()[1],
-        FileOp::Copy {
+        shell.ops(),
+        [FileOp::Copy {
             sources: vec![PathBuf::from(r"C:\rd\a.txt")],
             dest: PathBuf::from(r"C:\rd"),
-        }
+        }]
     );
 }
 
@@ -854,15 +869,15 @@ fn a_right_drag_into_another_tabs_folder_asks_in_that_tab(cx: &mut TestAppContex
         assert!(!cx.has_global::<crate::explorer::RightDrag>());
     });
     assert!(
-        first.update(cx, |v, _| v.context_menu.open.is_none() && v.pending_drop.is_none()),
+        first.update(cx, |v, _| v.context_menu.open.is_none()
+            && v.pending_drop.is_none()),
         "no menu in the tab behind"
     );
     let pending = second.update(cx, |v, _| {
-        v.context_menu.open.as_ref().and(
-            v.pending_drop
-                .as_ref()
-                .map(|p| (p.sources.clone(), p.dest.clone())),
-        )
+        v.context_menu.open.as_ref()?;
+        v.pending_drop
+            .as_ref()
+            .map(|p| (p.sources.clone(), p.dest.clone()))
     });
     assert_eq!(
         pending,
