@@ -1259,17 +1259,21 @@ impl WindowsWindowInner {
             // Arke: a popup is all client area, or lets the mouse through: all of it while a
             // menu fades out, and outside its hit area (the room around a menu's panel for the
             // shadow), so a press there reaches what is below, as File Explorer's menus do.
+            // Windows passes such a press only to a window of this thread: over the desktop or
+            // another program the popup takes it itself, and closes, rather than it going nowhere.
             let through = self.mouse_passthrough.get()
                 || self.hit_area.get().is_some_and(|area| {
-                    let mut at = POINT {
+                    let screen = POINT {
                         x: lparam.signed_loword().into(),
                         y: lparam.signed_hiword().into(),
                     };
+                    let mut at = screen;
                     unsafe { ScreenToClient(handle, &mut at) }.as_bool()
                         && !(area.left <= at.x
                             && at.x < area.right
                             && area.top <= at.y
                             && at.y < area.bottom)
+                        && thread_window_under(handle, screen)
                 });
             return Some(if through {
                 HTTRANSPARENT as isize
@@ -2163,6 +2167,48 @@ pub(crate) fn mouse_activate_answer(hit_test: u32, mouse_message: u32) -> u32 {
     } else {
         MA_ACTIVATE
     }
+}
+
+/// Arke: whether a visible window of this thread other than `popup` (the window the popup belongs
+/// to, the menu a submenu was opened from) is under screen point `at`. Windows passes a press a
+/// popup lets through (`HTTRANSPARENT`) only to those.
+fn thread_window_under(popup: HWND, at: POINT) -> bool {
+    struct Search {
+        popup: HWND,
+        at: POINT,
+        found: bool,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
+        // SAFETY: `data` is the `Search` passed below, alive while EnumThreadWindows runs.
+        let search = unsafe { &mut *(data.0 as *mut Search) };
+        let mut rect = RECT::default();
+        if hwnd != search.popup
+            && unsafe { IsWindowVisible(hwnd) }.as_bool()
+            && unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
+            && rect.left <= search.at.x
+            && search.at.x < rect.right
+            && rect.top <= search.at.y
+            && search.at.y < rect.bottom
+        {
+            search.found = true;
+            return FALSE;
+        }
+        TRUE
+    }
+    let mut search = Search {
+        popup,
+        at,
+        found: false,
+    };
+    // Ignored: it reports an error when `visit` stops it early, which is a find.
+    let _ = unsafe {
+        EnumThreadWindows(
+            windows::Win32::System::Threading::GetCurrentThreadId(),
+            Some(visit),
+            LPARAM((&raw mut search) as isize),
+        )
+    };
+    search.found
 }
 
 /// Arke: a touch event for GPUI's recognizer (see `handle_pointer_msg`).
