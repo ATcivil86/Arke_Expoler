@@ -66,6 +66,9 @@ use arke_core::wide;
 
 /// Registry and packaged-app commands read on their own (#278).
 mod one;
+mod stuck;
+
+pub use stuck::{StuckRead, whole_read_stuck};
 
 const CMIC_MASK_UNICODE: u32 = 0x0000_4000;
 /// Submenu depth and total item limits; some extensions add very long lists.
@@ -605,7 +608,11 @@ fn handle(request: Request, window: HWND) {
             done,
         } => {
             CURRENT.with(|c| c.borrow_mut().take());
-            let _ = done.send(build(&paths, background, extended, &defer, window));
+            stuck::begin();
+            stuck::stall_for_testing(&paths);
+            let built = build(&paths, background, extended, &defer, window);
+            stuck::end();
+            let _ = done.send(built);
         }
         Request::QueryHandler {
             paths,
@@ -975,6 +982,7 @@ fn fill_timed(
     if hr.is_err() {
         return Err(windows::core::Error::from(hr).into());
     }
+    stuck::phase(|| stuck::Phase::Reading);
     let mut reader = Reader::new(&session.menu, 0);
     reader.defer = defer;
     let entries = reader.read_menu(hmenu, 0);
@@ -1273,7 +1281,13 @@ impl<'a> Reader<'a> {
             // (#726).
             let deferred = !send_to && self.defer.contains(&label);
             let asked = Instant::now();
-            let settled = send_to || (!deferred && init_submenu(menu, info.hSubMenu, pos, false));
+            let settled = send_to
+                || !deferred && {
+                    stuck::phase(|| stuck::Phase::Submenu(label.clone()));
+                    let settled = init_submenu(menu, info.hSubMenu, pos, false);
+                    stuck::phase(|| stuck::Phase::Reading);
+                    settled
+                };
             let took = asked.elapsed();
             if !send_to && !deferred && took >= SLOW_SUBMENU {
                 self.slow.push((label.clone(), millis(took)));
