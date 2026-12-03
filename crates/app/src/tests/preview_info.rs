@@ -30,6 +30,33 @@ fn bounds(cx: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
         .unwrap_or_else(|| panic!("{id} should be drawn"))
 }
 
+/// The preview pane's Info list as a screen reader reads it: each row's label and value, in
+/// order. A row is read as one line, "Size: 12 B".
+pub(super) fn info_rows(cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    screen::connect(cx);
+    screen::Screen::read(cx)
+        .in_order()
+        .into_iter()
+        .filter(|n| {
+            n.role() == "Label"
+                && n.json()["element_id"]
+                    .as_str()
+                    .is_some_and(|id| id.contains("\"pane-info-row\""))
+        })
+        .filter_map(|n| {
+            let (label, value) = n.value().split_once(": ")?;
+            Some((label.to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
+/// The value of the Info list's row labelled `label`, as a screen reader reads it.
+pub(super) fn info_value(cx: &mut VisualTestContext, label: &str) -> Option<String> {
+    info_rows(cx)
+        .into_iter()
+        .find_map(|(l, value)| (l == label).then_some(value))
+}
+
 /// The labels of the Info list, in order.
 fn labels(rows: &[(String, String)]) -> Vec<&str> {
     rows.iter().map(|(label, _)| label.as_str()).collect()
@@ -56,7 +83,7 @@ fn narrow_preview_pane_shows_every_detail_in_full(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(view.update(cx, |v, _| v.fit_for_test()), (true, 220.));
 
-    let rows = view.update(cx, |v, cx| v.preview.read(cx).preview_info_for_test());
+    let rows = info_rows(cx);
     assert_eq!(
         labels(&rows),
         [
@@ -122,7 +149,7 @@ fn a_short_window_keeps_the_details_on_screen(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("down");
     wait_until_app(cx, &view, "previewed", previewed);
     cx.run_until_parked();
-    let rows = view.update(cx, |v, cx| v.preview.read(cx).preview_info_for_test());
+    let rows = info_rows(cx);
     let last = rows.len() - 1;
     let id: &'static str = Box::leak(format!("pane-info-value-{last}").into_boxed_str());
     let location = bounds(cx, id);
@@ -166,7 +193,7 @@ fn wide_preview_pane_keeps_the_name_beside_the_actions(cx: &mut TestAppContext) 
         "one line: {name:?} / {actions:?}"
     );
     // No creation time known (the fake listing has none): no empty row for it.
-    let rows = view.update(cx, |v, cx| v.preview.read(cx).preview_info_for_test());
+    let rows = info_rows(cx);
     assert!(!labels(&rows).contains(&t!("col.created").as_ref()));
 }
 
@@ -205,8 +232,11 @@ fn a_search_hit_reads_its_creation_time(cx: &mut TestAppContext) {
             .shown()
             .is_some_and(|p| p.entry.created == Some(at))
     });
-    let rows = view.update(cx, |v, cx| v.preview.read(cx).preview_info_for_test());
-    assert!(labels(&rows).contains(&t!("col.created").as_ref()));
+    let rows = info_rows(cx);
+    assert!(
+        labels(&rows).contains(&t!("col.created").as_ref()),
+        "{rows:?}"
+    );
 }
 
 /// Quick Look keeps the whole card for the preview: no details list beside the stage; the title
@@ -255,7 +285,7 @@ fn a_video_previews_a_frame(cx: &mut TestAppContext) {
             .lock()
             .contains(&PathBuf::from(r"C:\clips\trip.mp4"))
     );
-    let rows = view.update(cx, |v, cx| v.preview.read(cx).preview_info_for_test());
+    let rows = info_rows(cx);
     // The size shown is the video's own, from its details, not the frame's (#574).
     let dimensions = t!("preview.dimensions").to_string();
     let shown: Vec<&str> = rows

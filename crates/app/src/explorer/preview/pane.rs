@@ -26,6 +26,7 @@ use super::load::{PdfCache, gzip_summary, shows_pixel_size};
 use super::quick_look::media_loading;
 use super::zoom::{DOC_ZOOM_NORMAL, Zoom, fit_rect};
 use super::{LOADING_GRACE, PdfPage, Preview, PreviewBody, SKELETON_PULSE};
+use crate::a11y::A11yExt as _;
 use crate::scrollbar::ScrollbarDrag;
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
@@ -539,6 +540,8 @@ impl PreviewPane {
                     .child(t!("preview.info").into_owned()),
             )
             .children(rows.into_iter().enumerate().map(|(ix, (key, value))| {
+                // A screen reader reads each row as one line, label and value.
+                let spoken = crate::a11y::active().then(|| format!("{key}: {value}"));
                 let icon = detail_icon(&key);
                 let link = reveal && key == location;
                 let date = dates
@@ -563,6 +566,8 @@ impl PreviewPane {
                 // A label column of fixed width with the value right after it, so the eye doesn't
                 // cross the pane to pair them.
                 div()
+                    .id(("pane-info-row", ix))
+                    .when_some(spoken, |d, spoken| d.a11y_text(move || spoken))
                     .flex()
                     .items_start()
                     .gap(theme::s_12())

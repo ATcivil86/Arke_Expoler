@@ -18,13 +18,9 @@ fn shown_text(v: &Explorer, cx: &App) -> Option<String> {
     v.preview.read(cx).shown()?.body.text()
 }
 
-fn size_row(v: &Explorer, cx: &App) -> Option<String> {
-    let label = t!("col.size").to_string();
-    v.preview
-        .read(cx)
-        .preview_info_for_test()
-        .into_iter()
-        .find_map(|(k, value)| (k == label).then_some(value))
+/// The Info list's size, as a screen reader reads it.
+fn size_row(cx: &mut VisualTestContext) -> Option<String> {
+    super::preview_info::info_value(cx, &t!("col.size"))
 }
 
 /// `note.txt` in `C:\r`, selected and previewed with `old` as its text.
@@ -61,12 +57,12 @@ fn wait_text(cx: &mut VisualTestContext, view: &Entity<Explorer>, want: &'static
 fn written_in_place_updates_the_preview_and_the_size(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let (view, cx) = previewed_note(cx, &fs, "old");
-    let before = view.update(cx, |v, cx| size_row(v, cx));
+    let before = size_row(cx);
     fs.set_content(r"C:\r\note.txt", b"a longer new text".to_vec());
     fs.add_entry(Path::new(r"C:\r"), note(17, 5));
     fs.emit_changed(Path::new(r"C:\r"), &["note.txt"]);
     wait_text(cx, &view, "a longer new text");
-    let after = view.update(cx, |v, cx| size_row(v, cx));
+    let after = size_row(cx);
     assert_ne!(before, after);
     let modified = view.update(cx, |v, cx| {
         v.preview.read(cx).shown().and_then(|p| p.entry.modified)
