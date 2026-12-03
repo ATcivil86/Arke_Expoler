@@ -3967,6 +3967,46 @@ fn ctrl_middle_click_opens_pages_in_front_tabs(cx: &mut TestAppContext) {
     assert_eq!(tab_names(cx).len(), 4, "and isn't opened twice");
 }
 
+/// #591: Ctrl+click on Home, the Recycle Bin or Settings opens the page in a new tab behind the
+/// one shown, as it does for a folder; Ctrl+Shift+click opens it in front.
+#[gpui::test]
+fn ctrl_click_opens_pages_in_background_tabs(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+    for selector in ["open-home", "open-recycle", "open-settings"] {
+        click_drawn_with(cx, selector, Modifiers::control());
+        assert_eq!(
+            active(&ws, cx),
+            0,
+            "Ctrl+click on {selector} leaves the tab shown"
+        );
+    }
+    assert_eq!(
+        tab_names(cx),
+        [
+            "a".to_owned(),
+            t!("home.title").into_owned(),
+            t!("recycle.title").into_owned(),
+            t!("settings.title").into_owned()
+        ]
+    );
+    // Settings is open already: Ctrl+click flashes its tab, as a middle click does.
+    click_drawn_with(cx, "open-settings", Modifiers::control());
+    assert_eq!(active(&ws, cx), 0);
+    assert_eq!(tab_names(cx).len(), 4, "Settings isn't opened twice");
+    click_drawn_with(cx, "open-home", Modifiers::control_shift());
+    assert_eq!(
+        active(&ws, cx),
+        4,
+        "Ctrl+Shift+click switches to the new Home tab"
+    );
+    assert_eq!(tab_names(cx).len(), 5);
+}
+
 /// A split pane drops the Type column only when its columns leave Name less than its minimum:
 /// switched on, it shows in panes with room for it, as the setting says, and not in narrow ones.
 #[gpui::test]

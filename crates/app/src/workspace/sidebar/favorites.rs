@@ -488,7 +488,10 @@ impl Sidebar {
                     .child(t!("recycle.title").into_owned()),
             )
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
-                this.open_recycle(e.modifiers().control, window, cx);
+                let kind = super::super::pages::PageKind::Recycle;
+                if !this.ctrl_clicked_page(kind, e.modifiers(), window, cx) {
+                    this.open_recycle(false, window, cx);
+                }
             }))
             .on_mouse_down(
                 MouseButton::Middle,

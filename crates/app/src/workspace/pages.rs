@@ -443,6 +443,22 @@ impl Workspace {
         }
     }
 
+    /// A click with Ctrl on a page's entry: a new tab behind, in front with Shift too, as for a
+    /// folder (#291, #591). Returns false without Ctrl, for the caller's own click.
+    pub(super) fn ctrl_clicked_page(
+        &mut self,
+        kind: PageKind,
+        modifiers: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !modifiers.control {
+            return false;
+        }
+        self.open_page_in_background(kind, modifiers.shift, window, cx);
+        true
+    }
+
     /// Opens a tab for a page, at the current folder, at the end of the tabs.
     pub(super) fn open_page_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.current_dir(cx);

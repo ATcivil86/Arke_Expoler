@@ -374,8 +374,11 @@ impl super::sidebar::Sidebar {
             // Update badge when a new version is available.
             .children(super::update_page::sidebar_badge(cx))
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
-                // Ctrl: always opens it (in a new tab, or switches to it) and never closes it.
-                if open && !e.modifiers().control {
+                // Ctrl: a new tab behind, as for a folder (#591), and never closes it.
+                if this.ctrl_clicked_page(super::pages::PageKind::Settings, e.modifiers(), window, cx) {
+                    return;
+                }
+                if open {
                     this.close_settings(&CloseSettings, window, cx);
                 } else {
                     this.open_settings(&OpenSettings, window, cx);

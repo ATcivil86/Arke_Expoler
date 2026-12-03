@@ -2086,8 +2086,9 @@ fn middle_click_drawn(cx: &mut VisualTestContext, selector: &'static str) {
 
 /// Opens Home from the sidebar's Home row; `new_tab`: with Ctrl held, in a new tab.
 fn open_home(cx: &mut VisualTestContext, new_tab: bool) {
+    // Ctrl alone opens it behind (#591): Ctrl+Shift opens it in front.
     let modifiers = if new_tab {
-        gpui::Modifiers::control()
+        gpui::Modifiers::control_shift()
     } else {
         gpui::Modifiers::none()
     };

@@ -75,7 +75,9 @@ impl super::sidebar::Sidebar {
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
                 // Home while it is shown stays: closing it would close the tab that was
                 // opened for it (#581), and File Explorer's Home doesn't toggle either.
-                this.open_home(e.modifiers().control, window, cx);
+                if !this.ctrl_clicked_page(super::pages::PageKind::Home, e.modifiers(), window, cx) {
+                    this.open_home(false, window, cx);
+                }
             }))
             // Middle click opens it in a new tab behind.
             .on_mouse_down(
