@@ -51,7 +51,16 @@ pub(crate) use window::open;
 #[cfg(test)]
 pub(crate) use window::{Saved, place_window, start_bounds};
 
-actions!(properties, [CloseProperties]);
+actions!(
+    properties,
+    [
+        CloseProperties,
+        /// Tab: the window's next control.
+        NextControl,
+        /// Shift+Tab: the window's previous control.
+        PrevControl
+    ]
+);
 
 const CONTEXT: &str = "Properties";
 
@@ -73,6 +82,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", CloseProperties, Some(CONTEXT)),
         KeyBinding::new("ctrl-w", CloseProperties, Some(CONTEXT)),
+        KeyBinding::new("tab", NextControl, Some(CONTEXT)),
+        KeyBinding::new("shift-tab", PrevControl, Some(CONTEXT)),
     ]);
 }
 
@@ -259,7 +270,8 @@ impl Properties {
             _ => String::new(),
         };
         let name_input = cx.new(|cx| {
-            let mut input = TextInput::new("", cx);
+            // A Tab stop like the window's other controls (#795).
+            let mut input = TextInput::new("", cx).key_stop();
             input.set_text(name.clone(), cx);
             input
         });

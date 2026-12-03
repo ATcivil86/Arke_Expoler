@@ -216,6 +216,51 @@ fn a_screen_reader_is_in_the_properties_from_the_start(cx: &mut TestAppContext) 
     );
 }
 
+/// The attribute check boxes work from the keyboard: Tab reaches them, Space toggles them, and a
+/// screen reader reads each as a check box with its state, "some" included (#795).
+#[gpui::test]
+fn the_attribute_check_boxes_work_from_the_keyboard(cx: &mut TestAppContext) {
+    let fs = file_fs();
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(
+        cx,
+        &fs,
+        &shell,
+        &[(r"C:\p\a.txt", false), (r"C:\p\b.txt", false)],
+    );
+    ready(cx, &view);
+    let hidden = t!("props.hidden").into_owned();
+    let is_hidden = |n: &super::screen::Node<'_>| n.role() == "CheckBox" && n.label() == hidden;
+    {
+        let screen = read(cx);
+        let node = screen
+            .nodes()
+            .find(|n| is_hidden(n))
+            .expect("Hidden is read as a check box");
+        // One of the two items is hidden.
+        assert_eq!(node.json()["aria"]["toggled"], "Mixed");
+    }
+    let mut reached = false;
+    for _ in 0..30 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        if read(cx).focused().is_some_and(|n| is_hidden(&n)) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab never reaches Hidden");
+    cx.simulate_keystrokes("space");
+    super::dialog_keys::release(cx, "space");
+    wait_for(cx, &view, "the change", |v| {
+        v.attribute(ATTR_HIDDEN) == Tri::On && !shell.attribute_calls.lock().is_empty()
+    });
+    let screen = read(cx);
+    let node = screen.focused().expect("the keyboard stays on it");
+    assert!(is_hidden(&node), "{}", node.label());
+    assert_eq!(node.json()["aria"]["toggled"], "True");
+}
+
 /// Several items: the total of their sizes, check boxes that say "some" when the items differ, and
 /// a click that sets the attribute on all of them (and only that attribute).
 #[gpui::test]

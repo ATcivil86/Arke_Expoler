@@ -257,6 +257,8 @@ Sections that expand and dropdowns open with Enter, or with the screen reader's 
 | Up, Down | Move through the items (Recycle Bin) |
 | Ctrl+A | Select all the items shown (Recycle Bin) |
 | Enter | Confirm the highlighted choice |
+| Tab · Shift+Tab | Move between the controls of the Properties window: the name, the actions, the links, the check boxes and the buttons |
+| Space | Press the button or toggle the check box the keyboard is on (Properties) |
 | Delete | Delete the selected items permanently (Recycle Bin) |
 | Shift+F10 or the Menu key | The menu of the item the keyboard is on (Recycle Bin): Restore, Open original location, Delete permanently |
 | F5 | Reload (Recycle Bin) |

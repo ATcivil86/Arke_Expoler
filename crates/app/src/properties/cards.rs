@@ -5,14 +5,15 @@ use arke_core::dirsize::Category;
 use arke_core::filetype::FileKind;
 use arke_core::format::format_size;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, MouseButton, SharedString, Window, div, prelude::*, px,
-    relative, svg,
+    AnyElement, App, ClickEvent, Context, SharedString, Window, div, prelude::*, px, relative, svg,
 };
 use rust_i18n::t;
 
 use super::{Counting, Drive, EST_GAP, EST_HEADING, HashState, Properties, Tri};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::components::{CheckState, Checkbox};
+use crate::keynav::KeyStop as _;
 use crate::shell::{ATTR_HIDDEN, ATTR_READONLY};
 use crate::theme;
 
@@ -158,6 +159,7 @@ pub(super) fn button(
 ) -> AnyElement {
     crate::components::Button::new(id, label.to_string())
         .in_row()
+        .key_stop()
         .on_click(on_click)
         .into_any_element()
 }
@@ -173,6 +175,7 @@ fn link(
         .id(id)
         .debug_selector(move || id.to_owned())
         .a11y_row_button(text.clone())
+        .key_stop()
         .flex_none()
         .cursor_pointer()
         .text_size(theme::fs_12())
@@ -183,41 +186,29 @@ fn link(
         .into_any_element()
 }
 
-fn check_box(state: Tri) -> gpui::Div {
-    let on = state != Tri::Off;
-    div()
-        .size(theme::icon())
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(theme::r_4())
-        .border_1()
-        .when(on, |d| d.bg(theme::signal()).border_color(theme::signal()))
-        // The check box's edge; the paper's fill keeps it readable over the card.
-        .when(!on, |d| {
-            d.bg(theme::surface()).border_color(theme::line_strong())
-        })
-        .children(match state {
-            Tri::On => Some(
-                svg()
-                    .path(Icon::Check.path())
-                    .size(theme::icon_sm())
-                    .text_color(theme::on_signal())
-                    .into_any_element(),
-            ),
-            // The bar follows the box's size, as in `arke_ui::components::Checkbox`; its 2 px
-            // thickness is a hairline.
-            Tri::Mixed => Some(
-                div()
-                    .w(theme::scaled_px(8.))
-                    .h(px(2.))
-                    .rounded(px(1.))
-                    .bg(theme::on_signal())
-                    .into_any_element(),
-            ),
-            Tri::Off => None,
-        })
+/// A check box row of the Attributes card: a Tab stop of the window, toggled by Space (and by
+/// Enter, as every check box in Arke), read as a check box with its state, mixed included (#795).
+fn check_row(
+    id: &'static str,
+    label: String,
+    state: Tri,
+    on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let state = match state {
+        Tri::Off => CheckState::Unchecked,
+        Tri::Mixed => CheckState::Mixed,
+        Tri::On => CheckState::Checked,
+    };
+    Checkbox::new(id, label.clone(), state)
+        .key_stop()
+        .on_toggle(on_toggle)
+        .child(
+            div()
+                .text_size(theme::fs_13())
+                .text_color(theme::text())
+                .child(label),
+        )
+        .into_any_element()
 }
 
 /// The color of a category in the space bar: the color its kind of file has in the list.
@@ -258,6 +249,7 @@ impl Properties {
                     .id(id)
                     .debug_selector(move || id.to_owned())
                     .a11y_row_button(info.value.clone().into())
+                    .key_stop()
                     .min_w_0()
                     .truncate()
                     .cursor_pointer()
@@ -303,6 +295,7 @@ impl Properties {
                     .id("props-target")
                     .debug_selector(|| "props-target".to_owned())
                     .a11y_row_button(shown.clone().into())
+                    .key_stop()
                     .cursor_pointer()
                     .text_size(theme::fs_13())
                     .text_color(theme::signal())
@@ -418,28 +411,11 @@ impl Properties {
         bit: u32,
         cx: &mut Context<Self>,
     ) -> CardRow {
-        let state = self.attribute(bit);
+        let this = cx.entity().downgrade();
         wide(
-            div()
-                .id(id)
-                .debug_selector(move || id.to_owned())
-                .a11y_toggle(label.clone(), state == Tri::On)
-                .flex()
-                .items_center()
-                .gap(theme::s_8())
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| this.toggle_attribute(bit, cx)),
-                )
-                .child(check_box(state))
-                .child(
-                    div()
-                        .text_size(theme::fs_13())
-                        .text_color(theme::text())
-                        .child(label),
-                )
-                .into_any_element(),
+            check_row(id, label, self.attribute(bit), move |_, _, cx| {
+                let _ = this.update(cx, |this, cx| this.toggle_attribute(bit, cx));
+            }),
             ROW_H,
         )
     }
@@ -518,30 +494,19 @@ impl Properties {
         ];
         if self.any_folder() && !self.is_drive() {
             let state = if self.recursive { Tri::On } else { Tri::Off };
+            let this = cx.entity().downgrade();
             rows.push(wide(
-                div()
-                    .id("props-recursive")
-                    .debug_selector(|| "props-recursive".to_owned())
-                    .a11y_toggle(t!("props.apply_inside").to_string(), self.recursive)
-                    .flex()
-                    .items_center()
-                    .gap(theme::s_8())
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.recursive = !this.recursive;
+                check_row(
+                    "props-recursive",
+                    t!("props.apply_inside").to_string(),
+                    state,
+                    move |want, _, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            this.recursive = want;
                             cx.notify();
-                        }),
-                    )
-                    .child(check_box(state))
-                    .child(
-                        div()
-                            .text_size(theme::fs_13())
-                            .text_color(theme::text())
-                            .child(t!("props.apply_inside").to_string()),
-                    )
-                    .into_any_element(),
+                        });
+                    },
+                ),
                 ROW_H,
             ));
         }

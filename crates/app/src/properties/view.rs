@@ -11,8 +11,8 @@ use rust_i18n::t;
 use super::cards::button;
 use super::window::window_title;
 use super::{
-    CONTEXT, EST_ACTIONS, EST_FOOTER, EST_GAP, EST_LINE, EST_NAME, EST_TITLE, HERO_H, Properties,
-    is_drive_root, sc,
+    CONTEXT, EST_ACTIONS, EST_FOOTER, EST_GAP, EST_LINE, EST_NAME, EST_TITLE, HERO_H, NextControl,
+    PrevControl, Properties, is_drive_root, sc,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -40,6 +40,7 @@ fn action(
     crate::components::Button::new(id, label.to_string())
         .icon(icon)
         .in_row()
+        .key_stop()
         .on_click(on_click)
         .into_any_element()
 }
@@ -451,6 +452,12 @@ impl Render for Properties {
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::close))
+            // Tab and Shift+Tab go round the window's controls: the name, the actions, the
+            // links, the check boxes and the buttons (#795). Not `keynav::next`: its scrolling
+            // into view follows the page that set it last, which may be in another window, and
+            // this window is sized to show its content.
+            .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
+            .on_action(|_: &PrevControl, window, cx| window.focus_prev(cx))
             .size_full()
             .flex()
             .flex_col()
