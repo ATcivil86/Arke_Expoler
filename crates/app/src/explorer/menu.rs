@@ -948,23 +948,6 @@ impl ContextMenu {
         })
     }
 
-    /// Test helper: the labels of the items right under "Show more options".
-    #[cfg(test)]
-    pub(crate) fn shell_items_for_test(&self) -> Vec<String> {
-        let Some(MenuEntry::Submenu { children, .. }) =
-            self.shell_slot.and_then(|ix| self.entries.get(ix))
-        else {
-            return Vec::new();
-        };
-        children
-            .iter()
-            .filter_map(|c| match c {
-                MenuEntry::Item(i) => Some(i.label.to_string()),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// Test helper: labels at `level`.
     #[cfg(test)]
     pub(crate) fn labels_at(&self, level: usize) -> Vec<String> {
@@ -1062,12 +1045,6 @@ impl ContextMenu {
             .map(|(ix, _)| ix)
             .collect();
         (selectable, footer_start(entries))
-    }
-
-    /// Test helper: the highlighted row of the innermost level.
-    #[cfg(test)]
-    pub(crate) const fn highlighted_for_test(&self) -> Option<usize> {
-        self.highlighted
     }
 
     /// Test helper: where submenu row `ix` of `level` was drawn (in that level's window).
