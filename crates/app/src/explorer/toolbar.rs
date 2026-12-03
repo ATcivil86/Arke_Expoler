@@ -477,8 +477,11 @@ impl Explorer {
                 }
                 at
             }
-            ("up" | "left", false) | ("tab", true) => at.saturating_sub(1),
-            ("down" | "right" | "tab", false) => (at + 1).min(last),
+            // Tab goes round the choices, as in a dialog (#795); the arrows stop at the ends.
+            ("tab", true) => (at + last) % (last + 1),
+            ("tab", false) => (at + 1) % (last + 1),
+            ("up" | "left", false) => at.saturating_sub(1),
+            ("down" | "right", false) => (at + 1).min(last),
             ("home", false) => 0,
             ("end", false) => last,
             _ => return,

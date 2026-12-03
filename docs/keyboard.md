@@ -142,6 +142,7 @@ keyboard starts on its first button, which a screen reader announces.
 | Left, Right | Previous or next button |
 | Home, End | First or last button |
 | Space or Enter | Press the button |
+| Tab, Shift+Tab | In an open Sort or View options panel: the next or previous choice, round the ends |
 | Esc | Close the Sort or View options panel if it is open, otherwise go back to the file list |
 
 ## Tabs and windows

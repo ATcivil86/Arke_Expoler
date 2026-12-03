@@ -1528,6 +1528,24 @@ fn the_sort_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(role(gpui_focused(&tree(cx))), "Toolbar", "in the pane row");
 }
 
+/// Tab at the last choice of the View options flyout goes round to the first, and Shift+Tab at
+/// the first to the last, instead of stopping at the ends (#795).
+#[gpui::test]
+fn tab_goes_round_the_view_options_flyout(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    row_to(cx, &t!("view.options"));
+    press(cx, "space");
+    let first = choice(cx);
+    cx.simulate_keystrokes("end");
+    let last = choice(cx);
+    assert_ne!(first.1, last.1);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(choice(cx), first, "Tab at the last goes to the first");
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(choice(cx), last, "Shift+Tab at the first goes to the last");
+    cx.simulate_keystrokes("escape");
+}
+
 /// The View options flyout from the keyboard: Space opens it on the current layout; Down and
 /// Enter pick Icons; the slider's Right makes the icons bigger; Space flips a switch; Esc goes
 /// back to the button. Opened with the mouse, it leaves the focus in the list (#322).
