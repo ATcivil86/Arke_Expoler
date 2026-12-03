@@ -88,6 +88,10 @@ pub(crate) use dnd::{ListDragStart, decide_for_test, drop_for_test, drop_hover_f
 pub(crate) use icons::IconSize;
 pub(crate) use layout::{SharedPreview, shared_preview};
 pub(crate) use menu::{app_name, open_with_list, pin_is_submenu};
+// The keys of a menu, which the window's own menus (`workspace/sidebar/menu.rs`) answer too.
+pub(crate) use menu::{
+    MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuUp,
+};
 #[cfg(test)]
 pub(crate) use preview::VideoShown;
 #[cfg(test)]

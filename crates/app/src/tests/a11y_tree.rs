@@ -1610,3 +1610,102 @@ fn the_view_options_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
     let region = cx.update(|window, cx| ws.read(cx).region_for_test(window, cx));
     assert_eq!(region, "list", "it stays in the list");
 }
+
+/// The favorites on Home are `C:\w`, Home is shown and the keyboard is on its first card.
+fn home_on_the_first_card(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.favorites = Some(vec![PathBuf::from(r"C:\w")]), cx);
+        });
+    });
+    open_home(cx, false);
+    cx.simulate_keystrokes("home");
+    assert_eq!(
+        focused(&tree(cx)),
+        ("Button".to_owned(), "w".to_owned())
+    );
+}
+
+/// The labels of the open tab, sidebar or Home menu.
+fn ws_menu(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
+    ws.update(cx, |ws, _| ws.menu_labels())
+}
+
+/// A card's menu on Home (Shift+F10) takes the keyboard: a screen reader is in a menu, the
+/// arrows walk its rows round the ends and read each as focused, Esc closes it and gives the
+/// keys back to the card, and Enter runs a row (#795).
+#[gpui::test]
+fn the_home_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    home_on_the_first_card(cx);
+
+    cx.simulate_keystrokes("shift-f10");
+    let labels = ws_menu(&ws, cx).expect("the card's menu is open");
+    assert!(labels.len() > 2, "{labels:?}");
+    let t = tree(cx);
+    let menu = gpui_focused(&t);
+    assert_eq!(role(menu), "Menu", "the menu has the keys");
+    assert!(!label(menu).is_empty(), "and a name");
+    let items: Vec<&str> = nodes(&t)
+        .filter(|n| role(n) == "MenuItem")
+        .map(label)
+        .collect();
+    for row in &labels {
+        assert!(items.contains(&row.as_str()), "{row} is told: {items:?}");
+    }
+
+    let item = |cx: &mut VisualTestContext| focused(&tree(cx));
+    let row = |ix: usize| ("MenuItem".to_owned(), labels[ix].clone());
+    let last = labels.len() - 1;
+    cx.simulate_keystrokes("down");
+    assert_eq!(item(cx), row(0));
+    cx.simulate_keystrokes("down");
+    assert_eq!(item(cx), row(1));
+    cx.simulate_keystrokes("end");
+    assert_eq!(item(cx), row(last));
+    cx.simulate_keystrokes("down");
+    assert_eq!(item(cx), row(0), "round the end");
+    cx.simulate_keystrokes("up");
+    assert_eq!(item(cx), row(last), "and back");
+    cx.simulate_keystrokes("home");
+    assert_eq!(item(cx), row(0));
+    // No submenus: Left and Right stay in the menu.
+    cx.simulate_keystrokes("right left");
+    assert_eq!(item(cx), row(0));
+    assert_eq!(ws.update(cx, |ws, _| ws.menu_highlighted()), Some(0));
+
+    cx.simulate_keystrokes("escape");
+    assert_eq!(ws_menu(&ws, cx), None, "Esc closes it");
+    assert_eq!(
+        focused(&tree(cx)),
+        ("Button".to_owned(), "w".to_owned()),
+        "the keys are back on the card"
+    );
+
+    // Enter runs the row: the first is "Open in new tab".
+    assert_eq!(labels[0], t!("sidebar.open_in_new_tab"));
+    let tabs = ws.update(cx, |ws, _| ws.tab_views().count());
+    cx.simulate_keystrokes("shift-f10");
+    // Drawn once, which gives it the keys.
+    tree(cx);
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(ws_menu(&ws, cx), None, "Enter closes it");
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), tabs + 1);
+}
+
+/// A tab's menu opened with the mouse takes the keyboard too, and a click outside it gives the
+/// keys back to where they were (#795).
+#[gpui::test]
+fn a_clicked_tab_menu_gives_the_keys_back(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    cx.simulate_keystrokes("down");
+    let file = focused(&tree(cx));
+    assert_eq!(file.0, "ListBoxOption", "{file:?}");
+    super::side_menus::open_tab_menu(cx, 0);
+    assert!(ws_menu(&ws, cx).is_some(), "the tab's menu is open");
+    assert_eq!(role(gpui_focused(&tree(cx))), "Menu");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(ws_menu(&ws, cx), None);
+    assert_eq!(focused(&tree(cx)), file, "back on the file");
+}
