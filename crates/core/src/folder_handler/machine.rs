@@ -18,9 +18,7 @@
 
 use std::path::Path;
 
-use super::{
-    ARKE_CLSID, CLASSES, Error, RegValue, Registry, check_allowed, command_exe, same_exe,
-};
+use super::{ARKE_CLSID, CLASSES, Error, RegValue, Registry, check_allowed, command_exe, same_exe};
 
 /// The AppID's `RunAs`: COM starts the server as the user signed in at the console.
 pub const RUN_AS: &str = "Interactive User";
@@ -282,7 +280,10 @@ mod tests {
 
         assert!(unregister(&reg, exe(), THERE).unwrap());
         assert_eq!(reg.snapshot(), before);
-        assert!(!unregister(&reg, exe(), THERE).unwrap(), "nothing left to remove");
+        assert!(
+            !unregister(&reg, exe(), THERE).unwrap(),
+            "nothing left to remove"
+        );
     }
 
     /// The installer's registration is its own: never written over while its exe is there, and

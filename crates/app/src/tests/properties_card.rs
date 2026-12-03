@@ -202,17 +202,20 @@ fn the_checksum_is_calculated_on_click_and_copied(cx: &mut TestAppContext) {
 /// A checksum under way can be cancelled, and nothing arrives afterwards.
 #[gpui::test]
 fn a_checksum_can_be_cancelled(cx: &mut TestAppContext) {
-    let big = 48 * 1024 * 1024;
+    let size = 4 * 1024 * 1024;
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\h", vec![file("big.bin", big as u64)]);
-    fs.set_content(r"C:\h\big.bin", vec![7u8; big]);
+    fs.insert_dir(r"C:\h", vec![file("big.bin", size as u64)]);
+    fs.set_content(r"C:\h\big.bin", vec![7u8; size]);
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\h\big.bin", false)]);
     ready(cx, &view);
+    // The read waits until the cancel is in, so the checksum can't finish first.
+    fs.hang(r"C:\h\big.bin");
     click(cx, "props-hash");
     assert!(shown(cx, "SHA-256, Cancel"), "under way");
     click(cx, "props-hash-cancel");
     assert_eq!(info(cx, "SHA-256").as_deref(), Some("Calculate"));
+    fs.release(Path::new(r"C:\h\big.bin"));
     std::thread::sleep(Duration::from_millis(300));
     cx.run_until_parked();
     assert_eq!(

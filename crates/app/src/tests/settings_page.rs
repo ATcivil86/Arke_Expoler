@@ -315,7 +315,10 @@ fn admin_programs_line_offers_a_fix_while_the_setting_is_on(cx: &mut TestAppCont
     settings_category(cx, &t!("settings.startup"));
     cx.run_until_parked();
     assert!(!settings(cx).open_folders_in_arke, "off by default");
-    assert!(cx.debug_bounds("takeover-admin-fix").is_none(), "setting off");
+    assert!(
+        cx.debug_bounds("takeover-admin-fix").is_none(),
+        "setting off"
+    );
 
     let turn = |cx: &mut VisualTestContext, on: bool| {
         cx.update(|_, cx| {

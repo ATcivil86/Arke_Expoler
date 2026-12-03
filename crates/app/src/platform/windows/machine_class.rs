@@ -341,11 +341,23 @@ pub(super) mod tests {
         let injected = r#"D:\APP\Tool\Arke\arke.exe" --x ""#;
         for (list, why) in [
             (&["arke.exe", REGISTER_ARG][..], Refused::Arguments),
-            (&["arke.exe", REGISTER_ARG, EXE, EXE][..], Refused::Arguments),
+            (
+                &["arke.exe", REGISTER_ARG, EXE, EXE][..],
+                Refused::Arguments,
+            ),
             (&["arke.exe", "--register", EXE][..], Refused::Arguments),
-            (&["arke.exe", REGISTER_ARG, other_program][..], Refused::NotThisExe),
-            (&["arke.exe", REGISTER_ARG, round_about][..], Refused::NotThisExe),
-            (&["arke.exe", REGISTER_ARG, "arke.exe"][..], Refused::NotAnExe),
+            (
+                &["arke.exe", REGISTER_ARG, other_program][..],
+                Refused::NotThisExe,
+            ),
+            (
+                &["arke.exe", REGISTER_ARG, round_about][..],
+                Refused::NotThisExe,
+            ),
+            (
+                &["arke.exe", REGISTER_ARG, "arke.exe"][..],
+                Refused::NotAnExe,
+            ),
             (&["arke.exe", REGISTER_ARG, script][..], Refused::NotAnExe),
             (&["arke.exe", REGISTER_ARG, injected][..], Refused::NotAnExe),
             (&["arke.exe", REGISTER_ARG, ""][..], Refused::NotAnExe),
@@ -452,7 +464,8 @@ pub(super) mod tests {
         let fake = FakeMachine::new(true);
         let class = r"Software\Classes\CLSID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}";
         let app_id = r"Software\Classes\AppID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}";
-        fake.reg.put(class, "AppID", arke_core::folder_handler::ARKE_CLSID);
+        fake.reg
+            .put(class, "AppID", arke_core::folder_handler::ARKE_CLSID);
         fake.reg.put(app_id, "RunAs", machine::RUN_AS);
         for exe in [EXE, r"C:\Program Files\Arke\arke.exe"] {
             fake.reg.put(SERVER, "", &format!("\"{exe}\""));
@@ -477,6 +490,8 @@ pub(super) mod tests {
     /// programs running as administrator still miss Arke.
     #[gpui::test]
     fn the_status_follows_the_worker(cx: &mut gpui::TestAppContext) {
+        // The worker is a real thread; its statuses wake the app from outside the test executor.
+        cx.executor().allow_parking();
         let fake = Arc::new(FakeMachine::new(false));
         let jobs = cx.update(|cx| start(Arc::clone(&fake) as Arc<dyn MachineClass>, cx));
         assert_eq!(cx.update(|cx| status(cx)), Status::default());

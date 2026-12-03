@@ -39,14 +39,14 @@ pub(crate) use super::windows::openinfolder::{
 // Programs running as administrator, which the per-user registration doesn't reach (Windows: Arke's
 // COM class registered machine-wide with administrator approval, #451): what Settings shows about
 // it, and asking for approval again.
-#[cfg(windows)]
-pub(crate) use super::windows::machine_class::{
-    fix as fix_admin_programs, status as admin_programs_status,
-};
 #[cfg(all(windows, test))]
 pub(crate) use super::windows::machine_class::{
     Job as AdminProgramsJob, Status as AdminProgramsStatus,
     set_for_test as set_admin_programs_for_test,
+};
+#[cfg(windows)]
+pub(crate) use super::windows::machine_class::{
+    fix as fix_admin_programs, status as admin_programs_status,
 };
 
 // The registration that makes Arke the file manager: whether this process may touch it, keeping

@@ -130,8 +130,7 @@ impl Handler {
         let exists = |path: &Path| path.exists();
         match folder_handler::com_server(&*self.registry, &self.exe, &exists) {
             Ok(server) if server.needs_repair() => {
-                match folder_handler::repair_com_class(&*self.registry, &*self.backup, &self.exe)
-                {
+                match folder_handler::repair_com_class(&*self.registry, &*self.backup, &self.exe) {
                     Ok(_) => log::info!(
                         "folder handler: COM class repaired ({server:?}), now {}",
                         self.exe.display()

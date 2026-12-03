@@ -949,8 +949,7 @@ fn toast_row(
                     .into_iter()
                     .enumerate()
                     .map(|(ix, (label, on_click))| {
-                        let key =
-                            keys.and_then(|k| Some((k.handles.get(ix)?, k.about.as_str())));
+                        let key = keys.and_then(|k| Some((k.handles.get(ix)?, k.about.as_str())));
                         toast_button(id, ix, label.into_owned(), on_click, key)
                     }),
             )

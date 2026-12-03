@@ -1137,7 +1137,11 @@ fn a_failed_operation_toast_takes_the_keyboard(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert_eq!(focused_control(cx).0, "ListBoxOption", "Esc: back to the list");
+    assert_eq!(
+        focused_control(cx).0,
+        "ListBoxOption",
+        "Esc: back to the list"
+    );
     assert!(
         view.read_with(cx, |v, _| v.error.is_some()),
         "the toast stays"

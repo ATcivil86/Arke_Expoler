@@ -12,8 +12,8 @@ use arke_core::wide;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_OPEN_CREATE_OPTIONS,
-    REG_VALUE_TYPE, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryInfoKeyW,
-    RegQueryValueExW, RegSetValueExW,
+    REG_VALUE_TYPE, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegOpenKeyExW,
+    RegQueryInfoKeyW, RegQueryValueExW, RegSetValueExW,
 };
 use windows::core::{Owned, PCWSTR};
 
@@ -61,15 +61,8 @@ fn open(
     let name = wide(key);
     let mut handle = HKEY::default();
     // SAFETY: name is NUL-terminated and valid for the call; handle is a valid out pointer.
-    let code = unsafe {
-        RegOpenKeyExW(
-            root.0,
-            PCWSTR(name.as_ptr()),
-            None,
-            access,
-            &raw mut handle,
-        )
-    };
+    let code =
+        unsafe { RegOpenKeyExW(root.0, PCWSTR(name.as_ptr()), None, access, &raw mut handle) };
     if code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND {
         Ok(None)
     } else if code == ERROR_SUCCESS {
