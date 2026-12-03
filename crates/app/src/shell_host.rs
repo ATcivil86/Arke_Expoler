@@ -373,7 +373,8 @@ fn watch_whole_reads(send_reply: impl Fn(&HostReply) + Send + 'static) -> flume:
                     send_reply(&HostReply {
                         id: STUCK_REPLY,
                         result: Ok(Reply::Stuck {
-                            secs: stuck.secs,
+                            // Its read may have begun a little after it was asked for.
+                            secs: stuck.secs.max(STUCK_AFTER.as_secs()),
                             phase: stuck.phase,
                             modules: stuck.modules,
                         }),
