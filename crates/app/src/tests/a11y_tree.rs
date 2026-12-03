@@ -1855,7 +1855,10 @@ fn a_letter_runs_its_row_of_the_home_menu(cx: &mut TestAppContext) {
         .find(|c| !keys.contains(&c.to_string()))
         .expect("a spare letter");
     cx.simulate_keystrokes(&spare.to_string());
-    assert!(ws_menu(&ws, cx).is_some(), "nothing has {spare}");
+    assert!(
+        ws_menu(&ws, cx).is_some(),
+        "nothing has {spare}: {labels:?} {keys:?}"
+    );
 
     let tabs = ws.update(cx, |ws, _| ws.tab_views().count());
     cx.simulate_keystrokes(&t!("access.open_tab").to_lowercase());
@@ -1871,21 +1874,20 @@ fn quick_look_buttons_tell_their_keys(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
     cx.simulate_keystrokes("down space");
     let t = tree(cx);
-    let button = |name: &str| {
+    // By element id: the selection bar has an Open button too.
+    let button = |id: &str| {
+        let element = format!("Name(\"{id}\")");
         nodes(&t)
-            .find(|n| {
-                role(n) == "Button"
-                    && (label(n) == name || label(n).starts_with(&format!("{name} (")))
-            })
-            .unwrap_or_else(|| panic!("no button {name:?}"))
+            .find(|n| role(n) == "Button" && n["element_id"] == element.as_str())
+            .unwrap_or_else(|| panic!("no button {id:?}"))
     };
-    for (name, keys) in [
-        (t!("menu.open"), "Enter"),
-        (t!("menu.choose_app"), "Ctrl+Shift+Enter"),
-        (t!("toast.close"), "Esc"),
+    for (id, keys) in [
+        ("ql-open", "Enter"),
+        ("ql-open-with", "Ctrl+Shift+Enter"),
+        ("quick-look-close", "Esc"),
     ] {
-        let node = button(&name);
-        assert_eq!(node["aria"]["keyboard_shortcut"], keys, "{name}: {node}");
+        let node = button(id);
+        assert_eq!(node["aria"]["keyboard_shortcut"], keys, "{id}: {node}");
     }
 }
 

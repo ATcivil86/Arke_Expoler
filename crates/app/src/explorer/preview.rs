@@ -563,6 +563,11 @@ impl Explorer {
             .update(cx, |p, cx| p.look_zoom_key(steps, window, cx));
     }
 
+    /// Ctrl+Shift+Enter in Quick Look (see [`PreviewPane::look_open_with_key`]).
+    pub(super) fn look_open_with_key(&mut self, cx: &mut Context<Self>) {
+        self.preview.update(cx, PreviewPane::look_open_with_key);
+    }
+
     /// Starts or closes the video Quick Look shows (see [`PreviewPane::sync_video`]).
     pub(super) fn sync_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.preview.update(cx, |p, cx| p.sync_video(window, cx));

@@ -509,11 +509,9 @@ impl Workspace {
         let keys: Vec<(PathBuf, MediaKey)> = media.update(cx, |m, _| {
             favorites
                 .iter()
-                .filter_map(|(path, ..)| {
-                    // Drive roots have no desktop.ini of their own to show.
-                    (path.parent().is_some() && m.media_allowed(path))
-                        .then(|| (path.clone(), MediaKey::favorite_icon(path.clone(), px)))
-                })
+                // Drive roots have no desktop.ini of their own to show.
+                .filter(|(path, ..)| path.parent().is_some() && m.media_allowed(path))
+                .map(|(path, ..)| (path.clone(), MediaKey::favorite_icon(path.clone(), px)))
                 .collect()
         });
         let workspace = cx.entity_id();

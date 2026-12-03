@@ -480,9 +480,14 @@ impl Workspace {
                 return;
             }
             // The window may be closing; then there is no menu to close. A menu with the keys
-            // keeps its own (#795): the arrows, Enter and Esc walk, run and close it.
-            let own_key = MENU_KEYS.contains(&event.keystroke.key.as_str())
-                && !event.keystroke.modifiers.modified();
+            // keeps its own (#795): the arrows, Enter and Esc walk, run and close it, and a
+            // letter or digit runs the row it is the access key of.
+            let key = event.keystroke.key.as_str();
+            let mut chars = key.chars();
+            let letter =
+                matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphanumeric());
+            let own_key =
+                (MENU_KEYS.contains(&key) || letter) && !event.keystroke.modifiers.modified();
             let _ = weak.update(cx, |this, cx| {
                 if own_key && this.menu_has_keys(window) {
                     return;

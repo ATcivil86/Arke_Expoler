@@ -49,8 +49,8 @@ mod lazy;
 mod parts;
 mod render;
 mod windows_menu;
-pub(crate) use access::{Cues, assign_access};
 use access::own_access;
+pub(crate) use access::{Cues, assign_access};
 #[cfg(test)]
 use access::{button_key, button_text_access, drawn_text};
 pub(crate) use archive::Archives;
