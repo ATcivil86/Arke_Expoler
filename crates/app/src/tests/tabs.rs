@@ -94,8 +94,7 @@ fn ctrl_tab_and_ctrl_shift_tab_cycle_in_tab_order_and_wrap(cx: &mut TestAppConte
     assert_eq!(active(&ws, cx), 0);
 
     // Order is the tab list's, also after a reorder.
-    ws.update(cx, |ws, cx| ws.move_tab_for_test(2, 0, cx));
-    cx.run_until_parked();
+    drag_tab_up(cx, 2, 0);
     ws.update(cx, |ws, cx| {
         assert_eq!(ws.active, 1, "the active tab moved one down");
         assert_eq!(tab_paths(ws, cx)[0], Some(p(r"C:\c")));
@@ -137,13 +136,22 @@ fn pinned_tabs_stay_first_and_survive_bulk_closes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(tab_paths(ws, cx)[1], Some(p(r"C:\d")));
-        ws.move_tab_for_test(3, 0, cx);
+    });
+    drag_tab_up(cx, 3, 0);
+    ws.update(cx, |ws, cx| {
         assert_eq!(
             tab_paths(ws, cx)[1],
             Some(p(r"C:\b")),
             "stops below the pin"
         );
-        ws.move_tab_for_test(0, 3, cx);
+    });
+    // The pinned tab let go in the space under the last tab.
+    start_tab_drag(cx, 0);
+    let end = cx
+        .debug_bounds("tab-list-end")
+        .expect("the space under the tabs");
+    drop_tab_at(cx, end.center());
+    ws.update(cx, |ws, cx| {
         assert_eq!(
             tab_paths(ws, cx)[0],
             Some(p(r"C:\c")),
@@ -187,7 +195,7 @@ fn pinned_tabs_stay_first_and_survive_bulk_closes(cx: &mut TestAppContext) {
 fn start_tab_drag(cx: &mut VisualTestContext, ix: usize) -> gpui::Point<gpui::Pixels> {
     use gpui::{Modifiers, MouseButton, point, px};
     let start = cx
-        .debug_bounds(["tab-0", "tab-1", "tab-2"][ix])
+        .debug_bounds(format!("tab-{ix}").leak())
         .expect("the tab should be drawn")
         .center();
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
@@ -207,6 +215,19 @@ fn drop_tab_at(cx: &mut VisualTestContext, to: gpui::Point<gpui::Pixels>) {
     cx.run_until_parked();
     cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
+}
+
+/// Drags tab `from` up over the top edge of tab `onto` (past its midline, so it takes that
+/// place) and lets go there: the only way to reorder tabs, there is no key or menu for it.
+fn drag_tab_up(cx: &mut VisualTestContext, from: usize, onto: usize) {
+    start_tab_drag(cx, from);
+    let target = cx
+        .debug_bounds(format!("tab-{onto}").leak())
+        .expect("the tab should be drawn");
+    drop_tab_at(
+        cx,
+        gpui::point(target.center().x, target.top() + gpui::px(4.)),
+    );
 }
 
 #[gpui::test]
@@ -3609,7 +3630,7 @@ fn a_tab_row_id_follows_the_tab_through_a_reorder(cx: &mut TestAppContext) {
     open_tabs(&ws, cx, &[r"C:\b"]);
     let (id_a, id_b) = ws.update(cx, |ws, _| (ws.tab_row_id(0), ws.tab_row_id(1)));
     assert_ne!(id_a, id_b);
-    ws.update(cx, |ws, cx| ws.move_tab_for_test(1, 0, cx));
+    drag_tab_up(cx, 1, 0);
     ws.update(cx, |ws, cx| {
         assert_eq!(ws.tab_row_id(0), id_b, "b moved to the top with its id");
         assert_eq!(ws.tab_row_id(1), id_a);
