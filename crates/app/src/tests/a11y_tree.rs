@@ -1771,6 +1771,54 @@ fn the_context_menu_rows_tell_their_keys(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
 }
 
+/// The window's status bar, where NVDA's "read status bar" (NVDA+End) looks: one along the
+/// window's bottom edge, from its left edge (left of the sidebar), with the active pane's status
+/// text; none while a page is shown (#795).
+#[gpui::test]
+fn the_window_has_a_status_bar_along_its_bottom(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    let line = ws
+        .update(cx, |ws, cx| ws.active_view().read(cx).status_line(cx))
+        .expect("the pane has a status");
+    let t = tree(cx);
+    let bar = nodes(&t)
+        .find(|n| {
+            n["element_id"]
+                .as_str()
+                .is_some_and(|e| e.contains("\"window-status\""))
+        })
+        .expect("the window's status bar is in the tree");
+    assert_eq!(role(bar), "Status");
+    assert_eq!(label(bar), line);
+
+    let at = cx
+        .debug_bounds("window-status")
+        .expect("the status bar is laid out");
+    let size = cx.update(|window, _| window.viewport_size());
+    assert!(at.left() < gpui::px(0.), "from the left edge: {at:?}");
+    assert!(at.right() > size.width, "to the right edge: {at:?}");
+    assert!(
+        at.top() < size.height && at.bottom() > size.height,
+        "across the bottom edge: {at:?} in {size:?}"
+    );
+
+    // It follows the selection.
+    cx.simulate_keystrokes("down");
+    let selected = ws
+        .update(cx, |ws, cx| ws.active_view().read(cx).status_line(cx))
+        .expect("the pane has a status");
+    assert_ne!(selected, line);
+    let t = tree(cx);
+    assert!(
+        nodes(&t).any(|n| role(n) == "Status" && label(n) == selected),
+        "{selected}"
+    );
+
+    open_home(cx, false);
+    tree(cx);
+    assert!(cx.debug_bounds("window-status").is_none(), "none on Home");
+}
+
 /// Signing in to a share: the dialog has the keyboard from the start, on the user name, and a
 /// screen reader is in it (#795).
 #[gpui::test]

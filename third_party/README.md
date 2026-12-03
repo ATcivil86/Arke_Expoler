@@ -472,6 +472,10 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   written in `write_a11y_info`): an element's access key, as `aria_keyshortcuts` gives its
   keyboard shortcut. A menu item's underlined letter reaches UI Automation's `AccessKey` (with the
   copy of accesskit_windows below). (#795)
+- `src/window.rs` `draw_roots` and `src/window/a11y.rs` `A11y::set_root_bounds`: the root node
+  (the window) has the window's client area as its bounds; it had none, so UI Automation was
+  given an empty rectangle for it. NVDA's "read status bar" looks at the bottom-left corner of
+  the window's rectangle. (#795)
 - `src/platform.rs` `PlatformTextSystem::set_locale` (default: unsupported, returns `false`) and
   `src/text_system.rs` `TextSystem::set_locale`: the app sets the locale text is laid out in, which
   picks locale-specific glyphs and fallback fonts (Han characters in Traditional or Simplified

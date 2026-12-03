@@ -286,6 +286,13 @@ impl A11y {
         self.nodes.begin_frame(self.window_title.as_ref());
     }
 
+    /// Arke: the root node's bounds, in physical pixels of the window's client area.
+    pub(crate) fn set_root_bounds(&mut self, bounds: accesskit::Rect) {
+        if let Some(root) = self.nodes.nodes_stack.first_mut() {
+            root.set_bounds(bounds);
+        }
+    }
+
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
     pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
         let update = self.nodes.finalize();
@@ -1095,5 +1102,23 @@ mod tests {
         a11y.set_focus(list);
         a11y.nodes.pop(); // list
         assert_eq!(a11y.end_frame(Default::default()).focus, list);
+    }
+
+    // Arke: the root carries the window's bounds, so a point lookup at the window's edge
+    // (NVDA's status bar search) lands inside the tree.
+    #[test]
+    fn root_carries_the_window_bounds() {
+        let mut a11y = new_a11y();
+        let bounds = accesskit::Rect::new(0., 0., 800., 600.);
+        a11y.set_root_bounds(bounds);
+
+        let update = a11y.end_frame(Default::default());
+        let root = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == ROOT_NODE_ID)
+            .map(|(_, node)| node)
+            .unwrap();
+        assert_eq!(root.bounds(), Some(bounds));
     }
 }
