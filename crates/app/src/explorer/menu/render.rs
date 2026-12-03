@@ -359,6 +359,7 @@ impl Explorer {
         menu: &ContextMenu,
         level: usize,
         items: &[MenuItem],
+        lit: Option<usize>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         div()
@@ -371,7 +372,7 @@ impl Explorer {
                 div()
                     .id(("menu-action", ix))
                     .debug_selector(move || format!("menu-action-{command:?}"))
-                    .a11y_menu_item(item.label.clone(), enabled, false, false)
+                    .a11y_menu_item(item.label.clone(), enabled, false, lit == Some(ix))
                     .flex_1()
                     .py(theme::s_6())
                     .flex()
@@ -397,6 +398,10 @@ impl Explorer {
                             ))
                     })
                     .when(!enabled, |d| d.text_color(theme::text_disabled()))
+                    // The keyboard's highlight, as on a row.
+                    .when(lit == Some(ix), |d| {
+                        d.bg(theme::wash_strong()).text_color(theme::text())
+                    })
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered {
                             this.hover_row(level, ix, false, cx);
@@ -492,7 +497,13 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let MenuEntry::Actions(items) = entry {
-            return Self::render_action_row(menu, level, items, cx);
+            return Self::render_action_row(
+                menu,
+                level,
+                items,
+                highlighted.then_some(menu.action),
+                cx,
+            );
         }
         let Some(RowParts {
             label,
@@ -689,7 +700,12 @@ fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
                 items.push(
                     div()
                         .id(("menu-a11y-action", ax))
-                        .a11y_menu_item(item.label.clone(), item.enabled, false, false)
+                        .a11y_menu_item(
+                            item.label.clone(),
+                            item.enabled,
+                            false,
+                            menu.highlighted == Some(ix) && menu.action == ax,
+                        )
                         .when_some(item.shortcut, StatefulInteractiveElement::aria_keyshortcuts)
                         .when_some(item.access, |d, access| {
                             d.aria_access_key(access_key_text(access))

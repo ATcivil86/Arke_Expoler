@@ -392,7 +392,8 @@ impl MenuEntry {
         match self {
             Self::Item(i) => i.enabled,
             Self::Submenu { enabled, .. } => *enabled,
-            // Icon buttons are mouse-only; the keyboard has Ctrl+X, Ctrl+C, F2, Delete and "New".
+            // Not a row Home, End or a submenu starts on: Up and Down reach its buttons one by
+            // one (`move_highlight`), and Left and Right move along it.
             Self::Actions(_) | Self::Separator => false,
         }
     }
@@ -658,6 +659,8 @@ pub(crate) struct ContextMenu {
     open: Vec<usize>,
     /// Keyboard-highlighted row in the innermost level.
     highlighted: Option<usize>,
+    /// While `highlighted` is the icon row: which of its buttons.
+    action: usize,
     focus: FocusHandle,
     /// Menu targets and whether each is a folder (empty means the folder background).
     targets: Vec<(PathBuf, bool)>,
@@ -778,6 +781,7 @@ impl ContextMenu {
             entries,
             open: Vec::new(),
             highlighted: None,
+            action: 0,
             focus,
             targets,
             shell_session: None,
@@ -831,6 +835,15 @@ impl ContextMenu {
         self.keyboard = true;
         self.cues.pressed();
         self.scroll_row_into_view(self.open.len(), ix);
+    }
+
+    /// The icon row's button highlighted from the keyboard: its command, when it can run.
+    fn highlighted_action(&self) -> Option<MenuCommand> {
+        match self.level(self.open.len()).get(self.highlighted?)? {
+            MenuEntry::Actions(items) => items.get(self.action).filter(|i| i.enabled),
+            _ => None,
+        }
+        .map(|i| i.command)
     }
 
     /// Entries at `level` (0 is the top level).

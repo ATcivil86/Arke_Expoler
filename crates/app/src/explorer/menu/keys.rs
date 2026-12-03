@@ -20,31 +20,79 @@ const SUBMENU_DELAY: Duration = Duration::from_millis(180);
 const SPAWN_SLACK: i32 = 2;
 
 impl Explorer {
+    /// Up and Down: the next row that can be picked, round the ends.
+    ///
+    /// The icon row (#795) is entered only going down past the last row, wherever it is drawn,
+    /// and Down from it goes on to the first row; Up from the first row still comes round to the
+    /// last row, "More options", and Up from the icon row goes back there. So the keys that
+    /// reached a row before it could be reached still reach the same row, and moving the icon
+    /// row to the top (#671) won't change them.
     fn move_highlight(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(menu) = self.context_menu.open.as_mut() else {
             return;
         };
-        let selectable: Vec<usize> = menu
-            .level(menu.open.len())
+        let entries = menu.level(menu.open.len());
+        let rows: Vec<usize> = entries
             .iter()
             .enumerate()
             .filter(|(_, e)| e.selectable())
             .map(|(ix, _)| ix)
             .collect();
-        if selectable.is_empty() {
-            return;
-        }
+        // The icon row and its first button that can be pressed.
+        let icons = entries.iter().enumerate().find_map(|(ix, e)| match e {
+            MenuEntry::Actions(items) => items.iter().position(|i| i.enabled).map(|ax| (ix, ax)),
+            _ => None,
+        });
+        let on_icons = icons.is_some_and(|(ix, _)| menu.highlighted == Some(ix));
         let pos = menu
             .highlighted
-            .and_then(|h| selectable.iter().position(|&ix| ix == h));
-        let next = match (pos, forward) {
-            (None, true) => 0,
-            (None, false) => selectable.len() - 1,
-            (Some(p), true) => (p + 1) % selectable.len(),
-            (Some(p), false) => (p + selectable.len() - 1) % selectable.len(),
+            .and_then(|h| rows.iter().position(|&ix| ix == h));
+        let next = match (on_icons, pos, forward) {
+            // From the icon row: Down to the first row, Up to the last.
+            (true, _, true) => rows.first().map(|&ix| (ix, None)),
+            (true, _, false) => rows.last().map(|&ix| (ix, None)),
+            // Down from the last row: the icon row, if there is one.
+            (false, Some(p), true) if p + 1 == rows.len() => icons
+                .map(|(ix, ax)| (ix, Some(ax)))
+                .or_else(|| rows.first().map(|&ix| (ix, None))),
+            (false, Some(p), true) => Some((rows[p + 1], None)),
+            (false, Some(p), false) => Some((rows[(p + rows.len() - 1) % rows.len()], None)),
+            (false, None, true) => rows.first().map(|&ix| (ix, None)),
+            (false, None, false) => rows.last().map(|&ix| (ix, None)),
+        }
+        .or_else(|| icons.map(|(ix, ax)| (ix, Some(ax))));
+        let Some((ix, action)) = next else {
+            return;
         };
-        menu.highlight_by_key(selectable[next]);
+        menu.highlight_by_key(ix);
+        menu.action = action.unwrap_or(0);
         cx.notify();
+    }
+
+    /// Left and Right on the icon row: the button beside, not past its ends. `false` when the
+    /// highlight isn't on the icon row.
+    fn step_action(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = self.context_menu.open.as_mut() else {
+            return false;
+        };
+        let Some(MenuEntry::Actions(items)) = menu
+            .highlighted
+            .and_then(|h| menu.level(menu.open.len()).get(h))
+        else {
+            return false;
+        };
+        let enabled = |ax: &usize| items.get(*ax).is_some_and(|i| i.enabled);
+        let next = if forward {
+            (menu.action + 1..items.len()).find(enabled)
+        } else {
+            (0..menu.action).rev().find(enabled)
+        };
+        if let Some(ax) = next {
+            menu.action = ax;
+            menu.cues.pressed();
+            cx.notify();
+        }
+        true
     }
 
     /// Home and End: the first or last row that can be picked, as in a Windows menu.
@@ -124,13 +172,20 @@ impl Explorer {
         }
     }
 
-    /// Right: opens the highlighted submenu and selects its first item.
+    /// Right: opens the highlighted submenu and selects its first item; on the icon row, the
+    /// next button.
     pub(super) fn menu_right(&mut self, _: &MenuRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.enter_submenu(cx);
+        if !self.step_action(true, cx) {
+            self.enter_submenu(cx);
+        }
     }
 
-    /// Left: closes the innermost submenu and returns to the row that opened it.
+    /// Left: closes the innermost submenu and returns to the row that opened it; on the icon row,
+    /// the button before.
     pub(super) fn menu_left(&mut self, _: &MenuLeft, _: &mut Window, cx: &mut Context<Self>) {
+        if self.step_action(false, cx) {
+            return;
+        }
         if let Some(menu) = self.context_menu.open.as_mut()
             && let Some(ix) = menu.open.pop()
         {
@@ -196,6 +251,7 @@ impl Explorer {
         let command = self.context_menu.open.as_ref().and_then(|m| {
             match m.level(m.open.len()).get(m.highlighted?)? {
                 MenuEntry::Item(i) if i.enabled => Some(i.command),
+                MenuEntry::Actions(_) => m.highlighted_action(),
                 _ => None,
             }
         });

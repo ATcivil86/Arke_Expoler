@@ -210,9 +210,9 @@ Both open the same box.
 
 | Keys | Action |
 | --- | --- |
-| Up, Down | Move through the items |
-| Right | Open a submenu |
-| Left | Close the submenu |
+| Up, Down | Move through the items. Down from the last item goes to the row of buttons (Cut, Copy, Rename, Delete), and Down again back to the first item |
+| Right | Open a submenu; on the row of buttons, the next button |
+| Left | Close the submenu; on the row of buttons, the button before |
 | Enter | Run the item |
 | Esc | Close the menu (or the submenu) |
 

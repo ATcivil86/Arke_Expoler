@@ -1755,3 +1755,49 @@ fn a_right_click_on_a_tab_or_the_list_replaces_the_other_menu(cx: &mut TestAppCo
         "the folder's menu opens"
     );
 }
+
+/// The icon row is reached with the arrows (#795), entered only going down past the last row:
+/// Up from the first row still comes round to the last row, Left and Right move along the icon
+/// row and stop at its ends, Up from it goes back to the last row and Down to the first, and Enter
+/// presses the button a screen reader is told is focused. Down from nothing still goes to the
+/// first row.
+#[gpui::test]
+fn the_arrow_keys_reach_the_icon_row_from_below_the_last_row(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    cx.simulate_keystrokes("down shift-f10");
+    cx.run_until_parked();
+    let after = |cx: &mut VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        highlighted(cx).unwrap_or_default()
+    };
+    let first = after(cx, "down");
+    let [cut, copy, rename, delete] =
+        ["menu.cut", "menu.copy", "menu.rename", "menu.delete"].map(|key| t!(key).to_string());
+    let icons = [&cut, &copy, &rename, &delete];
+    assert!(!first.is_empty() && !icons.contains(&&first), "{first}");
+    let last = after(cx, "up");
+    assert!(
+        !icons.contains(&&last),
+        "Up from the first row skips the icon row: {last}"
+    );
+    assert_eq!(after(cx, "down"), cut);
+    assert_eq!(after(cx, "left"), cut, "stops at the first button");
+    assert_eq!(after(cx, "right"), copy);
+    assert_eq!(after(cx, "right right"), delete);
+    assert_eq!(after(cx, "right"), delete, "stops at the last button");
+    assert_eq!(after(cx, "left"), rename);
+    assert_eq!(after(cx, "up"), last);
+    assert_eq!(after(cx, "down right"), copy);
+    assert_eq!(after(cx, "down"), first);
+    assert_eq!(after(cx, "up down right"), copy);
+    assert!(shell.clipboard().is_none());
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(shell.clipboard().is_some(), "Enter pressed Copy");
+    assert!(view.read_with(cx, |v, _| v.context_menu.open.is_none()));
+}
