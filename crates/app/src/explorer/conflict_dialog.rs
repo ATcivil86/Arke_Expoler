@@ -119,12 +119,13 @@ struct Dialog {
 }
 
 impl Dialog {
-    /// The focus of `press`'s button, made the first time it is asked for.
+    /// The focus of `press`'s button, made the first time it is asked for: a Tab stop (an
+    /// element's `tab_index` doesn't make a focus it is given one, only one it makes itself).
     fn key(&self, press: Press, cx: &App) -> FocusHandle {
         self.keys
             .borrow_mut()
             .entry(press)
-            .or_insert_with(|| cx.focus_handle())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone()
     }
 
@@ -367,12 +368,7 @@ impl Explorer {
         }
     }
 
-    fn conflict_key_up(
-        &mut self,
-        event: &KeyUpEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn conflict_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key != "space" {
             return;
         }
@@ -561,14 +557,12 @@ impl Explorer {
             Button::new(id, label)
                 .key_stop()
                 .track_focus(&open.key(Press::All(choice), cx))
-                .on_click(cx.listener(
-                move |this, event: &ClickEvent, window, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     this.choose_all(choice, cx);
                     if !event.is_keyboard() {
                         dialog.focus(window, cx);
                     }
-                },
-            ))
+                }))
         };
         let dialog = crate::components::Dialog::new("conflict-dialog", open.title.clone())
             .message(open.body.clone())
@@ -819,9 +813,15 @@ impl Explorer {
                         crate::components::segment(d, active, theme::text_subtle())
                     })
                     .when(!active && enabled, |d| {
+                        let dialog = open.focus.clone();
+                        // As the buttons above the list: a click hands the keyboard back to the
+                        // dialog, so Enter then runs Continue.
                         d.cursor_pointer().on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
+                            move |this, event: &ClickEvent, window, cx| {
                                 this.choose_conflict(ix, choice, cx);
+                                if !event.is_keyboard() {
+                                    window.focus(&dialog, cx);
+                                }
                             },
                         ))
                     })

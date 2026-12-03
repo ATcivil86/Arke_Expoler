@@ -94,6 +94,9 @@ pub(crate) struct NetDialog {
     shell: Arc<dyn Shell>,
     remotes: Arc<Remotes>,
     focus: FocusHandle,
+    /// The rows of choices (protocol, drive letter, sign-in method), each one Tab stop whose
+    /// arrows pick (#795).
+    chip_keys: [FocusHandle; 3],
     folder: Entity<TextInput>,
     host: Entity<TextInput>,
     port: Entity<TextInput>,
@@ -126,14 +129,14 @@ impl NetDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let folder = cx.new(|cx| TextInput::new(r"\\server\share", cx));
-        let host = cx.new(|cx| TextInput::new(t!("net.host_hint").to_string(), cx));
-        let port = cx.new(|cx| TextInput::new("22", cx));
-        let path = cx.new(|cx| TextInput::new("/", cx));
-        let key_file = cx.new(|cx| TextInput::new(r"C:\Users\me\.ssh\id_ed25519", cx));
-        let user = cx.new(|cx| TextInput::new(t!("net.user_hint").to_string(), cx));
+        let folder = cx.new(|cx| TextInput::new(r"\\server\share", cx).key_stop());
+        let host = cx.new(|cx| TextInput::new(t!("net.host_hint").to_string(), cx).key_stop());
+        let port = cx.new(|cx| TextInput::new("22", cx).key_stop());
+        let path = cx.new(|cx| TextInput::new("/", cx).key_stop());
+        let key_file = cx.new(|cx| TextInput::new(r"C:\Users\me\.ssh\id_ed25519", cx).key_stop());
+        let user = cx.new(|cx| TextInput::new(t!("net.user_hint").to_string(), cx).key_stop());
         let password = cx.new(|cx| {
-            let mut input = TextInput::new("", cx);
+            let mut input = TextInput::new("", cx).key_stop();
             input.set_masked(true, cx);
             input
         });
@@ -185,6 +188,7 @@ impl NetDialog {
             shell,
             remotes,
             focus: cx.focus_handle(),
+            chip_keys: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             folder,
             host,
             port,
@@ -592,6 +596,46 @@ fn labeled(text: impl Into<SharedString>, input: gpui::Div) -> gpui::Div {
         .child(input)
 }
 
+/// A row of chips read as one radio group: one Tab stop, where the arrows, Home and End pick the
+/// chip before, after, first or last, as in a Windows radio group (#795). `selected` is the chip
+/// picked, `pick` picks one.
+fn chip_group(
+    id: &'static str,
+    label: String,
+    focus: &FocusHandle,
+    (count, selected): (usize, Option<usize>),
+    pick: impl Fn(&mut NetDialog, usize, &mut Window, &mut Context<NetDialog>) + 'static,
+    cx: &mut Context<NetDialog>,
+) -> gpui::Stateful<gpui::Div> {
+    use crate::keynav::KeyStop as _;
+    div()
+        .id(id)
+        .a11y(gpui::Role::RadioGroup, label)
+        .track_focus(focus)
+        .key_stop()
+        .on_key_down(
+            cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.modifiers.modified() || count == 0 {
+                    return;
+                }
+                let at = selected.unwrap_or(0);
+                let to = match event.keystroke.key.as_str() {
+                    "left" | "up" | "right" | "down" if selected.is_none() => 0,
+                    "left" | "up" => (at + count - 1) % count,
+                    "right" | "down" => (at + 1) % count,
+                    "home" => 0,
+                    "end" => count - 1,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                pick(this, to, window, cx);
+                cx.notify();
+            }),
+        )
+        .flex()
+        .gap(theme::s_4())
+}
+
 /// One choice in a row of chips (drive letters, protocol, sign-in method).
 fn chip(
     id: impl Into<gpui::ElementId>,
@@ -700,7 +744,17 @@ impl NetDialog {
     }
 
     fn render_protocols(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div().flex().gap(theme::s_4()).children(
+        const ALL: [Protocol; 3] = [Protocol::Smb, Protocol::Sftp, Protocol::WebDav];
+        let selected = ALL.iter().position(|p| *p == self.protocol);
+        chip_group(
+            "net-protocols",
+            t!("net.protocol").into_owned(),
+            &self.chip_keys[0],
+            (ALL.len(), selected),
+            |this, ix, window, cx| this.set_protocol(ALL[ix], window, cx),
+            cx,
+        )
+        .children(
             [
                 (Protocol::Smb, t!("net.proto_smb")),
                 (Protocol::Sftp, t!("net.proto_sftp")),
@@ -735,8 +789,23 @@ impl NetDialog {
                 d.child(label(t!("net.folder").into_owned()))
                     .child(field(&self.folder, window, cx))
                     .child(label(t!("net.letter").into_owned()))
-                    .child(div().flex().flex_wrap().gap(theme::s_4()).children(
-                        letters.into_iter().enumerate().map(|(ix, letter)| {
+                    .child(
+                        chip_group(
+                            "net-letters",
+                            t!("net.letter").into_owned(),
+                            &self.chip_keys[1],
+                            (
+                                letters.len(),
+                                letters.iter().position(|l| Some(*l) == self.letter),
+                            ),
+                            {
+                                let letters = letters.clone();
+                                move |this, ix, _, _| this.letter = letters.get(ix).copied()
+                            },
+                            cx,
+                        )
+                        .flex_wrap()
+                        .children(letters.into_iter().enumerate().map(|(ix, letter)| {
                             chip(
                                 ("net-letter", ix),
                                 format!("{letter}:"),
@@ -749,8 +818,8 @@ impl NetDialog {
                                     cx.notify();
                                 },
                             ))
-                        }),
-                    ))
+                        })),
+                    )
             })
             .child(label(if is_map {
                 t!("net.user_optional").into_owned()
@@ -760,6 +829,48 @@ impl NetDialog {
             .child(field(&self.user, window, cx))
             .child(label(t!("net.password").into_owned()))
             .child(field(&self.password, window, cx))
+    }
+
+    /// SFTP's sign-in method: password or key file.
+    fn render_sign_in_with(&self, use_key: bool, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(theme::s_4())
+            .child(
+                div()
+                    .mr(theme::s_4())
+                    .child(label(t!("net.sign_in_with").into_owned())),
+            )
+            .child(
+                chip_group(
+                    "net-auth",
+                    t!("net.sign_in_with").into_owned(),
+                    &self.chip_keys[2],
+                    (2, Some(usize::from(use_key))),
+                    |this, ix, _, _| this.use_key = ix == 1,
+                    cx,
+                )
+                .child(
+                    chip(
+                        "net-auth-password",
+                        t!("net.password").into_owned(),
+                        !use_key,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.use_key = false;
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    chip("net-auth-key", t!("net.key_file").into_owned(), use_key).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.use_key = true;
+                            cx.notify();
+                        }),
+                    ),
+                ),
+            )
     }
 
     fn render_remote_fields(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
@@ -807,39 +918,7 @@ impl NetDialog {
                 },
                 field(&self.user, window, cx),
             ))
-            .when(sftp, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme::s_4())
-                        .child(
-                            div()
-                                .mr(theme::s_4())
-                                .child(label(t!("net.sign_in_with").into_owned())),
-                        )
-                        .child(
-                            chip(
-                                "net-auth-password",
-                                t!("net.password").into_owned(),
-                                !use_key,
-                            )
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, _, cx| {
-                                    this.use_key = false;
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                        .child(
-                            chip("net-auth-key", t!("net.key_file").into_owned(), use_key)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.use_key = true;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-            })
+            .when(sftp, |d| d.child(self.render_sign_in_with(use_key, cx)))
             .when(use_key, |d| {
                 d.child(labeled(
                     t!("net.key_file").into_owned(),

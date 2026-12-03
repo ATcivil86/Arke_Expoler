@@ -1620,10 +1620,7 @@ fn home_on_the_first_card(cx: &mut VisualTestContext) {
     });
     open_home(cx, false);
     cx.simulate_keystrokes("home");
-    assert_eq!(
-        focused(&tree(cx)),
-        ("Button".to_owned(), "w".to_owned())
-    );
+    assert_eq!(focused(&tree(cx)), ("Button".to_owned(), "w".to_owned()));
 }
 
 /// The labels of the open tab, sidebar or Home menu.
@@ -1734,7 +1731,10 @@ fn quick_look_is_read_while_it_is_open(cx: &mut TestAppContext) {
     let t = tree(cx);
     let look = focused(&t);
     assert_eq!(look.0, "Dialog", "{look:?}");
-    assert!(!look.1.is_empty() && file.1.starts_with(&look.1), "{look:?} for {file:?}");
+    assert!(
+        !look.1.is_empty() && file.1.starts_with(&look.1),
+        "{look:?} for {file:?}"
+    );
     let card = named_as(&t, "Dialog", &look.1);
     assert!(
         card["aria"]["description"]

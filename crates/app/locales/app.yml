@@ -5122,6 +5122,14 @@ net.folder:
   es: Carpeta
   pt-BR: Pasta
   ja: フォルダー
+net.protocol:
+  en: Connection type
+  zh-TW: 連線類型
+  zh-CN: 连接类型
+  de: Verbindungstyp
+  es: Tipo de conexión
+  pt-BR: Tipo de conexão
+  ja: 接続の種類
 net.letter:
   en: Drive letter
   zh-TW: 磁碟機代號

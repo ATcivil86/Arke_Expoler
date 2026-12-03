@@ -160,6 +160,16 @@ impl Ask {
     }
 }
 
+/// The focus handles of the Recycle Bin's confirmation.
+struct AskKeys {
+    /// The dialog's own, which keeps Tab inside.
+    scope: FocusHandle,
+    ok: FocusHandle,
+    cancel: FocusHandle,
+    /// Whether the open confirmation has taken the keyboard yet.
+    taken: bool,
+}
+
 pub(crate) struct RecycleBin {
     shell: Arc<dyn Shell>,
     focus: FocusHandle,
@@ -180,6 +190,9 @@ pub(crate) struct RecycleBin {
     scroll: UniformListScrollHandle,
     scrollbar_drag: ScrollbarDrag,
     ask: Option<Ask>,
+    /// The confirmation's keys: it takes the keyboard when it opens, on its OK button, keeps Tab
+    /// inside and gives the keyboard back to the list once it closes (#795).
+    ask_keys: AskKeys,
     /// A cancelled confirmation fading out.
     ask_closing: Option<crate::motion::Leaving<Ask>>,
     /// The open context menu: where it was opened, and the window it is drawn in (`popup.rs`).
@@ -348,6 +361,12 @@ impl RecycleBin {
             scroll: UniformListScrollHandle::new(),
             scrollbar_drag: ScrollbarDrag::default(),
             ask: None,
+            ask_keys: AskKeys {
+                scope: cx.focus_handle(),
+                ok: cx.focus_handle(),
+                cancel: cx.focus_handle(),
+                taken: false,
+            },
             ask_closing: None,
             menu: None,
             menu_focus: cx.focus_handle(),
@@ -683,7 +702,10 @@ impl RecycleBin {
     fn menu_picks(&self) -> Vec<(MenuPick, SharedString)> {
         let mut picks = vec![(MenuPick::Restore, t!("recycle.restore").into_owned().into())];
         if self.selected.len() == 1 {
-            picks.push((MenuPick::Origin, t!("recycle.open_from").into_owned().into()));
+            picks.push((
+                MenuPick::Origin,
+                t!("recycle.open_from").into_owned().into(),
+            ));
         }
         picks.push((MenuPick::Purge, t!("recycle.purge").into_owned().into()));
         picks
@@ -699,6 +721,22 @@ impl RecycleBin {
 
     /// The open menu takes the keyboard the first time it is drawn, and gives it back to the list
     /// once it closes (unless what it ran put it elsewhere).
+    /// The open confirmation takes the keyboard the first time it is drawn; once it closes the
+    /// list has it again, unless what ran put it somewhere else.
+    fn sync_ask_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &mut self.ask_keys;
+        if self.ask.is_some() {
+            if !keys.taken {
+                keys.taken = true;
+                window.focus(&keys.ok, cx);
+            }
+        } else if std::mem::take(&mut keys.taken)
+            && (keys.scope.contains_focused(window, cx) || window.focused(cx).is_none())
+        {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     fn sync_menu_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu.is_some() {
             if !self.menu_keys {
@@ -964,6 +1002,7 @@ impl Render for RecycleBin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::redraw::drawing(cx.entity_id());
         self.sync_menu_keys(window, cx);
+        self.sync_ask_keys(window, cx);
         let wide = window.viewport_size().width >= from_column_from();
         let body = if let Some(error) = self.error.clone().filter(|_| self.items.is_empty()) {
             message(Icon::Trash, error, None)
@@ -1528,6 +1567,7 @@ impl RecycleBin {
             deferred(
                 Dialog::new("recycle-ask", title)
                     .alert(true)
+                    .focus_scope(&self.ask_keys.scope)
                     .message(body)
                     .leaving(leaving)
                     .on_dismiss(cx.listener(|this, _: &MouseDownEvent, _, cx| {
@@ -1536,12 +1576,15 @@ impl RecycleBin {
                     .buttons(
                         DialogButtons::new(
                             Button::new("recycle-ask-cancel", t!("confirm.cancel").into_owned())
+                                .track_focus(&self.ask_keys.cancel)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.dismiss_ask(cx);
                                 })),
-                            Button::new("recycle-ask-ok", ok).on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| this.confirm(cx)),
-                            ),
+                            Button::new("recycle-ask-ok", ok)
+                                .track_focus(&self.ask_keys.ok)
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| this.confirm(cx)),
+                                ),
                         )
                         .danger(danger),
                     ),

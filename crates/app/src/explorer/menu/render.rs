@@ -708,7 +708,10 @@ fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
                         menu.highlighted == Some(ix),
                     )
                     .when(parts.submenu, |d| d.aria_expanded(false))
-                    .when_some(parts.shortcut, StatefulInteractiveElement::aria_keyshortcuts)
+                    .when_some(
+                        parts.shortcut,
+                        StatefulInteractiveElement::aria_keyshortcuts,
+                    )
                     .when_some(parts.access, |d, access| {
                         d.aria_access_key(access_key_text(access))
                     })

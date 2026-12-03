@@ -339,6 +339,8 @@ impl Render for Properties {
         reason = "one layout: hero, the two columns of cards, footer"
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Its own window: whether a screen reader reads this one, not the last window drawn.
+        crate::a11y::sync(window);
         crate::redraw::drawing(cx.entity_id());
         let columns = f32::from(window.bounds().size.width) >= sc(TWO_COLUMNS_FROM);
         self.columns.set(if columns { 2 } else { 1 });

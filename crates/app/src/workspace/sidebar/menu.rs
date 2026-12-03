@@ -546,21 +546,33 @@ impl Workspace {
         match self.menu.as_mut() {
             Some(menu) if !menu.has_keys => {
                 menu.has_keys = true;
-                // From another menu (whose keys are gone with it): the place before that one.
-                if let Some(now) = window.focused(cx) {
-                    self.menu_return = Some(now);
+                let mine = menu.focus.clone();
+                match (self.menu_return.as_mut(), window.focused(cx)) {
+                    // From another menu: still back to where the keyboard was before that one.
+                    (Some((_, was)), now) if now.as_ref().is_none_or(|now| now == was) => {
+                        *was = mine;
+                    }
+                    (_, Some(now)) => self.menu_return = Some((now, mine)),
+                    (_, None) => {}
                 }
                 window.focus(&menu.focus, cx);
             }
             Some(_) => {}
             None => {
-                if let Some(back) = self.menu_return.take()
-                    && window.focused(cx).is_none()
+                if let Some((back, menu)) = self.menu_return.take()
+                    && window.focused(cx).is_none_or(|now| now == menu)
                 {
                     window.focus(&back, cx);
                 }
             }
         }
+    }
+
+    /// Whether the open menu has the keyboard.
+    pub(in crate::workspace) fn menu_has_keys(&self, window: &Window) -> bool {
+        self.menu
+            .as_ref()
+            .is_some_and(|m| m.has_keys && m.focus.is_focused(window))
     }
 
     /// Up and Down: the row before or after, round the ends, as in a Windows menu.

@@ -574,6 +574,8 @@ pub(crate) struct WorkspacesPanel {
     tabs: Vec<SessionTab>,
     active: usize,
     name: Entity<TextInput>,
+    /// The dialog's own focus, which keeps Tab inside it (#795).
+    focus: gpui::FocusHandle,
     error: Option<SharedString>,
     /// Row being renamed: its current name and the input.
     renaming: Option<(String, Entity<TextInput>, Subscription)>,
@@ -592,7 +594,8 @@ impl WorkspacesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = cx.new(|cx| TextInput::new(t!("workspaces.name_hint").into_owned(), cx));
+        let name =
+            cx.new(|cx| TextInput::new(t!("workspaces.name_hint").into_owned(), cx).key_stop());
         // A free name ready to keep or type over.
         let suggested = WorkspaceStore::global(cx)
             .read(cx)
@@ -618,6 +621,7 @@ impl WorkspacesPanel {
             tabs,
             active,
             name,
+            focus: cx.focus_handle(),
             error: None,
             renaming: None,
             rename_error: None,
@@ -650,7 +654,7 @@ impl WorkspacesPanel {
     }
 
     fn start_rename(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| TextInput::new(String::new(), cx));
+        let input = cx.new(|cx| TextInput::new(String::new(), cx).key_stop());
         input.update(cx, |input, cx| {
             input.set_text(name.clone(), cx);
             input.select_all_text(cx);
@@ -846,6 +850,7 @@ impl Render for WorkspacesPanel {
             .width(crate::components::DialogWidth::Form)
             .message(t!("workspaces.intro").into_owned())
             .leaving(self.leaving.then(|| "workspaces-leave".into()))
+            .focus_scope(&self.focus)
             .on_dismiss(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.close(cx)))
             .child(
                 div()

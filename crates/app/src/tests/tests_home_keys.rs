@@ -236,7 +236,8 @@ fn the_first_key_shows_the_ring(cx: &mut TestAppContext) {
     assert_eq!(cursor(&ws, cx).as_deref(), Some(DRIVE_C), "now it moves");
 }
 
-/// Shift+F10 (or the Menu key) opens the card's menu, the one its right click opens.
+/// Shift+F10 (or the Menu key) opens the card's menu, the one its right click opens, and Esc
+/// closes it back on the card.
 #[gpui::test]
 fn shift_f10_opens_the_home_cards_menu(cx: &mut TestAppContext) {
     let (ws, _shell, cx) = window(cx);
@@ -249,6 +250,9 @@ fn shift_f10_opens_the_home_cards_menu(cx: &mut TestAppContext) {
     key(cx, "shift-f10");
     let labels = menu(&ws, cx).expect("the favorite's menu");
     assert!(!labels.is_empty());
+    // The menu has the keys while it is open (#795); Esc gives them back to the card.
+    key(cx, "escape");
+    assert_eq!(menu(&ws, cx), None);
     assert_eq!(cursor(&ws, cx).as_deref(), Some(WORK), "on the same card");
 }
 
