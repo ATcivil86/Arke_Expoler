@@ -601,7 +601,8 @@ impl Explorer {
         }
     }
 
-    /// Whether a button of the dialog is drawn pressed: Space is held down on it.
+    /// Whether a button of the dialog is drawn pressed: Space is held down on it. Kept for tests:
+    /// the pressed look is only a fill, which isn't in what a screen reader reads.
     #[cfg(test)]
     pub(crate) fn confirm_pressed_for_test(&self) -> bool {
         self.confirm_dialog

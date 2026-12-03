@@ -1386,15 +1386,12 @@ const MOVE_LATER_AT_MOST: usize = 62;
 /// can't use the window instead.
 const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/elevate.rs run_elevated_for_test", INSIDE),
-    ("app/archive_password.rs appears_for_test", MOVE_LATER),
+    ("app/archive_password.rs appears_for_test", MOTION),
     (
         "app/explorer/columns.rs current_name_tips_for_test",
         MOVE_LATER,
     ),
-    (
-        "app/explorer/confirm.rs confirm_pressed_for_test",
-        MOVE_LATER,
-    ),
+    ("app/explorer/confirm.rs confirm_pressed_for_test", DRAWN),
     ("app/explorer/details.rs header_columns_for_test", DRAWN),
     ("app/explorer/details.rs header_for_test", MOVE_LATER),
     ("app/explorer/details.rs link_target_for_test", MOVE_LATER),
