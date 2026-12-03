@@ -151,6 +151,20 @@ pub fn can_video_thumbnail(entry: &Entry) -> bool {
         && kind_for_extension(entry.extension()) == FileKind::Video
 }
 
+/// Office documents (Word, Excel, PowerPoint and the like) get Windows' thumbnail, as File
+/// Explorer shows it: the picture the document carries, or one the installed office suite's
+/// thumbnail provider draws. Without one they keep their icon. Not cloud placeholders: making one
+/// reads the file.
+pub fn can_office_thumbnail(entry: &Entry) -> bool {
+    entry.kind == EntryKind::File
+        && !entry.is_cloud_placeholder()
+        && entry.size > 0
+        && matches!(
+            kind_for_extension(entry.extension()),
+            FileKind::Document | FileKind::Spreadsheet | FileKind::Presentation
+        )
+}
+
 /// MPEG transport stream packets are this long; each starts with [`TS_SYNC`].
 const TS_PACKET: usize = 188;
 /// The sync byte that starts every transport stream packet.
@@ -172,8 +186,7 @@ pub fn maybe_transport_stream(entry: &Entry) -> bool {
 /// start of the first three packets (TypeScript source would need a `G` at exactly those three
 /// places).
 pub fn is_transport_stream(head: &[u8]) -> bool {
-    head.len() >= TS_SNIFF as usize
-        && (0..3).all(|packet| head[packet * TS_PACKET] == TS_SYNC)
+    head.len() >= TS_SNIFF as usize && (0..3).all(|packet| head[packet * TS_PACKET] == TS_SYNC)
 }
 
 /// A `.ts` file as listed: path, modified time, size. A file saved again is looked at again.
@@ -324,6 +337,26 @@ mod tests {
 
     fn file(name: &str, size: u64) -> Entry {
         Entry::new(name, EntryKind::File, size, None, 0)
+    }
+
+    /// Office documents ask Windows for a thumbnail; not empty ones, cloud placeholders or PDFs
+    /// (which Arke renders itself).
+    #[test]
+    fn office_documents_ask_windows() {
+        assert!(can_office_thumbnail(&file("Report.DOCX", 1000)));
+        assert!(can_office_thumbnail(&file("old.doc", 1000)));
+        assert!(can_office_thumbnail(&file("sheet.xlsx", 1000)));
+        assert!(can_office_thumbnail(&file("deck.pptx", 1000)));
+        assert!(!can_office_thumbnail(&file("empty.docx", 0)));
+        assert!(!can_office_thumbnail(&file("paper.pdf", 1000)));
+        assert!(!can_office_thumbnail(&file("notes.txt", 1000)));
+        assert!(!can_office_thumbnail(&Entry::new(
+            "a.docx",
+            EntryKind::File,
+            1000,
+            None,
+            0x40_0000
+        )));
     }
 
     /// `.ts` is TypeScript or a video: only big enough local files are looked at, and only a

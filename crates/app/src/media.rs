@@ -28,9 +28,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use arke_core::Entry;
 use arke_core::filetype::{
-    FileKind, MAX_THUMBNAIL_SOURCE, can_audio_thumbnail, can_design_thumbnail, can_pdf_thumbnail,
-    can_thumbnail, can_video_thumbnail, design_file, maybe_transport_stream, sniffed_kind,
-    wants_system_icon, wants_type_icon,
+    FileKind, MAX_THUMBNAIL_SOURCE, can_audio_thumbnail, can_design_thumbnail,
+    can_office_thumbnail, can_pdf_thumbnail, can_thumbnail, can_video_thumbnail, design_file,
+    maybe_transport_stream, sniffed_kind, wants_system_icon, wants_type_icon,
 };
 use arke_core::loader::Loader;
 use arke_core::thumb_cache::{ThumbCache, ThumbKey};
@@ -239,9 +239,11 @@ impl MediaKey {
         } else if can_video_thumbnail(entry)
             || can_audio_thumbnail(entry)
             || maybe_transport_stream(entry)
+            || can_office_thumbnail(entry)
         {
-            // A `.ts` file is a video only if its first bytes say so, which the loader reads
-            // (D703): TypeScript keeps its icon.
+            // Made by Windows in the thumbnail host. A `.ts` file is a video only if its first
+            // bytes say so, which the loader reads (D703): TypeScript keeps its icon. An Office
+            // document without a thumbnail from Windows keeps its icon too.
             (MediaKind::Video, thumbnail_px?)
         } else if can_pdf_thumbnail(entry) {
             (MediaKind::Pdf, thumbnail_px?)
@@ -1047,13 +1049,21 @@ impl MediaStore {
 
 /// Whether `path` ends in `.ts` (any case): a video only if its content says so.
 fn is_ts_path(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ts"))
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"))
 }
 
 /// Whether the `.ts` file at `path` (as listed: `modified`, `size`) is a recording, read and
 /// remembered by [`sniffed_kind`] so the preview and Quick Look know it too. Background thread.
-fn is_ts_stream(fs: &dyn arke_core::Fs, path: &Path, modified: Option<SystemTime>, size: u64) -> bool {
-    let name = path.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
+fn is_ts_stream(
+    fs: &dyn arke_core::Fs,
+    path: &Path,
+    modified: Option<SystemTime>,
+    size: u64,
+) -> bool {
+    let name = path
+        .file_name()
+        .map_or_default(|n| n.to_string_lossy().into_owned());
     let entry = Entry::new(name, arke_core::EntryKind::File, size, modified, 0);
     sniffed_kind(fs, path, &entry) == FileKind::Video
 }
