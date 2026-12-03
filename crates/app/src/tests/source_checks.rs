@@ -1531,13 +1531,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     ("app/workspace/dialogs.rs net_dialog_for_test", REACHES),
     ("app/workspace/home_page.rs home_card_drag_for_test", MOTION),
-    ("app/workspace/nav.rs menu_row_for_test", MOVE_LATER),
-    (
-        "app/workspace/nav.rs open_history_menu_for_test",
-        MOVE_LATER,
-    ),
-    ("app/workspace/nav.rs run_menu_row_for_test", MOVE_LATER),
-    ("app/workspace/pages.rs close_home_for_test", MOVE_LATER),
+    ("app/workspace/nav.rs run_menu_row_for_test", INSIDE),
     ("app/workspace/recycle_page.rs recycle_for_test", REACHES),
     (
         "app/workspace/report_page.rs set_report_text_for_test",
@@ -1570,26 +1564,18 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/settings_panel/search.rs search_target_for_test",
         MOVE_LATER,
     ),
-    ("app/workspace/sidebar.rs sidebar_open_for_test", MOVE_LATER),
     ("app/workspace/sidebar/menu.rs drawn_for_test", MOVE_LATER),
     (
         "app/workspace/sidebar/menu.rs folder_menu_drawn_for_test",
         MOVE_LATER,
     ),
+    ("app/workspace/sidebar/menu.rs menu_row_for_test", INSIDE),
     (
         "app/workspace/sidebar/menu.rs place_menu_labels_for_test",
         MOVE_LATER,
     ),
     (
         "app/workspace/sidebar/menu.rs rename_place_from_menu_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/menu.rs sidebar_menu_action_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/menu.rs sidebar_open_in_new_tab_for_test",
         MOVE_LATER,
     ),
     ("app/workspace/sidebar/tiles.rs tile_lift_for_test", MOTION),

@@ -20,9 +20,6 @@ use crate::shell::PlaceKind;
 use crate::theme::{self, UiFont as _};
 use crate::workspace::{Tab, Workspace};
 
-#[cfg(test)]
-use std::path::PathBuf;
-
 /// Where a folder's menu was opened, for [`Workspace::folder_menu`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::workspace) enum MenuFor {
@@ -422,18 +419,17 @@ impl Workspace {
         self.drawn_for_test(&items, cx)
     }
 
+    /// Row `ix` of the open menu, held to be chosen later (`run_menu_row_for_test`): a click
+    /// that arrives after the menu closed under it, which a test can't time through the window.
     #[cfg(test)]
-    pub(in crate::workspace) fn sidebar_menu_action_for_test(
-        &self,
-        ix: usize,
-    ) -> Option<SidebarAction> {
+    pub(crate) fn menu_row_for_test(&self, ix: usize) -> Option<crate::workspace::nav::MenuRow> {
         let tabs = self.tab_ids();
         self.menu
             .as_ref()
             .filter(|m| m.tabs == tabs)?
             .items
             .get(ix)
-            .map(|(_, a)| a.clone())
+            .map(|(_, a)| crate::workspace::nav::MenuRow(a.clone()))
     }
 
     pub(in crate::workspace) fn open_sidebar_menu(
@@ -860,18 +856,5 @@ impl Workspace {
             ));
         }
         items
-    }
-}
-
-#[cfg(test)]
-impl Workspace {
-    /// A sidebar folder's "Open in new tab" (also Ctrl+click on it).
-    pub(crate) fn sidebar_open_in_new_tab_for_test(
-        &mut self,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_sidebar_action(SidebarAction::OpenInNewTab(path), window, cx);
     }
 }
