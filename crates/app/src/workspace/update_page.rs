@@ -10,7 +10,9 @@ use gpui::{
 use rust_i18n::t;
 
 use super::Workspace;
-use super::settings_panel::{SettingsEvent, SettingsPanel, Ui, choice_with, expander, set, switch};
+use super::settings_panel::{
+    SettingsEvent, SettingsPanel, Ui, choice_with, expander_spoken, set, switch,
+};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::build_info::{self, Channel};
@@ -42,6 +44,7 @@ pub(super) fn update_card(
     cx: &mut Context<SettingsPanel>,
 ) -> AnyElement {
     let state = UpdateState::get(cx);
+    let spoken = summary(&state);
     let summary = div()
         .text_size(theme::fs_12())
         .text_color(if UpdateState::has_news(cx) {
@@ -51,11 +54,11 @@ pub(super) fn update_card(
         })
         .child(summary(&state))
         .into_any_element();
-    expander(
+    expander_spoken(
         "update",
         Icon::Update,
         t!("update.title"),
-        t!("update.desc_short"),
+        (t!("update.desc_short"), Some(spoken)),
         summary,
         open,
         body(s, &state, route, ui, cx.weak_entity()),
@@ -419,7 +422,13 @@ fn status_line(
     text: String,
     action: Option<AnyElement>,
 ) -> AnyElement {
+    // A status a screen reader reads when it changes ("Checking", then "Arke is up to date"), and
+    // a Tab stop, so it can be read again (#322). Only one shows at a time.
     div()
+        .id("update-status")
+        .debug_selector(|| "update-status".to_owned())
+        .a11y_live(gpui::Role::Status, text.clone())
+        .key_stop()
         .min_h(crate::theme::scaled_px(40.))
         .px(theme::s_12())
         .py(theme::s_8())

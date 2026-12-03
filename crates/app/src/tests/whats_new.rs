@@ -448,6 +448,43 @@ fn switching_the_channel_drops_the_old_answer(cx: &mut TestAppContext) {
     ));
 }
 
+/// A screen reader hears the update state (#322): the Updates card says it with its name, and
+/// the state line under it is a status that is read when it changes and that Tab reaches.
+/// (Test builds have no releases repo, so the line says there is nothing to check.)
+#[gpui::test]
+fn a_screen_reader_hears_the_update_state(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.about"));
+    cx.run_until_parked();
+    click(cx, "update");
+    cx.update(|_, cx| UpdateState::set_for_test(cx, UpdateState::UpToDate));
+    cx.run_until_parked();
+
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    let up_to_date = t!("update.up_to_date").into_owned();
+    let card = screen.named(&t!("update.title"));
+    assert!(
+        card.description().starts_with(&up_to_date),
+        "{:?}",
+        card.description()
+    );
+    let status = screen
+        .with_role("Status")
+        .find(|n| n.label() == t!("update.no_source"))
+        .expect("the state line is a status");
+    assert!(
+        status.actions().contains(&"Focus"),
+        "{:?}",
+        status.actions()
+    );
+}
+
 /// An installer that exits before installing (Windows' approval prompt declined, for an all-users
 /// install) leaves Arke open and saying the update didn't happen, instead of Arke being gone.
 #[gpui::test]

@@ -57,8 +57,8 @@ pub(crate) use rows::flyout_switch;
 #[cfg(windows)]
 pub(in crate::workspace) use rows::card;
 pub(in crate::workspace) use rows::{
-    Ui, card_min_h, choice_with, expander, group, group_with, row, row_icon, row_text, set, switch,
-    text_button,
+    Ui, card_min_h, choice_with, expander, expander_spoken, group, group_with, row, row_icon,
+    row_text, set, switch, text_button,
 };
 pub(in crate::workspace) use tiles::{
     Held, OnPick, TileLook, radio_group_with, theme_tiles, tile_with,

@@ -664,6 +664,21 @@ pub(in crate::workspace) fn expander(
     body: AnyElement,
     cx: &mut Context<SettingsPanel>,
 ) -> AnyElement {
+    expander_spoken(id, icon, title, (desc, None), summary, open, body, cx)
+}
+
+/// [`expander`] whose current value a screen reader reads with the header, before the
+/// description: a state, such as Updates' "Arke is up to date" (#322).
+pub(in crate::workspace) fn expander_spoken(
+    id: &'static str,
+    icon: Icon,
+    title: impl Into<SharedString>,
+    (desc, spoken): (Cow<'static, str>, Option<String>),
+    summary: AnyElement,
+    open: bool,
+    body: AnyElement,
+    cx: &mut Context<SettingsPanel>,
+) -> AnyElement {
     let title: SharedString = title.into();
     let lit = search::note(&title, Some(&*desc));
     let card = div()
@@ -675,7 +690,10 @@ pub(in crate::workspace) fn expander(
                 .debug_selector(move || id.to_owned())
                 .a11y_lazy(gpui::Role::Button, || title.to_string())
                 .a11y_node({
-                    let desc = desc.to_string();
+                    let desc = match spoken {
+                        Some(value) => format!("{value}. {desc}"),
+                        None => desc.to_string(),
+                    };
                     move |node| node.set_description(desc)
                 })
                 .a11y_open_close(open, cx.entity().downgrade(), move |this, _, cx| {
