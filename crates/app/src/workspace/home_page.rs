@@ -80,8 +80,8 @@ impl super::sidebar::Sidebar {
             // Middle click opens it in a new tab behind.
             .on_mouse_down(
                 gpui::MouseButton::Middle,
-                self.on_window(|this, _: &gpui::MouseDownEvent, window, cx| {
-                    this.open_page_in_background(super::pages::PageKind::Home, window, cx);
+                self.on_window(|this, e: &gpui::MouseDownEvent, window, cx| {
+                    this.open_page_in_background(super::pages::PageKind::Home, e.modifiers.control, window, cx);
                 }),
             )
             .on_mouse_down(

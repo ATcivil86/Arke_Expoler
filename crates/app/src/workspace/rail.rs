@@ -533,8 +533,8 @@ impl Sidebar {
         }))
         .on_mouse_down(
             MouseButton::Middle,
-            self.on_window(|this, _: &MouseDownEvent, window, cx| {
-                this.open_page_in_background(super::pages::PageKind::Home, window, cx);
+            self.on_window(|this, e: &MouseDownEvent, window, cx| {
+                this.open_page_in_background(super::pages::PageKind::Home, e.modifiers.control, window, cx);
             }),
         )
         .into_any_element()
@@ -549,8 +549,8 @@ impl Sidebar {
             settings_open,
         )
         .children(update_dot(cx))
-        .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
-            if settings_open {
+        .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
+            if settings_open && !e.modifiers().control {
                 this.close_settings(&super::settings_panel::CloseSettings, window, cx);
             } else {
                 this.open_settings(&super::settings_panel::OpenSettings, window, cx);
@@ -558,8 +558,8 @@ impl Sidebar {
         }))
         .on_mouse_down(
             MouseButton::Middle,
-            self.on_window(|this, _: &MouseDownEvent, window, cx| {
-                this.open_page_in_background(super::pages::PageKind::Settings, window, cx);
+            self.on_window(|this, e: &MouseDownEvent, window, cx| {
+                this.open_page_in_background(super::pages::PageKind::Settings, e.modifiers.control, window, cx);
             }),
         )
         .into_any_element()
@@ -734,8 +734,8 @@ impl Sidebar {
                 }))
                 .on_mouse_down(
                     MouseButton::Middle,
-                    self.on_window(|this, _: &MouseDownEvent, window, cx| {
-                        this.open_page_in_background(super::pages::PageKind::Recycle, window, cx);
+                    self.on_window(|this, e: &MouseDownEvent, window, cx| {
+                        this.open_page_in_background(super::pages::PageKind::Recycle, e.modifiers.control, window, cx);
                     }),
                 )
                 .into_any_element(),
@@ -904,7 +904,7 @@ impl Sidebar {
             }))
             .on_mouse_down(
                 MouseButton::Middle,
-                self.on_window(move |this, _: &MouseDownEvent, window, cx| {
+                self.on_window(move |this, e: &MouseDownEvent, window, cx| {
                     // Pinned tabs don't close by accident, as in the full sidebar.
                     if !this.tabs.get(ix).is_some_and(|t| t.pinned) {
                         this.close_tab(ix, window, cx);
