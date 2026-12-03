@@ -1616,10 +1616,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/workspace/update_page.rs opened_urls_for_test", OUTSIDE),
     ("app/workspace/welcome.rs set_first_run_for_test", SETS_UP),
     (
-        "app/workspace/whats_new_page.rs first_notes_for_test",
-        MOVE_LATER,
-    ),
-    (
         "app/workspace/whats_new_page.rs pretend_build_for_test",
         SETS_UP,
     ),
