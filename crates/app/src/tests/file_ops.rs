@@ -902,3 +902,112 @@ fn redo_replays_what_the_operation_actually_did() {
         })
     );
 }
+
+/// A WSL folder sends no change notifications (#804): Arke's own delete, rename and new folder
+/// still show at once, because the list is read again when the operation finishes.
+#[gpui::test]
+fn operations_in_a_wsl_folder_update_the_list_without_events(cx: &mut TestAppContext) {
+    let wsl = r"\wsl.localhost\Ubuntu\home";
+    let fs = FakeFs::new();
+    fs.insert_dir(wsl, vec![dir("old"), dir("gone"), file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    {
+        // Changes the folder but sends no watch event, like the 9P share.
+        let fs = Arc::clone(&fs);
+        *shell.on_op.lock() = Some(Box::new(move |op| {
+            let parent = Path::new(wsl);
+            match op {
+                FileOp::Delete { paths, .. } => {
+                    for p in paths {
+                        fs.remove(parent, p.file_name().unwrap().to_str().unwrap());
+                    }
+                }
+                FileOp::Rename { path, new_name } => {
+                    fs.remove(parent, path.file_name().unwrap().to_str().unwrap());
+                    fs.add_entry(
+                        parent,
+                        Entry::new(new_name.as_str(), EntryKind::Dir, 0, None, 0),
+                    );
+                }
+                FileOp::NewFolder { name, .. } => fs.add_entry(
+                    parent,
+                    Entry::new(name.as_str(), EntryKind::Dir, 0, None, 0),
+                ),
+                _ => {}
+            }
+        }));
+    }
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), wsl);
+    wait_until(cx, &view, "load", loaded(wsl));
+
+    view.update(cx, |v, cx| {
+        v.run_op(
+            FileOp::Delete {
+                paths: vec![PathBuf::from(format!(r"{wsl}\gone"))],
+                recycle: false,
+            },
+            crate::explorer::ops::OpFollowUp::default(),
+            cx,
+        );
+    });
+    wait_until(cx, &view, "permanent delete shows", |v| {
+        !names(v).contains(&"gone".to_string())
+    });
+
+    view.update(cx, |v, cx| {
+        v.run_op(
+            FileOp::Rename {
+                path: PathBuf::from(format!(r"{wsl}\old")),
+                new_name: "new".into(),
+            },
+            crate::explorer::ops::OpFollowUp::default(),
+            cx,
+        );
+    });
+    wait_until(cx, &view, "rename shows", |v| {
+        let n = names(v);
+        n.contains(&"new".to_string()) && !n.contains(&"old".to_string())
+    });
+
+    view.update(cx, |v, cx| {
+        v.run_op(
+            FileOp::NewFolder {
+                parent: PathBuf::from(wsl),
+                name: "fresh".into(),
+            },
+            crate::explorer::ops::OpFollowUp::default(),
+            cx,
+        );
+    });
+    wait_until(cx, &view, "new folder shows", |v| {
+        names(v).contains(&"fresh".to_string())
+    });
+}
+
+/// Where change notifications work, a finished operation does not read the folder again: the
+/// watcher shows the result (no extra work on local disks).
+#[gpui::test]
+fn operations_in_a_local_folder_do_not_relist(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let here = Path::new(r"C:\w");
+    fs.insert_dir(here, vec![file("a.txt", 1), file("b.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\w");
+    wait_until(cx, &view, "load", loaded(r"C:\w"));
+    wait_watcher(&fs, here);
+    let reads = fs.read_dir_calls();
+
+    view.update(cx, |v, cx| {
+        v.run_op(
+            FileOp::Delete {
+                paths: vec![PathBuf::from(r"C:\w\b.txt")],
+                recycle: false,
+            },
+            crate::explorer::ops::OpFollowUp::default(),
+            cx,
+        );
+    });
+    wait_until(cx, &view, "delete shows", |v| names(v) == ["a.txt"]);
+    assert_eq!(fs.read_dir_calls(), reads, "the watcher did it, no relist");
+}

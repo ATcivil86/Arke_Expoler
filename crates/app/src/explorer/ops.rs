@@ -984,6 +984,12 @@ pub(crate) struct PropertiesAsk {
     dest: Option<PathBuf>,
 }
 
+/// Folders whose changes never reach the watcher: SFTP/WebDAV servers and WSL's 9P share. After
+/// an operation of Arke's own the list is read again (local disks and SMB deliver events).
+fn sends_no_changes(path: &Path) -> bool {
+    arke_core::remote::is_remote(path) || arke_core::net::is_wsl(path)
+}
+
 /// Top-level paths an operation removed from where they were: deleted or moved away, minus those
 /// that failed (or hold something that failed). Search results drop these.
 pub(crate) fn removed_paths(op: &FileOp, result: &Result<OpOutcome, ShellError>) -> Vec<PathBuf> {
@@ -2567,7 +2573,7 @@ impl Explorer {
         cx.notify();
     }
 
-    pub(super) fn run_op(&mut self, op: FileOp, follow: OpFollowUp, cx: &mut Context<Self>) {
+    pub(crate) fn run_op(&mut self, op: FileOp, follow: OpFollowUp, cx: &mut Context<Self>) {
         let env = self.job_env(false, cx);
         let tx = self.events_tx.clone();
         self.running.start();
@@ -2665,17 +2671,15 @@ impl Explorer {
             cx,
         );
         let here = follow.dest.is_none() || follow.dest.as_deref() == self.current_path();
-        // Servers send no change notifications: relist to show what the operation changed.
-        if self
-            .current_path()
-            .is_some_and(arke_core::remote::is_remote)
-        {
+        // Servers and WSL folders send no change notifications (#804): relist to show what the
+        // operation changed.
+        if self.current_path().is_some_and(sends_no_changes) {
             self.reload(cx);
         }
         if let Some(other) = follow
             .touched
             .clone()
-            .filter(|p| arke_core::remote::is_remote(p) && Some(p.as_path()) != self.current_path())
+            .filter(|p| sends_no_changes(p) && Some(p.as_path()) != self.current_path())
         {
             cx.emit(super::ExplorerEvent::RemoteChanged(other));
         }
