@@ -27,12 +27,20 @@ fn is_search_box_name(name: &str) -> bool {
     })
 }
 
+/// Whether `node` is the pane's search box: a text box named like it, and not the Recycle Bin's
+/// own box, whose name "Search Recycle Bin (Ctrl+F)" reads like "Search %{folder} (Ctrl+F)".
+fn is_search_box(node: &screen::Node<'_>) -> bool {
+    node.role() == "TextInput"
+        && is_search_box_name(node.label())
+        && node.label() != t!("recycle.search_placeholder")
+}
+
 /// Whether the keyboard is in the pane's search box, as a screen reader finds it.
 pub(super) fn in_search_box(cx: &mut VisualTestContext) -> bool {
     screen::connect(cx);
     screen::Screen::read(cx)
         .focused()
-        .is_some_and(|n| n.role() == "TextInput" && is_search_box_name(n.label()))
+        .is_some_and(|n| is_search_box(&n))
 }
 
 /// The name a screen reader reads for the pane's search box: its placeholder.
@@ -40,8 +48,8 @@ pub(super) fn search_box_name(cx: &mut VisualTestContext) -> String {
     screen::connect(cx);
     let names: Vec<String> = screen::Screen::read(cx)
         .with_role("TextInput")
+        .filter(is_search_box)
         .map(|n| n.label().to_owned())
-        .filter(|name| is_search_box_name(name))
         .collect();
     assert_eq!(names.len(), 1, "one search box: {names:?}");
     names[0].clone()

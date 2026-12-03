@@ -145,19 +145,8 @@ fn pinned_tabs_stay_first_and_survive_bulk_closes(cx: &mut TestAppContext) {
             "stops below the pin"
         );
     });
-    // The pinned tab let go in the space under the last tab.
-    start_tab_drag(cx, 0);
-    let end = cx
-        .debug_bounds("tab-list-end")
-        .expect("the space under the tabs");
-    drop_tab_at(cx, end.center());
-    ws.update(cx, |ws, cx| {
-        assert_eq!(
-            tab_paths(ws, cx)[0],
-            Some(p(r"C:\c")),
-            "the pin stays on top"
-        );
-    });
+    // A pinned tab dragged below the group is unpinned there instead of staying on top
+    // (`dragging_a_tab_onto_the_pin_zone_pins_it`), so no drag can move it down while pinned.
 
     // Close other tabs keeps the pinned tab too; close all keeps only the pinned tab.
     ws.update_in(cx, |ws, window, cx| ws.close_other_tabs(2, window, cx));
@@ -1706,7 +1695,7 @@ fn closing_a_page_onto_the_folder_it_came_from_is_back(cx: &mut TestAppContext) 
     );
     assert!(view.update(cx, |e, _| e.can_go(false)), "Home is ahead");
 
-    mouse_step(cx, false);
+    click_nav_button(cx, false);
     assert_eq!(
         page(cx).as_deref(),
         Some(home.as_str()),
@@ -3131,15 +3120,15 @@ fn a_history_jump_on_the_other_side_of_a_split(cx: &mut TestAppContext) {
     go(&left, cx, r"C:\b");
     let (left, right) = split_to(&ws, cx, r"C:\c");
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
-    // The buttons' menu is the active side's: open it on the left, then go to the right with
-    // the keyboard, which leaves the menu open, and choose from it there.
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
-    cx.simulate_keystrokes("shift-tab");
+    // The buttons' menu is the active side's: open it on the left, then the right side becomes
+    // the active one while the menu is still open, and the choice is made from it there. The menu
+    // takes the keyboard and a click elsewhere closes it, so the right side is made active as its
+    // own click would (`Activated`).
+    left.update(cx, |_, cx| cx.emit(ExplorerEvent::Activated));
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0);
     let menu = open_history_menu(&ws, &left, cx, true).expect("a menu");
-    cx.simulate_keystrokes("tab");
+    right.update(cx, |_, cx| cx.emit(ExplorerEvent::Activated));
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
     assert_eq!(
