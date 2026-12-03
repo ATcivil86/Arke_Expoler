@@ -303,8 +303,9 @@ enum Startup {
     Done,
     /// Opened without a path: go where "New windows open to" says.
     Default,
-    /// The first window, opened on a folder before the settings were read: with "Last tabs" the
-    /// last session comes back around it.
+    /// The first window, opened on a folder before the settings were read, or a window opened for
+    /// a search: with "Last tabs" the last session comes back around it, otherwise only the pinned
+    /// tabs.
     AroundAsked,
 }
 

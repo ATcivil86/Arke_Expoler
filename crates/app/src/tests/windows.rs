@@ -732,6 +732,26 @@ fn win_e_with_no_window_open_brings_back_the_last_session(cx: &mut TestAppContex
     assert_eq!(saved_firsts(cx), [p(r"C:\a"), p(r"C:\c")]);
 }
 
+/// The "Search this PC" key with no window open, new windows opening to Home: the window opens on
+/// the search with the cursor in its box, and Home doesn't open over it once the window is up
+/// (#708).
+#[gpui::test]
+fn the_search_key_with_no_window_open_types_into_the_search(cx: &mut TestAppContext) {
+    let fs = fake_fs();
+    no_window_yet(cx);
+    settings(cx, |s| s.start_location = StartLocation::HomePage);
+    let services = services(&fs);
+    cx.update(|cx| crate::open_request::bring_forward_to_search(cx, &services));
+    settle(cx);
+    let window = workspaces(cx)[0];
+    assert_eq!(page_of(window, cx), None, "Home opened over the search");
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let view = window
+        .update(&mut vcx, |ws, _, _| ws.active_view().clone())
+        .unwrap();
+    assert!(vcx.update(|window, cx| view.read(cx).filter_focused_for_test(window, cx)));
+}
+
 /// The first window opened on a folder before the settings were read (a slow disk): once they
 /// are, the last session comes back around it instead of being saved over.
 #[gpui::test]
