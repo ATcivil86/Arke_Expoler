@@ -765,6 +765,20 @@ fn device_on(luid: u64) -> Result<(ID3D11Device, u64), VideoError> {
     Ok((device, used))
 }
 
+/// Whether `aspect` (`x:y`), as the engine reports it, is a pixel aspect ratio worth applying.
+/// The engine may report the picture's aspect ratio instead (2.39:1 for a 3840x1608 video):
+/// applying that as a pixel ratio makes the textures several times too wide, and the engine
+/// letterboxes the picture inside them, so it plays small. A ratio equal to the picture's own
+/// shape, or beyond what any real pixel shape is, is therefore left out.
+fn is_pixel_aspect(native: (u32, u32), (x, y): (u32, u32)) -> bool {
+    if x == 0 || y == 0 || x == y || native.0 == 0 || native.1 == 0 {
+        return false;
+    }
+    let ratio = f64::from(x) / f64::from(y);
+    let shape = f64::from(native.0) / f64::from(native.1);
+    (0.4..=2.5).contains(&ratio) && (ratio / shape - 1.).abs() > 0.03
+}
+
 /// The size to show a picture of `native` pixels with pixel aspect ratio `aspect` (`x:y`) at,
 /// fitted within `max` and never scaled up; `None` when there's no picture.
 fn display_size(
@@ -778,7 +792,7 @@ fn display_size(
     }
     let mut w = f64::from(width);
     let h = f64::from(height);
-    if let Some((x, y)) = aspect.filter(|&(x, y)| x > 0 && y > 0 && x != y) {
+    if let Some((x, y)) = aspect.filter(|&(x, y)| is_pixel_aspect(native, (x, y))) {
         w = w * f64::from(x) / f64::from(y);
     }
     let (room_width, room_height) = (f64::from(max.0.max(1)), f64::from(max.1.max(1)));
@@ -811,6 +825,20 @@ mod tests {
         );
         assert_eq!(
             display_size((3840, 2160), Some((1, 1)), (1920, 1200)),
+            Some((1920, 1080))
+        );
+        // A picture aspect ratio (2.39:1, 16:9) is no pixel aspect ratio: the textures keep the
+        // picture's own shape, so the engine doesn't letterbox it inside them.
+        assert_eq!(
+            display_size((3840, 1608), Some((239, 100)), (3840, 2160)),
+            Some((3840, 1608))
+        );
+        assert_eq!(
+            display_size((3840, 1608), Some((160, 67)), (1920, 1080)),
+            Some((1920, 804))
+        );
+        assert_eq!(
+            display_size((1920, 1080), Some((16, 9)), (3840, 2160)),
             Some((1920, 1080))
         );
         assert_eq!(display_size((0, 1080), None, (1920, 1080)), None);
