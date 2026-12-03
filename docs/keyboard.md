@@ -127,6 +127,7 @@ screen reader announces the row under it.
 | Right | Expand a folder, or step into it when it is already expanded |
 | Left | Collapse a folder, or go up to its parent |
 | Enter or Space | Open the row; the keyboard then goes to the file list |
+| Shift+F10 or the Menu key | The row's menu, the one its right click opens |
 | Esc | Go back to the file list without opening anything |
 
 ## Toolbar

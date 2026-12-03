@@ -53,7 +53,9 @@ actions!(
         /// Enter or Space: open the row.
         SidebarOpen,
         /// Escape: back to the list.
-        SidebarLeave
+        SidebarLeave,
+        /// Shift+F10 or the Menu key (with or without Shift): the row's menu, beside it.
+        SidebarMenu
     ]
 );
 
@@ -69,6 +71,9 @@ pub(crate) fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("enter", SidebarOpen, sidebar),
         gpui::KeyBinding::new("space", SidebarOpen, sidebar),
         gpui::KeyBinding::new("escape", SidebarLeave, sidebar),
+        gpui::KeyBinding::new("shift-f10", SidebarMenu, sidebar),
+        gpui::KeyBinding::new("menu", SidebarMenu, sidebar),
+        gpui::KeyBinding::new("shift-menu", SidebarMenu, sidebar),
     ]);
     // Tab walks the stops from the places that are one (the list, the tree, the Home page, the
     // pane row). Anywhere else Tab keeps its own meaning: menus, dialogs, a rename box, the
@@ -94,6 +99,9 @@ pub(crate) fn bind_keys(cx: &mut gpui::App) {
 pub(super) type Open = Rc<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
 /// Expands (`true`) or collapses a row.
 pub(super) type Expand = Rc<dyn Fn(&mut Workspace, bool, &mut Context<Workspace>)>;
+/// A row's menu, as its right click lists it.
+pub(super) type RowMenu =
+    Rc<dyn Fn(&Workspace, &mut Context<Workspace>) -> Vec<super::sidebar::SidebarRow>>;
 
 /// Where a row was drawn, set while painting.
 type DrawnAt = Rc<Cell<Option<Bounds<Pixels>>>>;
@@ -108,6 +116,8 @@ pub(super) struct NavRow {
     pub(super) expanded: Option<bool>,
     pub(super) open: Open,
     pub(super) expand: Option<Expand>,
+    /// The rows of its right-click menu, which Shift+F10 and the Menu key open too (#795).
+    pub(super) menu: Option<RowMenu>,
 }
 
 /// The sidebar's keyboard state (in `sidebar::Sidebar`).
@@ -186,6 +196,11 @@ impl SidebarKeys {
 
     pub(super) fn row(&self, key: &SharedString) -> Option<NavRow> {
         self.rows.borrow().get(key).map(|(row, _)| row.clone())
+    }
+
+    /// Where the row with `key` was last drawn.
+    fn drawn_at(&self, key: &SharedString) -> Option<Bounds<Pixels>> {
+        self.rows.borrow().get(key).and_then(|(_, at)| at.get())
     }
 }
 
@@ -402,6 +417,17 @@ impl Workspace {
         let now = self.region(window, cx);
         let at = order.iter().position(|r| *r == now).unwrap_or(0);
         let sidebar = Self::sidebar_takes_keys(cx);
+        // A page replaces the pane row, the search box and (but on Home, #479) the path bar
+        // with it: F6 skips them, as Tab does (`stops`), or the keyboard is left on something
+        // not drawn (#795). A page's own search box is an area of its own.
+        let page = self.page_focus(cx).is_some();
+        let drawn = |region: Region| match region {
+            Region::Sidebar => sidebar,
+            Region::Toolbar => !page,
+            Region::PathBar => !page || self.home_open(),
+            Region::Search => !page || self.shown_page_search(cx).is_some(),
+            Region::List => true,
+        };
         let mut next = at;
         let next = loop {
             next = if forward {
@@ -409,7 +435,7 @@ impl Workspace {
             } else {
                 (next + order.len() - 1) % order.len()
             };
-            if order[next] != Region::Sidebar || sidebar {
+            if drawn(order[next]) {
                 break order[next];
             }
         };
@@ -549,6 +575,25 @@ impl Workspace {
     ) {
         if let Some(row) = self.sidebar.read(cx).cursor_row() {
             (row.open)(self, window, cx);
+        }
+    }
+
+    /// Opens the cursor's row's menu, as a right click on the row does: below its start.
+    pub(super) fn sidebar_menu(&mut self, _: &SidebarMenu, _: &mut Window, cx: &mut Context<Self>) {
+        let (row, at) = {
+            let sidebar = self.sidebar.read(cx);
+            let Some(key) = sidebar.keys.cursor.borrow().clone() else {
+                return;
+            };
+            (sidebar.keys.row(&key), sidebar.keys.drawn_at(&key))
+        };
+        let (Some(menu), Some(at)) = (row.and_then(|r| r.menu), at) else {
+            return;
+        };
+        let items = menu(self, cx);
+        if !items.is_empty() {
+            let position = gpui::point(at.left() + gpui::px(16.), at.bottom());
+            self.open_sidebar_menu(position, items, cx);
         }
     }
 

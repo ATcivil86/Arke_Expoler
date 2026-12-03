@@ -452,6 +452,7 @@ impl Sidebar {
                 SidebarAction::SetRecyclePinned(false),
             ),
         ];
+        let row_menu = menu.clone();
         let row = div()
             .id("open-recycle")
             .debug_selector(|| "open-recycle".to_owned())
@@ -509,11 +510,12 @@ impl Sidebar {
             row,
             gpui::SharedString::from("recycle"),
             open,
-            || super::super::sidebar_keys::NavRow {
+            move || super::super::sidebar_keys::NavRow {
                 depth: 1,
                 expanded: None,
                 open: std::rc::Rc::new(|this, window, cx| this.open_recycle(false, window, cx)),
                 expand: None,
+                menu: Some(std::rc::Rc::new(move |_, _| row_menu.clone())),
             },
             self.workspace.clone(),
         )

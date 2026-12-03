@@ -389,6 +389,7 @@ impl Sidebar {
                 });
         // Only made while the keyboard is in the sidebar or a screen reader is attached.
         let at = shared;
+        let row_menu = Rc::clone(&at);
         let row = self.nav_row(
             row,
             key.clone(),
@@ -413,6 +414,16 @@ impl Sidebar {
                             }
                         })
                     }),
+                    menu: Some(Rc::new({
+                        let path = Rc::clone(&row_menu);
+                        move |this, cx| {
+                            if favorite && depth == 0 {
+                                this.favorite_menu(&path, cx)
+                            } else {
+                                this.tree_menu(&path, depth, cx)
+                            }
+                        }
+                    })),
                 }
             },
             self.workspace.clone(),

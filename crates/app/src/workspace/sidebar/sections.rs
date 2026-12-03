@@ -143,16 +143,7 @@ impl Sidebar {
             header,
             SharedString::from(format!("section-{id}")),
             false,
-            move || NavRow {
-                depth: 0,
-                expanded: Some(!collapsed),
-                open: Rc::new(move |this, _, cx| this.toggle_section(section, cx)),
-                expand: Some(Rc::new(move |this, want, cx| {
-                    if want == collapsed {
-                        this.toggle_section(section, cx);
-                    }
-                })),
-            },
+            move || heading_row(section, collapsed),
             self.workspace.clone(),
         )
     }
@@ -252,6 +243,31 @@ const HIDEABLE: [SidebarSection; 5] = [
     SidebarSection::ThisPc,
     SidebarSection::Network,
 ];
+
+/// What a heading does for the keyboard and screen readers: Enter collapses or expands it.
+fn heading_row(section: SidebarSection, collapsed: bool) -> NavRow {
+    NavRow {
+        depth: 0,
+        expanded: Some(!collapsed),
+        open: Rc::new(move |this, _, cx| this.toggle_section(section, cx)),
+        expand: Some(Rc::new(move |this, want, cx| {
+            if want == collapsed {
+                this.toggle_section(section, cx);
+            }
+        })),
+        menu: heading_menu(section),
+    }
+}
+
+/// A heading's menu, for Shift+F10: the headings that can be hidden have the one that hides
+/// them, as their right click does.
+fn heading_menu(section: SidebarSection) -> Option<super::super::sidebar_keys::RowMenu> {
+    HIDEABLE
+        .contains(&section)
+        .then(|| -> super::super::sidebar_keys::RowMenu {
+            Rc::new(move |_, cx| section_menu(section, cx))
+        })
+}
 
 /// The menu of a hideable section's heading (or Home's row): Hide, then the menu of the
 /// sidebar's empty space, so a hidden section can be brought back from any heading (#465).

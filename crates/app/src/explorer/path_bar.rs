@@ -1440,6 +1440,7 @@ impl Explorer {
                 .snap_to_window_with_margin(theme::s_8())
                 .child(
                     menu_panel("path-suggest-panel")
+                        .aria_label(t!("a11y.subfolders"))
                         .w(bar.size.width.max(popup_w()))
                         .children(rows)
                         .child(note(t!("path.suggest_hint").into_owned())),
@@ -1801,6 +1802,9 @@ fn folder_row(
         .highlighted(highlighted)
         .bold(current)
         .into_div()
+        // The keys stay in the path bar (or with what opened the menu), which isn't around the
+        // menu: a screen reader reads the row the arrows are on (#795).
+        .when(highlighted, gpui::StatefulInteractiveElement::a11y_focus_override)
 }
 
 /// The row of `current` in `items`, if it is there.
