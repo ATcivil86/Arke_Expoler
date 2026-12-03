@@ -55,7 +55,9 @@ impl super::sidebar::Sidebar {
             .flex_none()
             .h(theme::h_row_side())
             .mt(lead)
-            .mx(theme::s_8())
+            // The places and tabs' left edge, so its icon and text line up with theirs (#686).
+            .ml(theme::s_12())
+            .mr(theme::s_8())
             .mb(theme::s_4())
             .pl(theme::s_8())
             .flex()
