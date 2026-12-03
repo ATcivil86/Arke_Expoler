@@ -943,6 +943,9 @@ impl Explorer {
     ) {
         self.set_scope(scope, cx);
         self.write_query(text, None, true, window, cx);
+        // Typed text closes the scope strip, as typing in the folder's own box does; `write_query`
+        // opens it for the panel's own picks.
+        self.panel.strip_open = false;
     }
 
     /// The name of the folder this pane shows (a drive's full path).

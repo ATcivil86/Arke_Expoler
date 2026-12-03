@@ -200,6 +200,12 @@ fn ctrl_f_on_home_searches_this_pc(cx: &mut TestAppContext) {
         assert_eq!(active.entity_id(), tab.entity_id());
         tab.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
         assert!(super::search::in_search_box(cx));
+        tab.update(cx, |v, _| {
+            assert!(
+                !v.scope_strip_open_for_test(),
+                "typing in Home's box closes the scope strip, as in a folder"
+            );
+        });
         cx.simulate_input("bc");
         let input = tab.update(cx, |v, _| v.filter_input_for_test());
         assert_eq!(input.update(cx, |i, _| i.committed_text()), "abc");
