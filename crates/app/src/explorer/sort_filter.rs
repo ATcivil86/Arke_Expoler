@@ -9,8 +9,6 @@ use arke_core::filter::filter_by_query;
 use arke_core::index_query::{Clock, Query};
 use arke_core::service::resort;
 use arke_core::{Entry, SortColumn, SortSpec};
-#[cfg(test)]
-use gpui::App;
 use gpui::{Context, Entity, Focusable, ScrollStrategy, Window};
 
 use super::filters::{FilterKey, Filtered};
@@ -455,14 +453,6 @@ impl Explorer {
         };
         self.set_scope(next, cx);
         self.focus_filter_input(window, cx);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn filter_focused_for_test(&self, window: &Window, cx: &App) -> bool {
-        self.filter_input
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window)
     }
 
     pub(super) fn focus_filter_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -353,7 +353,8 @@ fn conditions_are_tokens_in_the_search_box(cx: &mut TestAppContext) {
     use arke_core::index_query::Facet;
     let (_ws, view, cx) = open_deep(cx, 1600.);
     let query = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.query.clone());
-    let terms = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.filter_terms_for_test());
+    // The tokens as a screen reader finds them: each named on its × button.
+    let terms = super::search::search_tokens;
     let input = view.update(cx, |v, _| v.filter_input_for_test());
     let typed = |cx: &mut VisualTestContext| input.update(cx, |i, _| i.text().to_owned());
     cx.dispatch_action(FocusFilter);
@@ -364,7 +365,7 @@ fn conditions_are_tokens_in_the_search_box(cx: &mut TestAppContext) {
     });
     settle(cx);
     assert_eq!(query(cx), "type:image");
-    assert_eq!(terms(cx), ["type:image"]);
+    assert_eq!(terms(cx), [t!("filter.type_image").into_owned()]);
     assert_eq!(typed(cx), "", "the term is a token, not text");
     assert!(cx.debug_bounds("filter-token-0").is_some());
     assert!(
@@ -508,22 +509,19 @@ fn the_path_bar_is_a_field_in_each_pane(cx: &mut TestAppContext) {
 /// A search box too narrow for "Search <folder> (Ctrl+F)" shows the short placeholder.
 #[gpui::test]
 fn a_narrow_search_box_shows_the_short_placeholder(cx: &mut TestAppContext) {
-    let placeholder = |cx: &mut VisualTestContext, view: &Entity<Explorer>| {
-        view.update(cx, |v, cx| {
-            v.filter_input_for_test().read(cx).placeholder_for_test()
-        })
-    };
-    let (_ws, view, cx) = open_deep(cx, 1600.);
-    let wide = placeholder(cx, &view);
+    // A screen reader names the box by the placeholder it shows.
+    let placeholder = super::search::search_box_name;
+    let (_ws, _view, cx) = open_deep(cx, 1600.);
+    let wide = placeholder(cx);
     assert!(wide.contains("reports"), "{wide}");
     cx.simulate_resize(size(px(800.), px(650.)));
     settle(cx);
-    let narrow = placeholder(cx, &view);
+    let narrow = placeholder(cx);
     assert_eq!(narrow, t!("filter.placeholder").into_owned());
     assert!(!narrow.contains("reports"));
     cx.simulate_resize(size(px(1600.), px(650.)));
     settle(cx);
-    assert_eq!(placeholder(cx, &view), wide);
+    assert_eq!(placeholder(cx), wide);
 }
 
 /// A click in the split tab's shared preview leaves the search box too.
@@ -1367,11 +1365,10 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     rust_i18n::set_locale("en");
     let (_ws, view, cx) = open_deep(cx, 1600.);
+    // A screen reader names the box by the placeholder it shows.
     let shown = |cx: &mut VisualTestContext| {
         settle(cx);
-        view.update(cx, |v, cx| {
-            v.filter_input_for_test().read(cx).placeholder_for_test()
-        })
+        super::search::search_box_name(cx)
     };
     assert_eq!(shown(cx), "Search reports (Ctrl+F)");
     view.update(cx, |v, cx| v.set_scope(Scope::Subfolders, cx));

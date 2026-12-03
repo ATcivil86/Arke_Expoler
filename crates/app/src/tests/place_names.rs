@@ -227,6 +227,19 @@ fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     rename(&ws, cx, DRIVE, "Backup");
+    // "Search in this folder" on the drive, from C:\a: the search box names the drive. Wide
+    // enough for the box to show its whole placeholder, which a screen reader reads as its name.
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+    let search_in_drive = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| {
+            v.search_in_folder(PathBuf::from(DRIVE), window, cx);
+        });
+        super::search::search_box_name(cx)
+    };
+    assert_eq!(
+        search_in_drive(cx),
+        t!("filter.search_in_placeholder", name = "Backup (Z:)")
+    );
     view.update(cx, |v, cx| {
         v.navigate(PathBuf::from(DRIVE), NavKind::New, cx);
     });
@@ -239,11 +252,6 @@ fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
     assert_eq!(cx.window_title().as_deref(), Some("Backup (Z:) - Arke"));
     let crumbs = super::path_bar::crumbs(cx);
     assert_eq!(crumbs, ["Backup (Z:)"]);
-    view.update(cx, |v, _| v.search_in_for_test(PathBuf::from(DRIVE)));
-    assert_eq!(
-        view.read_with(cx, |v, _| v.search_in_name()).as_deref(),
-        Some("Backup (Z:)")
-    );
 
     // Back to the default everywhere.
     rename(&ws, cx, DRIVE, "");
@@ -251,9 +259,13 @@ fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
     assert_eq!(cx.window_title().as_deref(), Some(r"Z:\ - Arke"));
     let crumbs = super::path_bar::crumbs(cx);
     assert_eq!(crumbs, ["Z:"]);
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\a"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "back", loaded(r"C:\a"));
     assert_eq!(
-        view.read_with(cx, |v, _| v.search_in_name()).as_deref(),
-        Some(r"Z:\")
+        search_in_drive(cx),
+        t!("filter.search_in_placeholder", name = r"Z:\")
     );
 
     // A network place: its share name becomes the name, folders below it keep theirs.

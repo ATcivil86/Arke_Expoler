@@ -522,17 +522,20 @@ fn a_filter_menu_opened_with_the_mouse_lights_no_row(cx: &mut TestAppContext) {
     cx.simulate_click(button.expect("drawn").center(), Modifiers::none());
     cx.run_until_parked();
     let state = |cx: &mut VisualTestContext| {
-        let menu = cx
-            .update(|window, cx| view.update(cx, |v, _| v.panel_state_for_test(window).2))
-            .expect("menu open");
-        (
-            menu.1,
-            view.update(cx, |v, _| v.filter_menu_keys_for_test()),
-        )
+        let (_, at) = super::search::panel_read(cx).2.expect("menu open");
+        (at, view.update(cx, |v, _| v.filter_menu_keys_for_test()))
     };
-    assert_eq!(state(cx), (0, false), "on the current choice, not lit");
+    assert_eq!(
+        state(cx),
+        (Some(0), false),
+        "on the current choice, not lit"
+    );
     cx.simulate_keystrokes("down");
-    assert_eq!(state(cx), (1, true), "an arrow key lights the next row");
+    assert_eq!(
+        state(cx),
+        (Some(1), true),
+        "an arrow key lights the next row"
+    );
     // Right opens the next filter's menu from the keys: lit at once.
     cx.simulate_keystrokes("right");
     assert!(state(cx).1);

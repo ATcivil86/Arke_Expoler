@@ -1852,7 +1852,7 @@ fn folder_keys_work_on_home(cx: &mut TestAppContext) {
         "the tab stays"
     );
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
-    assert!(cx.update(|window, cx| view.read(cx).filter_focused_for_test(window, cx)));
+    assert!(super::search::in_search_box(cx));
 
     cx.simulate_keystrokes("escape");
     open_home(cx);
@@ -1895,7 +1895,7 @@ fn enter_on_a_found_folder_moves_to_the_list(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "open", loaded(r"C:\t\needle"));
-    assert!(!cx.update(|window, cx| view.read(cx).filter_focused_for_test(window, cx)));
+    assert!(!super::search::in_search_box(cx));
 }
 
 /// #98: Home (or Settings) over a folder is where the user is, so the sidebar doesn't also mark

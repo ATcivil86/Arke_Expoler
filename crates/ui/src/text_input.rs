@@ -394,13 +394,6 @@ impl TextInput {
         self.last_bounds
     }
 
-    /// Tests: the text shown while the input is empty. Still read by the search box tests in
-    /// `top_bar.rs`, through the explorer's own hook to its box.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn placeholder_for_test(&self) -> String {
-        self.placeholder.to_string()
-    }
-
     /// Replaces the text shown while the box is empty.
     pub fn set_placeholder(
         &mut self,

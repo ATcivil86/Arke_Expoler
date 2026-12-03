@@ -157,7 +157,7 @@ fn typing_in_the_search_box_is_left_alone(cx: &mut TestAppContext) {
     list(&fs, &view, cx, &dir, "Report.zip");
     assert_eq!(renaming(&view, cx), None);
     assert_eq!(selected(&view, cx), ["Report.zip"]);
-    assert!(cx.update(|window, cx| view.read(cx).filter_focused_for_test(window, cx)));
+    assert!(super::search::in_search_box(cx));
 }
 
 #[gpui::test]

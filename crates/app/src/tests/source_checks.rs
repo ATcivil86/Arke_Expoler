@@ -1458,18 +1458,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         MOTION,
     ),
     ("app/explorer/scope.rs filter_menu_keys_for_test", INSIDE),
-    ("app/explorer/scope.rs panel_dismissed_for_test", MOVE_LATER),
-    ("app/explorer/scope.rs panel_state_for_test", MOVE_LATER),
-    ("app/explorer/scope.rs search_in_for_test", MOVE_LATER),
     ("app/explorer/scope.rs search_walk_for_test", OUTSIDE),
-    (
-        "app/explorer/search_tokens.rs filter_terms_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/explorer/sort_filter.rs filter_focused_for_test",
-        MOVE_LATER,
-    ),
     (
         "app/explorer/status_chip.rs status_chip_text_for_test",
         MOVE_LATER,
@@ -1642,7 +1631,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("ui/splitter.rs hover_color_for_test", DRAWN),
     ("ui/splitter.rs painted_for_test", DRAWN),
     ("ui/text_input.rs bounds_for_test", DRAWN),
-    ("ui/text_input.rs placeholder_for_test", MOVE_LATER),
 ];
 
 /// Tests check what the user is shown and does, through the window (`tests/screen.rs`, real
