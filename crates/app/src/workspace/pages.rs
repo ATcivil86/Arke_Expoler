@@ -400,13 +400,25 @@ impl Workspace {
 
     /// A middle click on a page's entry (Home, Settings, the Recycle Bin): the page opens in a
     /// new tab behind the active one, which stays shown. A page that exists once and is open
-    /// already isn't opened again: its tab flashes instead, as a folder's does (#599).
+    /// already isn't opened again: its tab flashes instead, as a folder's does (#599). With
+    /// `activate` (Ctrl+middle click, as for a folder, #591) the new tab, or the one already
+    /// showing the page, comes to the front instead.
     pub(super) fn open_page_in_background(
         &mut self,
         kind: PageKind,
+        activate: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if activate {
+            match kind {
+                PageKind::Home => self.open_home_fresh(true, true, window, cx),
+                PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),
+                PageKind::Recycle => self.open_recycle(true, window, cx),
+                PageKind::WhatsNew => {}
+            }
+            return;
+        }
         let existing = match kind {
             PageKind::Settings => self.pages.settings.as_ref().map(|p| &p.owner),
             PageKind::Recycle => self.pages.recycle.as_ref().map(|p| &p.owner),

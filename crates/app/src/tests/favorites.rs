@@ -1205,3 +1205,29 @@ fn the_dragged_places_height_is_only_an_upper_limit(cx: &mut TestAppContext) {
     assert!(near(back, dragged), "{dragged:?} -> {back:?}");
     assert_eq!(current(cx).sidebar_split, saved);
 }
+
+/// #761: a favorite's custom icon is asked for at the window's scale whatever page is shown. The
+/// active view only learns the scale while it draws a list, so on a page of a view that never
+/// drew one (Home or Settings in a new tab) it was 1 and the icon came small and stretched.
+#[gpui::test]
+fn favorite_icons_are_asked_for_at_the_window_scale_on_a_page(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    let scale = cx.update(|window, _| window.scale_factor());
+    assert!(scale > 1., "the test window is scaled");
+    let size = px(32.);
+    let wanted = crate::media::icon_source_px(32., scale);
+    assert!(wanted > crate::media::icon_source_px(32., 1.));
+    let asked = |cx: &mut VisualTestContext| {
+        ws.update(cx, |ws, cx| ws.sidebar().read(cx).favorite_icon_px(size))
+    };
+    assert_eq!(asked(cx), wanted, "on a folder");
+    for selector in ["open-home", "open-settings"] {
+        // Ctrl+middle click: the page opens in a new tab, which is shown.
+        cx.run_until_parked();
+        let at = bounds(cx, selector).center();
+        cx.simulate_mouse_down(at, MouseButton::Middle, Modifiers::control());
+        cx.simulate_mouse_up(at, MouseButton::Middle, Modifiers::control());
+        cx.run_until_parked();
+        assert_eq!(asked(cx), wanted, "on the page of {selector}");
+    }
+}

@@ -373,8 +373,9 @@ impl super::sidebar::Sidebar {
             .child(t!("settings.title").into_owned())
             // Update badge when a new version is available.
             .children(super::update_page::sidebar_badge(cx))
-            .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
-                if open {
+            .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
+                // Ctrl: always opens it (in a new tab, or switches to it) and never closes it.
+                if open && !e.modifiers().control {
                     this.close_settings(&CloseSettings, window, cx);
                 } else {
                     this.open_settings(&OpenSettings, window, cx);
@@ -383,8 +384,8 @@ impl super::sidebar::Sidebar {
             // Middle click opens it in a new tab behind (#599).
             .on_mouse_down(
                 gpui::MouseButton::Middle,
-                self.on_window(|this, _: &gpui::MouseDownEvent, window, cx| {
-                    this.open_page_in_background(super::pages::PageKind::Settings, window, cx);
+                self.on_window(|this, e: &gpui::MouseDownEvent, window, cx| {
+                    this.open_page_in_background(super::pages::PageKind::Settings, e.modifiers.control, window, cx);
                 }),
             )
     }

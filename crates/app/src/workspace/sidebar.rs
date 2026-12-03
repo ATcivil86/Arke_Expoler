@@ -337,6 +337,9 @@ pub(crate) struct Sidebar {
     /// last frame: that favorite is the selected one, not the folder's row under This PC, and
     /// following has nothing to open for it (#424).
     pub(super) fav_here: std::cell::Cell<bool>,
+    /// The window's scale factor as of the last frame: what a favorite's icon is asked for at
+    /// (#761). The active view's own is only set while it draws a list, which a page hides.
+    pub(super) window_scale: std::cell::Cell<f32>,
     /// Tests: how many follows were scheduled after a frame.
     #[cfg(test)]
     pub(super) follows_scheduled: std::cell::Cell<usize>,
@@ -404,6 +407,7 @@ impl Sidebar {
             follow_cancel: None,
             reveal: std::cell::Cell::new(false),
             fav_here: std::cell::Cell::new(false),
+            window_scale: std::cell::Cell::new(1.),
             #[cfg(test)]
             follows_scheduled: std::cell::Cell::new(0),
             here_row: std::cell::Cell::new(None),
@@ -859,6 +863,7 @@ impl Sidebar {
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::redraw::drawing(cx.entity_id());
+        self.window_scale.set(window.scale_factor());
         let collapsed = theme::sidebar_collapsed();
         // The column takes its new width at once (see `Workspace::slide_sidebar`): only the full
         // sidebar slides, so the panes are laid out once, at their new size.
