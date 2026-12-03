@@ -188,10 +188,10 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   borders and the other buttons still activate at once. That press is reported with `first_mouse`
   set.
 - `WindowKind::AnchoredPopup` (`src/window.rs` `WindowsWindow::new`, `popup_rect`, `activate`,
-  `set_popup_mouse_passthrough`; `src/platform.rs` `open_window`; `src/events.rs`
-  `handle_mouse_activate_msg`, `handle_hit_test_msg`). Upstream rejects popups on Windows, so
-  menus could only be drawn inside the window they belong to: near its edge they were squeezed,
-  and none could reach past it. A popup is now a `WS_POPUP` window owned by
+  `set_popup_mouse_passthrough`, `set_popup_hit_area`; `src/platform.rs` `open_window`;
+  `src/events.rs` `handle_mouse_activate_msg`, `handle_hit_test_msg`). Upstream rejects popups
+  on Windows, so menus could only be drawn inside the window they belong to: near its edge they
+  were squeezed, and none could reach past it. A popup is now a `WS_POPUP` window owned by
   `PopupOptions::parent` (it stays above it without being topmost over other programs), with
   `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` (no taskbar button, no Alt+Tab entry). It is made at the
   `anchor` point of `anchor_rect` plus `offset`, extending toward `gravity`, sized from
@@ -201,7 +201,9 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   never activated: `WM_MOUSEACTIVATE` answers `MA_NOACTIVATE`, and `activate` only shows it, so
   focus and the keyboard stay in the parent. It is all client area to hit testing, or
   `HTTRANSPARENT` after `set_popup_mouse_passthrough` (a closed menu fading out lets presses
-  through to the window below). It takes no drops.
+  through to the window below), and outside the area given with `set_popup_hit_area` (a menu's
+  panel: a press on the room around it for its shadow reaches what is below, #600). It takes no
+  drops.
 - `src/events.rs` `handle_capture_changed_msg`, `button_bit`, `handle_mouse_down_msg`,
   `handle_mouse_up_msg`, `handle_mouse_move_msg` and `src/window.rs` `pressed_buttons`: when
   another program takes the mouse capture in the middle of a press, each button still down gets a

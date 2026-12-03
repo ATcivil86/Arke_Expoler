@@ -133,6 +133,9 @@ pub(crate) struct WindowsWindowInner {
     pub(crate) popup: bool,
     /// Arke: mouse input goes to the window below this popup (see `set_popup_mouse_passthrough`).
     pub(crate) mouse_passthrough: Cell<bool>,
+    /// Arke: the part of this popup that takes the mouse, in client pixels; elsewhere it goes to
+    /// the window below (see `set_popup_hit_area`). `None`: all of it.
+    pub(crate) hit_area: Cell<Option<RECT>>,
 }
 
 impl WindowsWindowState {
@@ -339,6 +342,7 @@ impl WindowsWindowInner {
             parent_hwnd: context.parent_hwnd,
             popup: context.popup,
             mouse_passthrough: Cell::new(false),
+            hit_area: Cell::new(None),
         }))
     }
 
@@ -1960,6 +1964,24 @@ pub fn set_popup_mouse_passthrough(hwnd: isize, passthrough: bool) {
         && window.popup
     {
         window.mouse_passthrough.set(passthrough);
+    }
+}
+
+/// Arke: where popup `hwnd` (`WindowKind::AnchoredPopup`) takes the mouse: `(left, top, right,
+/// bottom)` in its client area's physical pixels, right and bottom exclusive. Elsewhere (the room
+/// left around a menu's panel for its shadow) presses and moves go to the window below in this
+/// thread, as if the popup weren't there. `None` makes all of it take the mouse again. Other
+/// windows are left alone.
+pub fn set_popup_hit_area(hwnd: isize, area: Option<(i32, i32, i32, i32)>) {
+    if let Some(window) = window_from_hwnd(HWND(hwnd as _))
+        && window.popup
+    {
+        window.hit_area.set(area.map(|(left, top, right, bottom)| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }));
     }
 }
 

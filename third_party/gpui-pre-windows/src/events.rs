@@ -1256,8 +1256,22 @@ impl WindowsWindowInner {
 
     fn handle_hit_test_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
         if self.popup {
-            // Arke: a popup is all client area, or lets the mouse through (a menu fading out).
-            return Some(if self.mouse_passthrough.get() {
+            // Arke: a popup is all client area, or lets the mouse through: all of it while a
+            // menu fades out, and outside its hit area (the room around a menu's panel for the
+            // shadow), so a press there reaches what is below, as File Explorer's menus do.
+            let through = self.mouse_passthrough.get()
+                || self.hit_area.get().is_some_and(|area| {
+                    let mut at = POINT {
+                        x: lparam.signed_loword().into(),
+                        y: lparam.signed_hiword().into(),
+                    };
+                    unsafe { ScreenToClient(handle, &mut at) }.as_bool()
+                        && !(area.left <= at.x
+                            && at.x < area.right
+                            && area.top <= at.y
+                            && at.y < area.bottom)
+                });
+            return Some(if through {
                 HTTRANSPARENT as isize
             } else {
                 HTCLIENT as isize
