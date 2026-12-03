@@ -416,6 +416,9 @@ struct FakeShell {
     net_probe: Mutex<Option<Arc<dyn arke_core::net::NetProbe>>>,
     /// Items deletes fail on: why, and the programs holding them.
     fail_delete: Mutex<Vec<(PathBuf, FailReason, Vec<crate::shell::Holder>)>>,
+    /// Items a copy or move refuses for lack of permission, as into a folder only administrators
+    /// may change: the operation stops with them, nothing done.
+    deny_settled: Mutex<Vec<PathBuf>>,
     /// Drives (or folders) without a Recycle Bin: nothing under them has one.
     no_bin: Mutex<Vec<PathBuf>>,
     /// Programs started (program, command line after it), for the external copy and preview
@@ -580,6 +583,23 @@ impl Shell for FakeShell {
             "file_op_settled called on the UI thread"
         );
         self.settled.lock().push(op.clone());
+        let denied: Vec<_> = {
+            let denying = self.deny_settled.lock();
+            op.items
+                .iter()
+                .filter(|item| denying.contains(&item.source))
+                .map(|item| {
+                    crate::shell::ItemFailure::new(
+                        item.source.clone(),
+                        FailReason::AccessDenied,
+                        String::new(),
+                    )
+                })
+                .collect()
+        };
+        if !denied.is_empty() {
+            return (Err(ShellError::Items { failed: denied }), None);
+        }
         let losing = self.lose_properties.lock().clone();
         let (lost, kept): (Vec<_>, Vec<_>) = op
             .items

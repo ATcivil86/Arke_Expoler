@@ -563,10 +563,15 @@ impl JobEnv {
     }
 
     /// Settles the name conflicts of a copy or move with the user before it runs (see
-    /// `conflicts.rs`): `Err` with how the job ends when it was cancelled or nothing is left to
-    /// do. Background thread.
-    fn settle(&self, op: &FileOp, progress: &Arc<OpProgress>) -> Result<SettledOp, OpOutcome> {
-        super::conflicts::settle_with_user(op, &*self.fs, progress, &self.asks)?
+    /// `conflicts.rs`), as `earlier` answered them when they are the same: `Err` with how the job
+    /// ends when it was cancelled or nothing is left to do. Background thread.
+    fn settle(
+        &self,
+        op: &FileOp,
+        progress: &Arc<OpProgress>,
+        earlier: &[(super::conflicts::Conflict, super::conflicts::Choice)],
+    ) -> Result<SettledOp, OpOutcome> {
+        super::conflicts::settle_with_user(op, &*self.fs, progress, &self.asks, earlier)?
             .ok_or(OpOutcome::Done)
     }
 
@@ -603,7 +608,7 @@ impl JobEnv {
             return (result, undo, false, None, None);
         }
         // Once its turn has come, so what it reads is what the destination holds when it runs.
-        let settled = match self.settle(op, progress) {
+        let settled = match self.settle(op, progress, &[]) {
             Ok(settled) => settled,
             // Nothing is left to do (everything skipped): nothing landed.
             Err(OpOutcome::Done) => {
@@ -665,12 +670,14 @@ impl JobEnv {
     }
 
     /// Runs an operation as administrator after waiting for its turn on the drives it touches;
-    /// a copy or move settles its name conflicts with the user first. Also returns, for a copy or
-    /// move, the names its items landed under. Background thread.
+    /// a copy or move settles its name conflicts with the user first, without asking again about
+    /// those the user answered when it ran without permission (`earlier`). Also returns, for a
+    /// copy or move, the names its items landed under. Background thread.
     fn run_elevated(
         &self,
         op: &FileOp,
         progress: &Arc<OpProgress>,
+        earlier: &[(super::conflicts::Conflict, super::conflicts::Choice)],
     ) -> (Result<OpOutcome, ShellError>, Option<Vec<Arc<str>>>) {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _turn = match self.turn(&op_paths(op), progress) {
@@ -678,7 +685,7 @@ impl JobEnv {
                 Err(outcome) => return (Ok(outcome), None),
             };
             let settled = if matches!(op, FileOp::Copy { .. } | FileOp::Move { .. }) {
-                match self.settle(op, progress) {
+                match self.settle(op, progress, earlier) {
                     Ok(settled) => settled,
                     Err(outcome) => return (Ok(outcome), None),
                 }
@@ -2434,10 +2441,12 @@ impl Explorer {
     /// only window, and there is nothing to undo (see `Shell::file_op_elevated`). `job` is the
     /// card's job, which runs again with this progress handle; without one (a rename or a new
     /// item, from its dialog) it isn't listed in the operation center: the dialog shows the wait.
+    /// `answers` are the job's answers about names taken, which it doesn't ask about again.
     pub(super) fn run_elevated(
         &mut self,
         op: FileOp,
         job: Option<(u64, Arc<crate::shell::OpProgress>)>,
+        answers: super::Answers,
         cx: &mut Context<Self>,
     ) {
         let env = self.job_env(false, cx);
@@ -2471,7 +2480,7 @@ impl Explorer {
             ..OpFollowUp::default()
         };
         spawn_thread("file-op-elevated", move || {
-            let (result, landed) = env.run_elevated(&op, &progress);
+            let (result, landed) = env.run_elevated(&op, &progress, &answers);
             let refused = progress.refused.load(std::sync::atomic::Ordering::Relaxed);
             let _ = tx.send(AppEvent::OpFinished {
                 verb,

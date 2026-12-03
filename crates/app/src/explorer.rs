@@ -96,6 +96,7 @@ pub(crate) use preview::{PreviewBody, PreviewData};
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
 pub(crate) use top_bar::TitleLayout;
 
+pub(crate) use conflicts::Answers;
 #[cfg(test)]
 pub(crate) use conflicts::Choice;
 pub(crate) use ops::commit_problem;

@@ -503,18 +503,38 @@ pub(crate) struct Ask {
     pub(crate) reply: flume::Sender<Option<Vec<Choice>>>,
 }
 
+/// What the user chose for each conflict a job asked about, with the conflict as it was then.
+pub(crate) type Answers = Vec<(Conflict, Choice)>;
+
+/// The choices for `conflicts` when every one of them was answered before, exactly as it is now
+/// (same item, same place, both sides as they were): a job run again as administrator settles
+/// them as the user said instead of asking again (#586). `None` when any is new or has changed.
+fn answered_before(conflicts: &[Conflict], earlier: &[(Conflict, Choice)]) -> Option<Vec<Choice>> {
+    conflicts
+        .iter()
+        .map(|c| {
+            earlier
+                .iter()
+                .find(|(before, _)| before == c)
+                .map(|(_, choice)| *choice)
+        })
+        .collect()
+}
+
 /// How often a job waiting for the user's answer looks at its Cancel.
 const ANSWER_POLL: Duration = Duration::from_millis(50);
 
 /// Settles the name conflicts of `op` (a copy or move) before it runs, on the job's own thread:
 /// reads the destination (the job's progress says it is checking), and when names are taken,
-/// asks the user through `ask` and waits for the answer. `Err` when the user or the job's Cancel
-/// stopped it; `Ok(None)` when nothing is left to do. Background thread.
+/// asks the user through `ask` and waits for the answer, unless `earlier` already holds the
+/// answer to each of them ([`answered_before`]). `Err` when the user or the job's Cancel stopped
+/// it; `Ok(None)` when nothing is left to do. Background thread.
 pub(crate) fn settle_with_user(
     op: &FileOp,
     fs: &dyn Fs,
     progress: &Arc<OpProgress>,
     ask: &flume::Sender<AppEvent>,
+    earlier: &[(Conflict, Choice)],
 ) -> Result<Option<SettledOp>, OpOutcome> {
     progress.checking.store(true, Ordering::Relaxed);
     let started = std::time::Instant::now();
@@ -528,6 +548,9 @@ pub(crate) fn settle_with_user(
     );
     if scan.conflicts.is_empty() {
         return Ok(settle(&scan, &[]));
+    }
+    if let Some(choices) = answered_before(&scan.conflicts, earlier) {
+        return Ok(settle(&scan, &choices));
     }
     let (reply, answer) = flume::bounded(1);
     progress.asking.store(true, Ordering::Relaxed);
@@ -911,5 +934,38 @@ mod tests {
         let fs = tree();
         let op = copy(&[r"C:\src\Docs"], r"C:\dst");
         assert!(scan(&*fs, &op, &AtomicBool::new(true)).is_none());
+    }
+
+    /// Answers from before settle the same conflicts again only while each is as it was: a
+    /// conflict never answered, or whose file there changed since (size or time), is asked again.
+    #[test]
+    fn earlier_answers_hold_only_for_the_same_conflicts() {
+        let conflict = |size: u64| Conflict {
+            source: PathBuf::from(r"C:\src\a.txt"),
+            rel: Arc::from("a.txt"),
+            incoming: Side::of(&file("a.txt", 1, 10)),
+            existing: Side::of(&file("a.txt", size, 20)),
+            replaceable: true,
+        };
+        let earlier = vec![(conflict(7), Choice::Replace)];
+        assert_eq!(
+            answered_before(&[conflict(7)], &earlier),
+            Some(vec![Choice::Replace])
+        );
+        assert_eq!(
+            answered_before(&[conflict(8)], &earlier),
+            None,
+            "changed since"
+        );
+        let other = Conflict {
+            source: PathBuf::from(r"C:\src\b.txt"),
+            rel: Arc::from("b.txt"),
+            ..conflict(7)
+        };
+        assert_eq!(
+            answered_before(&[conflict(7), other], &earlier),
+            None,
+            "one is new"
+        );
     }
 }

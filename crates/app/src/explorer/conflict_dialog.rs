@@ -241,6 +241,17 @@ impl Explorer {
         let Some(open) = self.confirm_dialog.conflicts.open.take() else {
             return;
         };
+        if let Some(choices) = &answer {
+            // Kept with the job: run again as administrator, it doesn't ask again (#586).
+            let answers = open
+                .ask
+                .scan
+                .conflicts
+                .iter()
+                .cloned()
+                .zip(choices.iter().copied());
+            crate::op_center::OpCenter::remember_answers(cx, &open.ask.progress, answers.collect());
+        }
         // The job may have stopped meanwhile: then nobody waits for the answer.
         let _ = open.ask.reply.send(answer);
         window.focus(&self.list_focus, cx);

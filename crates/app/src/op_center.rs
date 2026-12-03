@@ -113,6 +113,10 @@ pub(crate) struct Job {
     pub(crate) admin: Option<AdminAsk>,
     /// For a job that failed on several items: every one of them, behind the summary (#575).
     pub(crate) failures: Option<crate::shell::FailureList>,
+    /// What the user chose about the names taken in its destination, with each conflict as it
+    /// was: run again as administrator, it settles the same conflicts the same way instead of
+    /// asking again (#586).
+    answers: crate::explorer::Answers,
     /// Was waiting in the queue at the last poll; the clock restarts when it starts for real.
     was_queued: bool,
     /// Recent (time, items done, bytes done) samples for speed
@@ -523,6 +527,7 @@ impl OpCenter {
             retry: None,
             admin: None,
             failures: None,
+            answers: Vec::new(),
             was_queued: false,
             samples: VecDeque::new(),
         });
@@ -667,7 +672,11 @@ impl OpCenter {
     pub(crate) fn continue_admin(
         cx: &mut App,
         id: u64,
-    ) -> Option<(crate::shell::FileOp, Arc<OpProgress>)> {
+    ) -> Option<(
+        crate::shell::FileOp,
+        Arc<OpProgress>,
+        crate::explorer::Answers,
+    )> {
         if !cx.has_global::<Self>() {
             return None;
         }
@@ -682,12 +691,33 @@ impl OpCenter {
             job.started = Instant::now();
             job.samples.clear();
             job.was_queued = false;
-            Some((op, progress))
+            Some((op, progress, job.answers.clone()))
         });
         if started.is_some() {
             Self::keep_ticking(cx);
         }
         started
+    }
+
+    /// The user answered the job's question about names taken in its destination: kept, so
+    /// running it again as administrator doesn't ask again about the same names.
+    pub(crate) fn remember_answers(
+        cx: &mut App,
+        progress: &Arc<OpProgress>,
+        answers: crate::explorer::Answers,
+    ) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        cx.update_global::<Self, _>(|center, _| {
+            if let Some(job) = center
+                .jobs
+                .iter_mut()
+                .find(|job| Arc::ptr_eq(&job.progress, progress))
+            {
+                job.answers.extend(answers);
+            }
+        });
     }
 
     /// The system's permission prompt was answered no: nothing ran, and the card asks again.
@@ -941,6 +971,7 @@ mod tests {
             retry: None,
             admin: None,
             failures: None,
+            answers: Vec::new(),
             was_queued: false,
             samples: VecDeque::new(),
         };
@@ -966,6 +997,7 @@ mod tests {
             retry: None,
             admin: None,
             failures: None,
+            answers: Vec::new(),
             was_queued: false,
             samples: VecDeque::new(),
         };
@@ -1043,6 +1075,7 @@ mod tests {
             retry: None,
             admin: None,
             failures: None,
+            answers: Vec::new(),
             was_queued: false,
             samples: VecDeque::new(),
         };
@@ -1076,6 +1109,7 @@ mod tests {
             retry: None,
             admin: None,
             failures: None,
+            answers: Vec::new(),
             was_queued: false,
             samples: VecDeque::new(),
         });
@@ -1113,6 +1147,7 @@ mod tests {
                 retry: None,
                 admin: None,
                 failures: None,
+                answers: Vec::new(),
                 was_queued: false,
                 samples: VecDeque::new(),
             });

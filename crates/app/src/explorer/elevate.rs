@@ -219,10 +219,10 @@ impl Explorer {
     /// Continue, on a card (#586): the job runs again on the items waiting for permission, as
     /// administrator, after the system's prompt. A copy or move asks about the names taken in its
     /// destination first, on the job's thread, so nothing lands on a taken name without a
-    /// decision.
+    /// decision; names the user settled before Continue, still as they were, aren't asked again.
     pub(crate) fn continue_admin(&mut self, job: u64, cx: &mut Context<Self>) {
-        if let Some((op, progress)) = OpCenter::continue_admin(cx, job) {
-            self.run_elevated(op, Some((job, progress)), cx);
+        if let Some((op, progress, answers)) = OpCenter::continue_admin(cx, job) {
+            self.run_elevated(op, Some((job, progress)), answers, cx);
         }
         cx.notify();
     }
@@ -231,7 +231,7 @@ impl Explorer {
     /// does: settling names, the engine's run).
     #[cfg(test)]
     pub(crate) fn run_elevated_for_test(&mut self, op: FileOp, cx: &mut Context<Self>) {
-        self.run_elevated(op, None, cx);
+        self.run_elevated(op, None, Vec::new(), cx);
     }
 }
 

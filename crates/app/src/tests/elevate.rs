@@ -580,3 +580,55 @@ fn a_failure_summary_offers_the_full_list(cx: &mut TestAppContext) {
         "the list is open"
     );
 }
+
+/// A paste that met a taken name and was then refused for lack of permission doesn't ask about
+/// the name again once Continue runs it as administrator: the Replace the user chose reaches the
+/// engine as it was. The question comes back only for a name that changed in between.
+#[gpui::test]
+fn names_settled_before_continue_are_not_asked_again(cx: &mut TestAppContext) {
+    let at = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000));
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\src", vec![file("a.txt", 1)]);
+    fs.insert_dir(
+        r"C:\pf",
+        vec![Entry::new("a.txt", EntryKind::File, 7, at, 0)],
+    );
+    let shell = Arc::new(FakeShell::default());
+    shell.elevation.store(true, Ordering::Relaxed);
+    let a = PathBuf::from(r"C:\src\a.txt");
+    shell.deny_settled.lock().push(a.clone());
+    *shell.clipboard.lock() = Some((
+        ClipboardFiles {
+            paths: vec![a.clone()],
+            cut: false,
+        },
+        1,
+    ));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\pf");
+    wait_until(cx, &view, "load", loaded(r"C:\pf"));
+    cx.simulate_keystrokes("ctrl-v");
+    wait_until(cx, &view, "asks", |v| v.conflict_rows().is_some());
+    // Replace (Right from Keep both), then go.
+    cx.simulate_keystrokes("right enter");
+    wait_until(cx, &view, "refused", |v| v.running.count() == 0);
+    cx.run_until_parked();
+    let (_, _, ask) = last_job(cx);
+    assert!(ask.is_some(), "the card asks to continue as administrator");
+
+    click(cx, "toast-admin-continue");
+    wait_until(cx, &view, "ran as administrator", |v| {
+        v.running.count() == 0 && !elevated(&shell).is_empty()
+    });
+    view.update(cx, |v, _| {
+        assert!(v.conflict_rows().is_none(), "the name isn't asked again");
+    });
+    let ran = elevated(&shell);
+    assert_eq!(
+        ran[0].items,
+        vec![Placed {
+            source: a,
+            folder: PathBuf::from(r"C:\pf"),
+            landing: Landing::Replaces,
+        }]
+    );
+}
