@@ -585,6 +585,12 @@ impl Workspace {
         }
     }
 
+    /// Whether a menu row can run now; one that can't is shown gray (Reopen closed tab with none
+    /// closed).
+    fn menu_row_enabled(&self, action: &SidebarAction) -> bool {
+        !matches!(action, SidebarAction::ReopenClosedTab) || !self.closed.is_empty()
+    }
+
     /// The tab, sidebar or history menu's panel, drawn in its own window. It looks like the file
     /// list's menu: an icon on each row, the key on the right, lines between groups of rows.
     #[expect(
@@ -622,6 +628,7 @@ impl Workspace {
             // Where a history folder is, so two folders of the same name tell apart.
             let detail = menu_detail(&action);
             let shortcut = self.menu_shortcut(&action, cx);
+            let enabled = self.menu_row_enabled(&action);
             // A shown section's row in the menu of the sidebar's empty space has its check.
             let checked = matches!(
                 action,
@@ -642,12 +649,16 @@ impl Workspace {
                     svg()
                         .path(glyph.path())
                         .size(theme::icon())
-                        .text_color(theme::text_muted())
+                        .text_color(if enabled {
+                            theme::text_muted()
+                        } else {
+                            theme::text_disabled()
+                        })
                 }));
             rows.push(
                 div()
                     .id(("sidebar-menu-item", ix))
-                    .a11y_menu_item(label.clone(), true, checked, false)
+                    .a11y_menu_item(label.clone(), enabled, checked, false)
                     .when_some(
                         shortcut.clone(),
                         gpui::StatefulInteractiveElement::aria_keyshortcuts,
@@ -659,8 +670,10 @@ impl Workspace {
                     .items_center()
                     .gap(theme::s_8())
                     .rounded(theme::r_8())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::wash()))
+                    .when(enabled, |d| {
+                        d.cursor_pointer().hover(|s| s.bg(theme::wash()))
+                    })
+                    .when(!enabled, |d| d.text_color(theme::text_disabled()))
                     .child(mark)
                     .child(
                         div()
@@ -694,7 +707,7 @@ impl Workspace {
                         cx,
                         move |this, _: &ClickEvent, window, cx| {
                             this.drop_stale_menu();
-                            if this.menu.is_some() {
+                            if this.menu.is_some() && enabled {
                                 this.run_sidebar_action(action.clone(), window, cx);
                             }
                             cx.notify();
@@ -743,6 +756,11 @@ impl Workspace {
             (t!("window.maximize"), SidebarAction::WindowMaximize)
         };
         let items = vec![
+            // As in a browser's menu on the tab bar's empty space (#668).
+            (
+                t!("sidebar.reopen_closed_tab").to_string().into(),
+                SidebarAction::ReopenClosedTab,
+            ),
             (
                 t!("window.minimize").to_string().into(),
                 SidebarAction::WindowMinimize,
@@ -825,12 +843,12 @@ impl Workspace {
                 SidebarAction::CloseAllTabs,
             ));
         }
-        if !self.closed.is_empty() {
-            items.push((
-                t!("sidebar.reopen_closed_tab").to_string().into(),
-                SidebarAction::ReopenClosedTab,
-            ));
-        }
+        // Always there, gray with nothing to reopen, so the command is found before it is needed
+        // (#668).
+        items.push((
+            t!("sidebar.reopen_closed_tab").to_string().into(),
+            SidebarAction::ReopenClosedTab,
+        ));
         if split {
             items.push((
                 t!("sidebar.unsplit").to_string().into(),

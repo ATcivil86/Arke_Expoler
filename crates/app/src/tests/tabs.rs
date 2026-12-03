@@ -2731,6 +2731,39 @@ fn opening_a_folder_already_in_a_tab_switches_to_it(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&ws, cx), 4);
 }
 
+/// "Reopen closed tab" is always in a tab's menu and in the window menu, so it is found before it
+/// is needed (#668): with nothing closed it does nothing, then it brings the closed tab back.
+#[gpui::test]
+fn reopen_closed_tab_is_always_in_the_tab_and_window_menus(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:", 1);
+    fs.insert_many(r"C:", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:"));
+    let reopen = t!("sidebar.reopen_closed_tab").into_owned();
+
+    assert!(side_menus::tab_menu_labels(cx, 0).contains(&reopen));
+    side_menus::pick(cx, &reopen);
+    assert_eq!(tab_count(&ws, cx), 1, "nothing to reopen yet");
+
+    open_tabs(&ws, cx, &[r"C:"]);
+    cx.dispatch_action(crate::workspace::CloseTab);
+    cx.run_until_parked();
+    assert_eq!(tab_count(&ws, cx), 1);
+
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_window_menu(gpui::point(gpui::px(40.), gpui::px(8.)), window, cx);
+    });
+    cx.run_until_parked();
+    let labels = side_menus::labels(cx).expect("the window menu opens");
+    assert!(labels.contains(&reopen), "{labels:?}");
+    side_menus::pick(cx, &reopen);
+    ws.update(cx, |ws, cx| {
+        assert_eq!(tab_paths(ws, cx), [Some(p(r"C:")), Some(p(r"C:"))]);
+    });
+}
+
 #[gpui::test]
 fn the_tab_menu_adds_its_folder_to_the_favorites(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
