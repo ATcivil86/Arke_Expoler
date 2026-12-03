@@ -1380,7 +1380,7 @@ const REACHES: &str = "hands the test a view or input to drive through its own s
 /// Reads or drives what the user sees: its tests should move to `tests/screen.rs`. This group may
 /// only shrink (see [`MOVE_LATER_AT_MOST`]).
 const MOVE_LATER: &str = "shown to the user; move its tests to tests/screen.rs";
-const MOVE_LATER_AT_MOST: usize = 62;
+const MOVE_LATER_AT_MOST: usize = 0;
 
 /// Every `*_for_test` function outside test files, keyed `crate/path name`, with why the test
 /// can't use the window instead.
@@ -1452,7 +1452,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     ("app/explorer/scope.rs filter_menu_keys_for_test", INSIDE),
     ("app/explorer/scope.rs search_walk_for_test", OUTSIDE),
-    ("app/explorer/toolbar.rs toolbar_at_for_test", MOVE_LATER),
     ("app/explorer/top_bar.rs search_summary_for_test", DRAWN),
     ("app/explorer/tree.rs drop_dir_for_test", INSIDE),
     ("app/explorer/view.rs fit_for_test", DRAWN),

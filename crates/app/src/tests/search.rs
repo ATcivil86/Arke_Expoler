@@ -71,12 +71,14 @@ pub(super) fn search_tokens(cx: &mut VisualTestContext) -> Vec<String> {
         .collect()
 }
 
+/// Whether the keyboard is in the search panel, the control it is on there, and the open filter's
+/// menu with the row it is on.
+pub(super) type PanelRead = (bool, Option<String>, Option<(String, Option<usize>)>);
+
 /// The search panel as a screen reader finds it: whether the keyboard is in it, the name of the
 /// control the keyboard is on there, and the open filter's menu with the row the keyboard is on
 /// (counted from 0). All empty while the panel isn't shown.
-pub(super) fn panel_read(
-    cx: &mut VisualTestContext,
-) -> (bool, Option<String>, Option<(String, Option<usize>)>) {
+pub(super) fn panel_read(cx: &mut VisualTestContext) -> PanelRead {
     screen::connect(cx);
     let screen = screen::Screen::read(cx);
     let name = t!("search.panel");

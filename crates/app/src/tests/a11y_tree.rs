@@ -346,7 +346,7 @@ fn the_pane_row_works_from_the_keyboard(cx: &mut TestAppContext) {
 fn the_search_panel_and_the_pane_row_are_one_tab_stop_each(cx: &mut TestAppContext) {
     use crate::explorer::scope::{PanelItem, Scope};
     use arke_core::index_query::Facet;
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     let stop = |cx: &mut VisualTestContext| {
         tree(cx);
         super::sidebar_keys::keyboard_stop(cx)

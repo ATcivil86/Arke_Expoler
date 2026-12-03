@@ -222,12 +222,6 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Tests: the button the keyboard is on.
-    #[cfg(test)]
-    pub(crate) const fn toolbar_at_for_test(&self) -> Option<&'static str> {
-        self.toolbar.at
-    }
-
     /// The arrows, Home and End in the row; Escape closes an open flyout, else goes back to the
     /// list.
     pub(super) fn toolbar_key(

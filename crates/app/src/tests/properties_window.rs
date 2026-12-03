@@ -117,8 +117,7 @@ fn title(cx: &mut VisualTestContext) -> String {
     read(cx)
         .with_role("Window")
         .next()
-        .map(|n| n.label().to_owned())
-        .unwrap_or_default()
+        .map_or_default(|n| n.label().to_owned())
 }
 
 /// The size counted so far, once there is one ("Calculating…" before).
