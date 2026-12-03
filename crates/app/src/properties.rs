@@ -203,6 +203,8 @@ pub(crate) struct Properties {
     estimate: Cell<f32>,
     /// How many columns the cards were last laid out in.
     columns: Cell<u8>,
+    /// The title last given to the window (`render`).
+    shown_title: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -325,6 +327,7 @@ impl Properties {
             user_sized,
             estimate: Cell::new(0.),
             columns: Cell::new(0),
+            shown_title: String::new(),
             _subscriptions: subscriptions,
         };
         cx.spawn(async move |this, cx| {

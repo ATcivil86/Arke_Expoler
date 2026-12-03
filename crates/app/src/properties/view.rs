@@ -57,10 +57,14 @@ impl Properties {
         let picture = loaded.is_some_and(|l| l.picture);
         let inner: AnyElement = match (loaded.and_then(|l| l.icon.clone()), single) {
             (Some(image), _) if picture => img(image)
+                .debug_selector(|| "props-picture".to_owned())
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
-            (Some(image), _) => img(image).size(px(56.)).into_any_element(),
+            (Some(image), _) => img(image)
+                .debug_selector(|| "props-icon".to_owned())
+                .size(px(56.))
+                .into_any_element(),
             (None, Some(_)) if drive => svg()
                 .path(Icon::Drive.path())
                 .size(px(56.))
@@ -126,7 +130,10 @@ impl Properties {
                 (Some(_), _) => self.name.clone(),
                 _ => tn!("props.items", self.targets.len()).into_owned(),
             };
+            // Read out as the window's heading: the name has no field to be read from here.
             div()
+                .id("props-title")
+                .a11y(gpui::Role::Heading, text.clone())
                 .w_full()
                 .min_w_0()
                 .text_size(theme::fs_20())
@@ -166,8 +173,11 @@ impl Properties {
                                 .child(e.clone()),
                         )
                     })
-                    .children(lines.into_iter().map(|line| {
+                    .children(lines.into_iter().enumerate().map(|(ix, line)| {
+                        let spoken = line.clone();
                         div()
+                            .id(("props-summary", ix))
+                            .a11y_text(move || spoken)
                             .text_size(theme::fs_13())
                             .text_color(theme::text_muted())
                             .child(line)
@@ -239,6 +249,7 @@ impl Properties {
             div()
                 .id("props-action-error")
                 .debug_selector(|| "props-action-error".to_owned())
+                .a11y_live(gpui::Role::Alert, e.clone())
                 .text_size(theme::fs_12())
                 .text_color(theme::danger())
                 .child(e.clone())
@@ -306,6 +317,7 @@ impl Properties {
                     div()
                         .id("props-native-error")
                         .debug_selector(|| "props-native-error".to_owned())
+                        .a11y_live(gpui::Role::Alert, e.clone())
                         .text_size(theme::fs_12())
                         .text_color(theme::danger())
                         .child(e.clone()),
@@ -339,7 +351,17 @@ impl Render for Properties {
         reason = "one layout: hero, the two columns of cards, footer"
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The window's own frame: whether it builds names for a screen reader is its own state,
+        // not that of the window drawn before it.
+        crate::a11y::sync(window);
         crate::redraw::drawing(cx.entity_id());
+        // Screen readers (and the taskbar) name the window by its title: it follows a rename, as
+        // the title bar drawn below does.
+        let title = window_title(&self.targets);
+        if title != self.shown_title {
+            window.set_window_title(&title);
+            self.shown_title = title;
+        }
         let columns = f32::from(window.bounds().size.width) >= sc(TWO_COLUMNS_FROM);
         self.columns.set(if columns { 2 } else { 1 });
         let mut estimate = EST_TITLE + EST_FOOTER + 8. + 32.;

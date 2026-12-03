@@ -344,14 +344,15 @@ impl Properties {
             )
             .into_any_element();
         let mut rows = vec![wide(bar, ROW_H)];
-        for (label, bytes) in [
-            (t!("props.used"), used),
-            (t!("props.free"), drive.free),
-            (t!("props.capacity"), drive.total),
+        // An id each: a screen reader keeps one node per id, so a shared one dropped two rows.
+        for (id, label, bytes) in [
+            ("props-drive-used", t!("props.used"), used),
+            ("props-drive-free", t!("props.free"), drive.free),
+            ("props-drive-total", t!("props.capacity"), drive.total),
         ] {
             rows.push(field(
                 label.into_owned(),
-                text_value("props-drive-stat", Self::size_text(bytes)),
+                text_value(id, Self::size_text(bytes)),
                 ROW_H,
             ));
         }
@@ -382,6 +383,7 @@ impl Properties {
                     div()
                         .id("props-app")
                         .debug_selector(|| "props-app".to_owned())
+                        .a11y_row_text(app.clone().into())
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -473,6 +475,7 @@ impl Properties {
                         div()
                             .id("props-hash-value")
                             .debug_selector(|| "props-hash-value".to_owned())
+                            .a11y_row_text(hex.clone().into())
                             .flex_1()
                             .min_w_0()
                             .text_size(theme::fs_12())
