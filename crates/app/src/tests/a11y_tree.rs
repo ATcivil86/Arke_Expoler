@@ -1694,6 +1694,16 @@ fn the_home_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), tabs + 1);
 }
 
+/// Shift with the menu key opens the card's menu, as Shift+F10 does (#795).
+#[gpui::test]
+fn shift_and_the_menu_key_open_the_home_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    home_on_the_first_card(cx);
+    cx.simulate_keystrokes("shift-menu");
+    assert!(ws_menu(&ws, cx).is_some());
+    assert_eq!(role(gpui_focused(&tree(cx))), "Menu");
+}
+
 /// A tab's menu opened with the mouse takes the keyboard too, and a click outside it gives the
 /// keys back to where they were (#795).
 #[gpui::test]

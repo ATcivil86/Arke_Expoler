@@ -64,6 +64,7 @@ Opening and navigating:
 | Left, Right | In Quick Look on a video: back or forward 5 seconds (on a PDF or slides: turn pages) |
 | F | In Quick Look on a video: full screen and back (so does a double-click on the picture); Esc leaves full screen first, a second Esc closes Quick Look |
 | Shift+F10 or the Menu key | Open the context menu for the selection |
+| Shift+Menu key | The same; like Shift+F10 and Shift+right-click, it also lists the extra commands Windows shows only with Shift |
 
 Changing files:
 

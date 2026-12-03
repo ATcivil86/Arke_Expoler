@@ -121,6 +121,7 @@ pub fn bind_keys(cx: &mut App) {
         // The edit menu from the keyboard, as in a Windows edit box.
         KeyBinding::new("shift-f10", OpenMenu, ctx),
         KeyBinding::new("menu", OpenMenu, ctx),
+        KeyBinding::new("shift-menu", OpenMenu, ctx),
         // Move in the open edit menu; without one they pass on (a list or popup below the box).
         KeyBinding::new("up", MenuUp, ctx),
         KeyBinding::new("down", MenuDown, ctx),
