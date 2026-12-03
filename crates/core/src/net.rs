@@ -101,6 +101,23 @@ pub fn share_server(path: &Path) -> Option<&str> {
     (!listed_as_folder).then_some(server)
 }
 
+/// Whether `path` is inside a WSL distro (`\\wsl$\<distro>\...` or `\\wsl.localhost\<distro>\...`).
+/// The 9P share behind it sends no change notifications, so a view of it learns about changes
+/// only by listing again. String handling only.
+pub fn is_wsl(path: &Path) -> bool {
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    let rest = text
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| text.strip_prefix(r"\\"));
+    let Some(rest) = rest else {
+        return false;
+    };
+    let server = rest.split(['\\', '/']).next().unwrap_or_default();
+    server.eq_ignore_ascii_case("wsl$") || server.eq_ignore_ascii_case("wsl.localhost")
+}
+
 /// The shares of a server shown as folders, like Explorer: disk shares only (no printers, IPC or
 /// devices). Administrative and other `$` shares (`C$`, `ADMIN$`) are marked hidden, so they only
 /// show with "Hidden items" on.
@@ -364,6 +381,27 @@ pub fn describe_reach(reach: Reach, server: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wsl_paths_are_recognised() {
+        for yes in [
+            r"\\wsl$\Ubuntu\home",
+            r"\\wsl.localhost\Ubuntu",
+            r"\\WSL.LOCALHOST\Ubuntu\home\me",
+            r"\\?\UNC\wsl$\Ubuntu\tmp",
+        ] {
+            assert!(is_wsl(Path::new(yes)), "{yes}");
+        }
+        for no in [
+            r"\\nas\share\wsl$",
+            r"\\wsl-server\share",
+            r"C:\wsl$\x",
+            r"\\?\C:\wsl$",
+            "wsl$",
+        ] {
+            assert!(!is_wsl(Path::new(no)), "{no}");
+        }
+    }
 
     #[test]
     fn finds_the_server_of_unc_paths() {
