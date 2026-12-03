@@ -266,9 +266,7 @@ fn the_sidebar_keeps_the_keyboard(cx: &mut TestAppContext) {
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
     }
-    let region = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| ws.read(cx).region_for_test(window, cx))
-    };
+    let region = super::sidebar_keys::keyboard_region;
     assert_eq!(region(cx), "sidebar");
     list(&fs, &view, cx, &dir, "Report.zip");
     assert_eq!(renaming(&view, cx), None);

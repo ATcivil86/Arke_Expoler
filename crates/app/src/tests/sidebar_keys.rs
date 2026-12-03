@@ -92,8 +92,69 @@ fn key(cx: &mut VisualTestContext, keys: &str) {
     refresh(cx);
 }
 
-fn region(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> &'static str {
-    cx.update(|window, cx| ws.read(cx).region_for_test(window, cx))
+fn region(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> &'static str {
+    keyboard_region(cx)
+}
+
+/// Where the keyboard is, as a screen reader finds it from the element that has the focus (the
+/// stops of `workspace/sidebar_keys.rs`): "list<pane>" (a pane's file list, or the Home or
+/// Recycle Bin page as pane 0), "sidebar", "path", "toolbar:<the button it is on>" ("?" for
+/// none), "search" (the search box, its panel, or a page's search box) or "none" (a menu, a
+/// rename box, a page that isn't a stop).
+pub(super) fn keyboard_stop(cx: &mut VisualTestContext) -> String {
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    let Some(holder) = screen.focus_holder() else {
+        return "none".to_owned();
+    };
+    if holder.made_as("sidebar") {
+        return "sidebar".to_owned();
+    }
+    if holder.made_as("pane-row") {
+        let on = screen
+            .focused()
+            .filter(|n| n.id() != holder.id())
+            .map_or("?", |n| n.label());
+        return format!("toolbar:{on}");
+    }
+    if holder.made_as("search-panel") {
+        return "search".to_owned();
+    }
+    if holder.made_as("home-scroll") || holder.made_as("recycle-bin") {
+        return "list0".to_owned();
+    }
+    if holder.made_as("file-list") {
+        let pane = screen
+            .in_order()
+            .into_iter()
+            .filter(|n| n.made_as("file-list"))
+            .position(|n| n.id() == holder.id());
+        return pane.map_or_else(|| "none".to_owned(), |pane| format!("list{pane}"));
+    }
+    if holder.role() == "TextInput" {
+        let above = holder.ancestors();
+        if above.iter().any(|n| n.made_as("path-bar")) {
+            return "path".to_owned();
+        }
+        // A box in the list is a rename box; the others are the search boxes.
+        if !above.iter().any(|n| n.made_as("file-list")) {
+            return "search".to_owned();
+        }
+    }
+    "none".to_owned()
+}
+
+/// The part of the window the keyboard is in, as F6 goes round them: "list", "sidebar", "path",
+/// "toolbar" or "search" (see [`keyboard_stop`]).
+pub(super) fn keyboard_region(cx: &mut VisualTestContext) -> &'static str {
+    let stop = keyboard_stop(cx);
+    match stop.as_str() {
+        "sidebar" => "sidebar",
+        "path" => "path",
+        "search" => "search",
+        at if at.starts_with("toolbar:") => "toolbar",
+        _ => "list",
+    }
 }
 
 fn cursor(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
@@ -423,8 +484,8 @@ fn the_path_bar_folders_have_the_sidebar_menu(cx: &mut TestAppContext) {
 
 /// Where Tab sees the keyboard (`workspace/sidebar_keys.rs`): "list0", "sidebar", "path",
 /// "toolbar:<button>", "search" or "none".
-fn stop(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
-    cx.update(|window, cx| ws.read(cx).stop_for_test(window, cx))
+fn stop(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    keyboard_stop(cx)
 }
 
 /// Presses `keys` until the keyboard is back where it started; the stops visited on the way,

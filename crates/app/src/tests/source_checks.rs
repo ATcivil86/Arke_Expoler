@@ -1626,8 +1626,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/sidebar/tree.rs toggle_favorite_expand_for_test",
         MOVE_LATER,
     ),
-    ("app/workspace/sidebar_keys.rs region_for_test", MOVE_LATER),
-    ("app/workspace/sidebar_keys.rs stop_for_test", MOVE_LATER),
     ("app/workspace/tabdrag.rs tab_lifted_for_test", MOTION),
     ("app/workspace/tabdrag.rs tab_slide_from_for_test", MOTION),
     ("app/workspace/tabghost.rs tab_ghost_shown_for_test", DRAWN),
