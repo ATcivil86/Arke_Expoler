@@ -697,26 +697,9 @@ impl TextInput {
         cx.notify();
     }
 
-    /// Whether `position` is over the selected text.
-    fn over_selection(&self, position: Point<Pixels>) -> bool {
-        if self.selected_range.is_empty() {
-            return false;
-        }
-        let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
-        else {
-            return false;
-        };
-        if position.y < bounds.top() || position.y > bounds.bottom() {
-            return false;
-        }
-        let x = position.x - bounds.left() + self.scroll_x;
-        let from = line.x_for_index(self.display_offset(self.selected_range.start));
-        let to = line.x_for_index(self.display_offset(self.selected_range.end));
-        x >= from && x <= to
-    }
-
-    /// Right-click: keeps the selection when it lands on it, otherwise puts the caret there (like
-    /// a Windows edit box), then opens the edit menu.
+    /// Right-click: keeps the selection wherever in the box it lands, so Cut and Copy act on it,
+    /// as in Notepad and File Explorer's address bar and rename box (#693). Without a selection
+    /// it puts the caret there. Then it opens the edit menu.
     fn on_right_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -727,7 +710,7 @@ impl TextInput {
         cx.stop_propagation();
         window.focus(&self.focus_handle, cx);
         self.is_selecting = false;
-        if !self.over_selection(event.position) {
+        if self.selected_range.is_empty() {
             self.move_to(self.index_for_mouse_position(event.position), window, cx);
         }
         self.show_menu(event.position, cx);
