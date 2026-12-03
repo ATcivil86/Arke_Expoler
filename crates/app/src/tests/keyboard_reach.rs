@@ -1082,3 +1082,90 @@ fn every_surface_is_listed() {
         "not listed in keyboard_reach::SURFACES: {missing:#?}\nlisted but not in the code: {gone:#?}"
     );
 }
+
+/// What a screen reader reads as focused: its role and name.
+fn focused_control(cx: &mut VisualTestContext) -> (String, String) {
+    let screen = Screen::read(cx);
+    let node = screen.focused().expect("something has the focus");
+    (node.role().to_owned(), node.label().to_owned())
+}
+
+/// A failed operation's toast takes the keyboard (#795): Delete on a file in use puts it on the
+/// toast's Retry, which a screen reader reads with the message; Esc gives it back to the list and
+/// F6 reaches the toast again; Tab and the arrows go round its buttons, and Enter on Close closes
+/// it and hands the keyboard back to the list.
+#[gpui::test]
+fn a_failed_operation_toast_takes_the_keyboard(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let dir_path = Path::new(r"C:\qf");
+    fs.insert_dir(dir_path, vec![file("b.txt", 1), file("locked.docx", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    shell.fail_delete.lock().push((
+        PathBuf::from(r"C:\qf\locked.docx"),
+        FailReason::InUse,
+        Vec::new(),
+    ));
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), shell, r"C:\qf");
+    let view = view_of(&ws, cx);
+    wait_until(cx, &view, "load", loaded(r"C:\qf"));
+    wait_watcher(&fs, dir_path);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    screen::connect(cx);
+    // On locked.docx, the second file.
+    on_a_file(&ws, cx);
+
+    cx.simulate_keystrokes("delete");
+    wait_until(cx, &view, "failed", |v| {
+        v.running.count() == 0 && v.error.is_some()
+    });
+    cx.run_until_parked();
+    let retry = t!("toast.retry").into_owned();
+    let close = t!("toast.close").into_owned();
+    let button = |label: &str| ("Button".to_owned(), label.to_owned());
+    assert_eq!(
+        focused_control(cx),
+        button(&retry),
+        "the failure takes the keyboard"
+    );
+    let error = view.read_with(cx, |v, _| v.error.clone()).unwrap();
+    {
+        let screen = Screen::read(cx);
+        let node = screen.focused().unwrap();
+        assert_eq!(node.description(), error, "read with the message");
+    }
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(focused_control(cx).0, "ListBoxOption", "Esc: back to the list");
+    assert!(
+        view.read_with(cx, |v, _| v.error.is_some()),
+        "the toast stays"
+    );
+
+    cx.simulate_keystrokes("shift-f6");
+    cx.run_until_parked();
+    assert_eq!(focused_control(cx), button(&retry), "F6 reaches the toast");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(focused_control(cx), button(&close), "Tab: the next button");
+    cx.simulate_keystrokes("shift-tab");
+    cx.run_until_parked();
+    assert_eq!(
+        focused_control(cx),
+        button(&retry),
+        "Shift+Tab: the previous one"
+    );
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert_eq!(focused_control(cx), button(&close), "Right: the next one");
+
+    press(cx, "enter");
+    wait_until(cx, &view, "closed", |v| v.error.is_none());
+    cx.run_until_parked();
+    assert_eq!(
+        focused_control(cx).0,
+        "ListBoxOption",
+        "Close: back to the list"
+    );
+}

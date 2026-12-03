@@ -24,7 +24,7 @@ Arke's default shortcuts do not use Insert or Caps Lock, the modifier keys of NV
 
 | Keys | Action |
 | --- | --- |
-| F6 | Go to the next area: file list, sidebar, path bar, toolbar, search box, then back to the list |
+| F6 | Go to the next area: file list, sidebar, path bar, toolbar, search box, an error message's buttons while one is shown, then back to the list |
 | Shift+F6 | Go to the previous area |
 | Tab · Shift+Tab | Go to the next · previous stop: each pane's file list (the other pane of a split view is the next stop), the sidebar, the path bar, each button of the toolbar, the search box and its panel, then back to the list. On the Home page each section (favorites, drives, network, recent files) is a stop. Menus, dialogs, rename and the Settings pages keep their own Tab |
 | Ctrl+B | Show or hide the sidebar (F6 skips the sidebar while it is hidden) |
@@ -144,6 +144,20 @@ keyboard starts on its first button, which a screen reader announces.
 | Space or Enter | Press the button |
 | Tab, Shift+Tab | In an open Sort or View options panel: the next or previous choice, round the ends |
 | Esc | Close the Sort or View options panel if it is open, otherwise go back to the file list |
+
+## Error messages
+
+When a file operation fails while the keyboard is in the file list (deleting a file that is in
+use, for example), the keyboard moves to the error message at the bottom right, on Retry (or Sign
+in) when it offers one and on Close otherwise, and a screen reader reads the message. Anywhere
+else, such as a text box or a menu, the keyboard stays where it is. F6 reaches any error message
+that is shown.
+
+| Keys | Action |
+| --- | --- |
+| Tab, Shift+Tab, Left, Right | Next or previous button of the message |
+| Space or Enter | Press the button |
+| Esc | Go back to the file list; the message stays |
 
 ## Tabs and windows
 

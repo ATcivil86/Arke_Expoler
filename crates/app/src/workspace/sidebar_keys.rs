@@ -225,6 +225,9 @@ impl Workspace {
         if view.toolbar_held(window) {
             return Region::Toolbar;
         }
+        if view.error_toast_held(window) {
+            return Region::Notice;
+        }
         match view.typing_in(window, cx) {
             Some(crate::explorer::TypingIn::PathBar) => Region::PathBar,
             Some(crate::explorer::TypingIn::Search) => Region::Search,
@@ -421,11 +424,14 @@ impl Workspace {
         // with it: F6 skips them, as Tab does (`stops`), or the keyboard is left on something
         // not drawn (#795). A page's own search box is an area of its own.
         let page = self.page_focus(cx).is_some();
+        let error = self.active_view().read(cx).error_toast_shown();
         let drawn = |region: Region| match region {
             Region::Sidebar => sidebar,
             Region::Toolbar => !page,
             Region::PathBar => !page || self.home_open(),
             Region::Search => !page || self.shown_page_search(cx).is_some(),
+            // Only while an error is up (#795).
+            Region::Notice => !page && error,
             Region::List => true,
         };
         let mut next = at;
@@ -479,6 +485,11 @@ impl Workspace {
                         e.focus_filter(&crate::explorer::FocusFilter, window, cx);
                     });
                 }
+            }
+            Region::Notice => {
+                view.update(cx, |e, cx| {
+                    e.focus_error_toast(window, cx);
+                });
             }
             Region::List => self.focus_active(window, cx),
         }
@@ -648,15 +659,18 @@ enum Region {
     /// The pane row's buttons, beside the path bar.
     Toolbar,
     Search,
+    /// The error toast's buttons, while one is up (#795).
+    Notice,
 }
 
 impl Region {
-    const ORDER: [Self; 5] = [
+    const ORDER: [Self; 6] = [
         Self::List,
         Self::Sidebar,
         Self::PathBar,
         Self::Toolbar,
         Self::Search,
+        Self::Notice,
     ];
 }
 

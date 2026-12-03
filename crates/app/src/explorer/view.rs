@@ -198,6 +198,7 @@ impl Explorer {
         }
         self.track_notice_exit(cx);
         self.track_progress_toasts(cx);
+        self.sync_error_keys(window, cx);
         self.measured.screen = (window.viewport_size(), window.scale_factor());
         let window_w = window.viewport_size().width;
         // A split tab's shared preview takes its room first; the panes share the rest.

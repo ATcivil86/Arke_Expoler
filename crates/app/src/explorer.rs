@@ -195,6 +195,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     // The confirmation and conflict dialogs' Tab and Enter (the window binds them too).
     crate::components::dialog::bind_keys(cx);
     path_bar::bind_keys(cx);
+    view::toasts::bind_keys(cx);
     crate::properties::bind_keys(cx);
     let list = Some("FileList");
     let root = Some("Explorer");
@@ -925,6 +926,8 @@ pub(crate) struct Explorer {
     /// The full list of failed items behind an operation's error toast, with the toast's text it
     /// belongs to (it only shows while that text does, #575).
     pub(crate) error_failures: Option<(String, crate::shell::FailureList)>,
+    /// The error toast's buttons for the keyboard (`view/toasts.rs`, #795).
+    error_keys: view::toasts::ErrorKeys,
     /// Showing the last cached contents of a network folder (fresh listing pending, or the server
     /// is unreachable).
     pub(crate) showing_cached: bool,
@@ -1217,6 +1220,7 @@ impl Explorer {
             ring: std::rc::Rc::default(),
             error_action: None,
             error_failures: None,
+            error_keys: view::toasts::ErrorKeys::new(cx),
             showing_cached: false,
             retry_token: 0,
             last_timing: None,

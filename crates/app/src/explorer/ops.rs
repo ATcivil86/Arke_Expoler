@@ -2420,6 +2420,8 @@ impl Explorer {
         self.error_failures = list.map(|list| (text.clone(), list));
         self.error = Some(text);
         self.error_action = retry.map(|op| super::ErrorAction::RetryOp(Box::new(op)));
+        // The toast takes the keyboard if the list has it (`ErrorKeys`, #795).
+        self.error_keys.take();
     }
 
     /// Runs a failed operation again on the items that failed (the error toast's and the
