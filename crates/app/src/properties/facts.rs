@@ -240,23 +240,4 @@ impl Properties {
                 .collect(),
         })
     }
-
-    /// The info rows as (id, label, value), for tests.
-    #[cfg(test)]
-    pub(crate) fn info_for_test(&self) -> Vec<(&'static str, String, String)> {
-        self.info_rows()
-            .into_iter()
-            .map(|r| (r.id, r.label, r.value))
-            .collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn summary_for_test(&self) -> Vec<String> {
-        self.summary()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn usage_for_test(&self) -> Option<Usage> {
-        self.usage().copied()
-    }
 }

@@ -4,9 +4,10 @@
 use arke_core::dirsize::Category;
 use gpui::{px, size};
 
-use super::properties_window::{PLACEHOLDER, at, click, file_fs, props, ready, services, wait_for};
+use super::properties_window::{
+    PLACEHOLDER, at, click, file_fs, info, props, read, ready, services, texts, wait_for,
+};
 use super::*;
-use crate::properties::HashState;
 use crate::settings::{PropertiesPlace, SettingsStore};
 
 fn png(width: u32, height: u32) -> Vec<u8> {
@@ -18,6 +19,20 @@ fn png(width: u32, height: u32) -> Vec<u8> {
         )
         .unwrap();
     bytes
+}
+
+/// The Unblock button, in its row, as a screen reader reads it.
+const UNBLOCK: &str = "Downloaded from the internet, Unblock";
+
+/// Whether the control or text labelled `name` is shown, as a screen reader reads the window.
+fn shown(cx: &mut VisualTestContext, name: &str) -> bool {
+    read(cx).find(name).is_some()
+}
+
+/// Neither a picture nor an icon read from the shell is drawn at the top: only the kind's icon.
+fn no_picture(cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds("props-picture").is_none() && cx.debug_bounds("props-icon").is_none()
 }
 
 fn wait_shell(what: &str, cond: impl Fn() -> bool) {
@@ -79,9 +94,14 @@ fn the_space_card_shows_where_the_space_goes(cx: &mut TestAppContext) {
         "the three biggest folders inside"
     );
     assert!(cx.debug_bounds("props-space-bar").is_some());
-    let summary = view.update(cx, |v, _| v.summary_for_test());
-    assert!(summary[0].contains("10 KB"), "{summary:?}");
-    assert!(summary[0].contains("6 files, 4 folders"), "{summary:?}");
+    // The line under the name; the rows say each on its own ("Size, 10 KB ...").
+    let lines = texts(cx);
+    assert!(
+        lines
+            .iter()
+            .any(|t| t.contains("10 KB") && t.contains("6 files, 4 folders")),
+        "{lines:?}"
+    );
 }
 
 /// A single file has no space card; several items have one, listing the folders picked.
@@ -148,8 +168,9 @@ fn several_items_share_one_space_card(cx: &mut TestAppContext) {
     let space = view.update(cx, |v, _| v.space_view()).unwrap();
     assert_eq!(space.total, 9000);
     assert_eq!(space.largest, vec![("sub".to_string(), 4000)]);
-    let summary = view.update(cx, |v, _| v.summary_for_test());
-    assert!(summary[0].starts_with("2 items"), "{summary:?}");
+    // The line under the title (the title itself is a heading).
+    let lines = texts(cx);
+    assert!(lines.iter().any(|t| t.starts_with("2 items")), "{lines:?}");
 }
 
 /// The checksum is only worked out when asked for, shown in full and copyable.
@@ -163,20 +184,16 @@ fn the_checksum_is_calculated_on_click_and_copied(cx: &mut TestAppContext) {
     ready(cx, &view);
     cx.run_until_parked();
     assert_eq!(
-        view.update(cx, |v, _| v.hash_for_test().clone()),
-        HashState::Idle,
+        info(cx, "SHA-256").as_deref(),
+        Some("Calculate"),
         "nothing is read until asked"
     );
 
     click(cx, "props-hash");
     let want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    wait_for(cx, &view, "the checksum", |v| {
-        matches!(v.hash_for_test(), HashState::Done(_))
-    });
-    assert_eq!(
-        view.update(cx, |v, _| v.hash_for_test().clone()),
-        HashState::Done(want.into())
-    );
+    // Cancel is offered while it is worked out.
+    wait_screen(cx, "the checksum", |cx| !shown(cx, "SHA-256, Cancel"));
+    assert_eq!(info(cx, "SHA-256").as_deref(), Some(want), "shown in full");
     click(cx, "props-hash-copy");
     wait_shell("the copy", || shell.clipboard_text.lock().is_some());
     assert_eq!(shell.clipboard_text.lock().as_deref(), Some(want));
@@ -193,20 +210,14 @@ fn a_checksum_can_be_cancelled(cx: &mut TestAppContext) {
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\h\big.bin", false)]);
     ready(cx, &view);
     click(cx, "props-hash");
-    assert!(matches!(
-        view.update(cx, |v, _| v.hash_for_test().clone()),
-        HashState::Running(_)
-    ));
+    assert!(shown(cx, "SHA-256, Cancel"), "under way");
     click(cx, "props-hash-cancel");
-    assert_eq!(
-        view.update(cx, |v, _| v.hash_for_test().clone()),
-        HashState::Idle
-    );
+    assert_eq!(info(cx, "SHA-256").as_deref(), Some("Calculate"));
     std::thread::sleep(Duration::from_millis(300));
     cx.run_until_parked();
     assert_eq!(
-        view.update(cx, |v, _| v.hash_for_test().clone()),
-        HashState::Idle,
+        info(cx, "SHA-256").as_deref(),
+        Some("Calculate"),
         "what the thread had left is dropped"
     );
     assert!(
@@ -240,9 +251,9 @@ fn a_downloaded_file_can_be_unblocked(cx: &mut TestAppContext) {
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
     ready(cx, &view);
     cx.run_until_parked();
-    assert!(view.update(cx, |v, _| v.blocked_for_test()));
+    assert!(shown(cx, UNBLOCK), "offered");
     click(cx, "props-unblock");
-    wait_for(cx, &view, "the mark to go", |v| !v.blocked_for_test());
+    wait_screen(cx, "the mark to go", |cx| !shown(cx, UNBLOCK));
     assert_eq!(*shell.unblocked.lock(), vec![PathBuf::from(r"C:\p\a.txt")]);
     cx.run_until_parked();
     assert!(cx.debug_bounds("props-unblock").is_none());
@@ -260,7 +271,7 @@ fn a_file_without_the_mark_shows_no_unblock(cx: &mut TestAppContext) {
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
     ready(cx, &view);
     cx.run_until_parked();
-    assert!(!view.update(cx, |v, _| v.blocked_for_test()));
+    assert!(!shown(cx, UNBLOCK));
     assert!(cx.debug_bounds("props-unblock").is_none());
 }
 
@@ -277,7 +288,7 @@ fn a_cloud_file_is_not_checked_for_the_mark(cx: &mut TestAppContext) {
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\cloud.txt", false)]);
     ready(cx, &view);
     cx.run_until_parked();
-    assert!(!view.update(cx, |v, _| v.blocked_for_test()));
+    assert!(!shown(cx, UNBLOCK));
 }
 
 /// The quick row for a file: Open runs the program, Copy path puts the quoted path on the
@@ -440,9 +451,12 @@ fn the_picture_at_the_top(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\i\p.png", false)]);
     ready(cx, &view);
-    assert_eq!(view.update(cx, |v, _| v.picture_for_test()), (true, true));
-    let summary = view.update(cx, |v, _| v.summary_for_test());
-    assert!(summary[0].contains("8 × 6"), "{summary:?}");
+    assert!(
+        cx.debug_bounds("props-picture").is_some(),
+        "the photo itself"
+    );
+    let lines = texts(cx);
+    assert!(lines.iter().any(|t| t.contains("8 × 6")), "{lines:?}");
     assert!(cx.debug_bounds("props-hero").is_some());
 }
 
@@ -462,7 +476,7 @@ fn a_video_shows_a_frame(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\i\clip.mp4", false)]);
     ready(cx, &view);
-    assert_eq!(view.update(cx, |v, _| v.picture_for_test()), (true, true));
+    assert!(cx.debug_bounds("props-picture").is_some(), "a frame of it");
     assert_eq!(
         *shell.video_thumbs.lock(),
         vec![PathBuf::from(r"C:\i\clip.mp4")]
@@ -483,11 +497,7 @@ fn cloud_files_are_never_opened_for_the_picture(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\i\cloud.png", false)]);
     ready(cx, &view);
-    assert_eq!(
-        view.update(cx, |v, _| v.picture_for_test()),
-        (false, false),
-        "the big kind icon instead"
-    );
+    assert!(no_picture(cx), "the big kind icon instead");
 }
 
 #[gpui::test]
@@ -508,7 +518,7 @@ fn a_cloud_video_gets_no_frame(cx: &mut TestAppContext) {
     ready(cx, &view);
     cx.run_until_parked();
     assert!(shell.video_thumbs.lock().is_empty());
-    assert_eq!(view.update(cx, |v, _| v.picture_for_test()), (false, false));
+    assert!(no_picture(cx));
 }
 
 /// With "apply to items inside" on, an attribute reaches everything in a folder; without it only
