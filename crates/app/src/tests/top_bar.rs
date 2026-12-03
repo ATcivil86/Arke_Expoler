@@ -21,6 +21,18 @@ fn settle(cx: &mut VisualTestContext) {
     }
 }
 
+/// Whether a screen reader reads the pane row's button `id` as focused: the one the keyboard is
+/// on. The two "⋯" buttons have one name, so the element tells them apart.
+fn keyboard_on(cx: &mut VisualTestContext, id: &str) -> bool {
+    screen::connect(cx);
+    let element = format!("\"{id}\"");
+    screen::Screen::read(cx).focused().is_some_and(|n| {
+        n.json()["element_id"]
+            .as_str()
+            .is_some_and(|e| e.contains(&element))
+    })
+}
+
 /// Presses "⋯" in the pane row where it is drawn, and lets the menu it opens settle.
 fn press_row_more(cx: &mut VisualTestContext) {
     settle(cx);
@@ -868,16 +880,13 @@ fn the_folded_sort_is_in_the_menu(cx: &mut TestAppContext) {
     view.update_in(cx, Explorer::focus_toolbar);
     settle(cx);
     for _ in 0..20 {
-        if view.update(cx, |v, _| v.toolbar_at_for_test()) == Some("row-more") {
+        if keyboard_on(cx, "row-more") {
             break;
         }
         cx.simulate_keystrokes("right");
         settle(cx);
     }
-    assert_eq!(
-        view.update(cx, |v, _| v.toolbar_at_for_test()),
-        Some("row-more")
-    );
+    assert!(keyboard_on(cx, "row-more"));
     // GPUI presses the focused control on the release of Enter.
     cx.simulate_keystrokes("enter");
     let keystroke = gpui::Keystroke::parse("enter").unwrap();
@@ -1142,16 +1151,13 @@ fn the_folded_selection_opens_from_the_keyboard(cx: &mut TestAppContext) {
     view.update_in(cx, Explorer::focus_toolbar);
     settle(cx);
     for _ in 0..20 {
-        if view.update(cx, |v, _| v.toolbar_at_for_test()) == Some("sel-more") {
+        if keyboard_on(cx, "sel-more") {
             break;
         }
         cx.simulate_keystrokes("right");
         settle(cx);
     }
-    assert_eq!(
-        view.update(cx, |v, _| v.toolbar_at_for_test()),
-        Some("sel-more")
-    );
+    assert!(keyboard_on(cx, "sel-more"));
     // GPUI presses the focused control on the release of Enter.
     cx.simulate_keystrokes("enter");
     let keystroke = gpui::Keystroke::parse("enter").unwrap();
@@ -1209,15 +1215,16 @@ fn a_narrow_pane_folds_the_selection_actions_into_a_menu(cx: &mut TestAppContext
     assert!(folded(cx), "folded");
     let actions = bounds(cx, "selection-actions");
     assert!(actions.size.width < px(100.), "only ⋯: {actions:?}");
-    for view in [&left, &right] {
-        let (count, text) = view.update(cx, |v, cx| {
-            (v.selection.len(), v.status_chip_text_for_test(cx))
-        });
+    // The status rows a screen reader finds, the left pane's first.
+    let rows = super::status_chip::status_rows(cx);
+    assert_eq!(rows.len(), 2, "a row per pane: {rows:?}");
+    for (view, text) in [&left, &right].into_iter().zip(&rows) {
+        let count = view.update(cx, |v, _| v.selection.len());
         if count > 0 {
             let selected =
                 t!("sel.count", count = arke_core::format::format_count(count)).into_owned();
             assert!(
-                text.as_deref().is_some_and(|t| t.contains(&selected)),
+                text.contains(&selected),
                 "the chip says {selected:?}: {text:?}"
             );
         }

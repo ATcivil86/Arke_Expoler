@@ -1459,10 +1459,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     ("app/explorer/scope.rs filter_menu_keys_for_test", INSIDE),
     ("app/explorer/scope.rs search_walk_for_test", OUTSIDE),
-    (
-        "app/explorer/status_chip.rs status_chip_text_for_test",
-        MOVE_LATER,
-    ),
     ("app/explorer/toolbar.rs toolbar_at_for_test", MOVE_LATER),
     ("app/explorer/top_bar.rs search_summary_for_test", DRAWN),
     ("app/explorer/tree.rs drop_dir_for_test", INSIDE),
@@ -1474,10 +1470,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         DRAWN,
     ),
     ("app/explorer/view/context_bar.rs row_debug_for_test", DRAWN),
-    (
-        "app/explorer/viewopts.rs slide_icon_size_for_test",
-        MOVE_LATER,
-    ),
     ("app/home.rs card_drag_for_test", MOTION),
     ("app/home.rs cursor_for_test", MOVE_LATER),
     ("app/home.rs favorites_for_test", MOVE_LATER),
