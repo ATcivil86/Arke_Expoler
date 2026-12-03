@@ -717,7 +717,7 @@ fn the_buttons_fold_by_the_width_alone(cx: &mut TestAppContext) {
         let more = cx.debug_bounds("sel-more").is_some();
         let sort = cx.debug_bounds("sort-options").is_some();
         let switcher = cx.debug_bounds("view-switcher").is_some();
-        let shown = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window).len());
+        let shown = super::path_bar::crumbs(cx).len();
         let share = view.update(cx, |v, _| v.path_bar_share_for_test());
         let row = view.update(cx, |v, _| v.row_debug_for_test());
         let at = format!(

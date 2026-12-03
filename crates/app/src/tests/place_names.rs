@@ -237,7 +237,7 @@ fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
         "Backup (Z:)"
     );
     assert_eq!(cx.window_title().as_deref(), Some("Backup (Z:) - Arke"));
-    let crumbs = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window));
+    let crumbs = super::path_bar::crumbs(cx);
     assert_eq!(crumbs, ["Backup (Z:)"]);
     view.update(cx, |v, _| v.search_in_for_test(PathBuf::from(DRIVE)));
     assert_eq!(
@@ -249,7 +249,7 @@ fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
     rename(&ws, cx, DRIVE, "");
     assert_eq!(view.read_with(cx, |v, _| v.tab_title().to_string()), r"Z:\");
     assert_eq!(cx.window_title().as_deref(), Some(r"Z:\ - Arke"));
-    let crumbs = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window));
+    let crumbs = super::path_bar::crumbs(cx);
     assert_eq!(crumbs, ["Z:"]);
     assert_eq!(
         view.read_with(cx, |v, _| v.search_in_name()).as_deref(),
@@ -266,7 +266,7 @@ fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
         view.read_with(cx, |v, _| v.tab_title().to_string()),
         "Team files"
     );
-    let crumbs = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window));
+    let crumbs = super::path_bar::crumbs(cx);
     assert_eq!(crumbs, ["nas", "Team files"]);
 }
 
