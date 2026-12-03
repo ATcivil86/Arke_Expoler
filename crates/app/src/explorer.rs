@@ -92,6 +92,8 @@ pub(crate) use menu::{app_name, open_with_list, pin_is_submenu};
 pub(crate) use menu::{
     MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuUp,
 };
+// The access keys of those menus, drawn and told as the file list's menu does.
+pub(crate) use menu::{Cues, access_key_text, access_text, assign_access};
 #[cfg(test)]
 pub(crate) use preview::VideoShown;
 #[cfg(test)]

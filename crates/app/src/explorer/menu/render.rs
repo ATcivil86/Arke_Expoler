@@ -23,7 +23,7 @@ use crate::theme::{self, UiFont as _};
 
 /// A row's text with its access key underlined, when the underlines are shown. The CJK form
 /// writes the key after the text, as `(O)`, which is there whether underlined or not.
-fn access_text(label: SharedString, access: Option<Access>, cues: Cues) -> AnyElement {
+pub(crate) fn access_text(label: SharedString, access: Option<Access>, cues: Cues) -> AnyElement {
     let Some(access) = access else {
         return label.into_any_element();
     };
@@ -740,7 +740,7 @@ fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
 
 /// An access key as UI Automation's `AccessKey` gives it for a menu item: the letter, as the menu
 /// underlines it ("R" for "Properties (R)").
-fn access_key_text(access: Access) -> String {
+pub(crate) fn access_key_text(access: Access) -> String {
     access.key.to_uppercase().collect()
 }
 

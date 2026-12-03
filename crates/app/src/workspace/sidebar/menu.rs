@@ -5,8 +5,8 @@ use std::path::Path;
 
 use arke_core::filetype::FileKind;
 use gpui::{
-    AnimationExt, AnyElement, App, ClickEvent, Context, MouseDownEvent, Pixels, Point,
-    SharedString, Window, div, prelude::*, px, svg,
+    AnimationExt, AnyElement, App, ClickEvent, Context, KeyDownEvent, MouseDownEvent, Pixels,
+    Point, SharedString, Window, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
@@ -15,10 +15,11 @@ use super::{SidebarAction, SidebarRow, row};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::{
-    MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuUp, kind_icon,
+    Cues, MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuUp,
+    access_key_text, access_text, assign_access, kind_icon,
 };
 use crate::settings::{FAVORITES_MAX, SettingsStore};
-use crate::shell::PlaceKind;
+use crate::shell::{Access, PlaceKind};
 use crate::theme::{self, UiFont as _};
 use crate::workspace::{Tab, Workspace};
 
@@ -83,6 +84,68 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::CloseOtherTabs(_)
         | A::CloseAllTabs => return None,
     })
+}
+
+/// The `access.*` name of the letter that picks a row, the same as the file list's menu has for
+/// the same command (#795). `None` for the rows that take none: a history folder, a section.
+fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
+    use SidebarAction as A;
+    Some(match action {
+        A::OpenInNewTab(_) | A::OpenRecycleInNewTab => "open_tab",
+        // "Add" and "Remove" are one row with two texts, and each has its own letter.
+        A::TogglePin(_) if label != t!("sidebar.remove_favorite") => "fav_add",
+        A::TogglePin(_) | A::SetRecyclePinned(false) => "fav_remove",
+        A::MoveToList(_) => "move_list",
+        A::MoveToTiles(_) => "move_tiles",
+        A::RenamePlace(_) | A::RenameFavorite(_) => "rename",
+        A::DisconnectDrive(_) => "disconnect",
+        A::EjectDrive(_) => "eject",
+        A::FormatDrive(_) => "format",
+        A::DiskCleanup(_) => "cleanup",
+        A::ToggleSearchNetwork(_) => "search_net",
+        A::ForgetShare(_) | A::ForgetRemote(_) => "forget",
+        A::RequireSecure(_) => "secure",
+        A::OpenTerminal(_) => "terminal",
+        A::OpenInExplorer(_) => "open_explorer",
+        A::CopyPath(_) => "copy_path",
+        A::Properties(..) => "props",
+        A::OpenFile(_) => "open",
+        A::RevealFile(_) => "file_location",
+        A::TogglePinTab(_) => "pin_tab",
+        A::DuplicateTab(_) => "dup_tab",
+        A::CloseTab(_) => "close_tab",
+        A::CloseOtherTabs(_) => "close_others",
+        A::CloseAllTabs => "close_all",
+        A::ReopenClosedTab => "reopen_tab",
+        A::Unsplit(_) => "unsplit",
+        A::CloseSide(_) => "close_side",
+        A::WindowMinimize => "win_min",
+        A::WindowMaximize => "win_max",
+        A::WindowRestore => "win_restore",
+        A::WindowClose => "win_close",
+        A::OpenSettings => "settings",
+        A::MapDrive
+        | A::SetSidebarPeek(_)
+        | A::HideSection(_)
+        | A::ShowSection(..)
+        | A::ToggleFollow(_)
+        | A::ShelfToHere { .. }
+        | A::ShelfClear
+        | A::ShelfRemove(_)
+        | A::ShelfReveal(_)
+        | A::HistoryJump { .. }
+        | A::TimelineStep { .. }
+        | A::SetRecyclePinned(true) => return None,
+    })
+}
+
+/// The access keys of a menu's rows, one key to one row (`assign_access`).
+fn menu_access(items: &[SidebarRow]) -> Vec<Option<Access>> {
+    let rows: Vec<(Option<&'static str>, &str)> = items
+        .iter()
+        .map(|(label, action)| (access_name(label, action), &**label))
+        .collect();
+    assign_access(&rows)
 }
 
 /// A line goes above row `ix`: it starts another group than the row above.
@@ -177,6 +240,9 @@ pub(in crate::workspace) struct SidebarMenu {
     has_keys: bool,
     /// The row the arrow keys are on.
     highlighted: Option<usize>,
+    /// The letter that picks each row (#795), and whether the underlines are drawn.
+    access: Vec<Option<Access>>,
+    cues: Cues,
 }
 
 /// The second, dimmer text of a menu row: the folder a history entry is in.
@@ -388,8 +454,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let tabs = self.tab_ids();
+        // As a Windows menu: the underlines come with the first key, unless it is set to show
+        // them always or the menu was opened from the keyboard (`show_menu_cues`).
+        let mut cues = Cues::default();
+        if crate::platform::sys::keyboard_cues_always() {
+            cues.pressed();
+        }
         self.menu = Some(SidebarMenu {
             position,
+            access: menu_access(&items),
+            cues,
             items,
             tabs,
             popup: crate::popup::Single::new(),
@@ -399,6 +473,13 @@ impl Workspace {
         });
         cx.stop_propagation();
         cx.notify();
+    }
+
+    /// The open menu was opened from the keyboard: its access keys are underlined from the start.
+    pub(in crate::workspace) fn show_menu_cues(&mut self) {
+        if let Some(menu) = self.menu.as_mut() {
+            menu.cues.pressed();
+        }
     }
 
     /// The open menu is a back or forward menu with `pane`'s folders.
@@ -558,6 +639,52 @@ impl Workspace {
         cx.notify();
     }
 
+    /// A letter or digit: runs the row with that access key (#795), as Windows does. Any key
+    /// shows the underlines. Ctrl and Alt make it a shortcut of something else.
+    fn sidebar_menu_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mods = event.keystroke.modifiers;
+        if mods.control || mods.alt || mods.platform || mods.function {
+            return;
+        }
+        let Some(menu) = self.menu.as_mut() else {
+            return;
+        };
+        menu.cues.pressed();
+        cx.notify();
+        let mut chars = event
+            .keystroke
+            .key_char
+            .as_deref()
+            .unwrap_or_default()
+            .chars();
+        let (Some(typed), None) = (chars.next(), chars.next()) else {
+            return;
+        };
+        if !typed.is_alphanumeric() {
+            return;
+        }
+        cx.stop_propagation();
+        // One row has a key (`assign_access`); a row that can't run now doesn't answer to it.
+        let hit = self.menu.as_ref().and_then(|menu| {
+            menu.access.iter().enumerate().find_map(|(ix, access)| {
+                let (_, action) = menu.items.get(ix)?;
+                (access.is_some_and(|a| a.matches(typed)) && self.menu_row_enabled(action))
+                    .then_some(ix)
+            })
+        });
+        if let Some(ix) = hit {
+            if let Some(menu) = self.menu.as_mut() {
+                menu.highlighted = Some(ix);
+            }
+            self.sidebar_menu_confirm(window, cx);
+        }
+    }
+
     /// The open menu's rows as a screen reader is told them, under the element that has the keys,
     /// the highlighted one read as focused: a screen reader follows the active window only, and
     /// the menu's own window never is (#322, #795). Only while one is attached.
@@ -585,6 +712,12 @@ impl Workspace {
                         self.menu_shortcut(action, cx),
                         gpui::StatefulInteractiveElement::aria_keyshortcuts,
                     )
+                    .when_some(menu.access.get(ix).copied().flatten(), |d, access| {
+                        gpui::StatefulInteractiveElement::aria_access_key(
+                            d,
+                            access_key_text(access),
+                        )
+                    })
                     .into_any_element()
             })
             .collect()
@@ -649,6 +782,7 @@ impl Workspace {
                     this.menu = None;
                     cx.notify();
                 }))
+                .on_key_down(cx.listener(Self::sidebar_menu_key))
                 .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                     this.menu = None;
                     cx.notify();
@@ -761,6 +895,7 @@ impl Workspace {
                         })
                 }));
             let highlighted = menu.highlighted == Some(ix);
+            let access = menu.access.get(ix).copied().flatten();
             rows.push(
                 div()
                     .id(("sidebar-menu-item", ix))
@@ -769,6 +904,12 @@ impl Workspace {
                         shortcut.clone(),
                         gpui::StatefulInteractiveElement::aria_keyshortcuts,
                     )
+                    .when_some(access, |d, access| {
+                        gpui::StatefulInteractiveElement::aria_access_key(
+                            d,
+                            access_key_text(access),
+                        )
+                    })
                     .h(theme::h_ctl_sm() + theme::s_4())
                     .mx(theme::s_4())
                     .px(theme::s_8())
@@ -787,7 +928,7 @@ impl Workspace {
                         div()
                             .when(folder, gpui::Styled::flex_none)
                             .when(!folder, |d| d.flex_1().min_w_0().truncate())
-                            .child(label.clone()),
+                            .child(access_text(label.clone(), access, menu.cues)),
                     )
                     .when_some(detail, |d, detail| {
                         d.child(

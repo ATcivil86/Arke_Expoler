@@ -215,12 +215,13 @@ Both open the same box.
 | Up, Down | Move through the items. Down from the last item goes to the row of buttons (Cut, Copy, Rename, Delete), and Down again back to the first item |
 | Right | Open a submenu; on the row of buttons, the next button |
 | Left | Close the submenu; on the row of buttons, the button before |
+| A letter or digit | Run the item with that underlined letter (access key); a letter two items share goes to the next of them first. The underlines show once a key is pressed, or from the start when the menu was opened with the keyboard |
 | Enter | Run the item |
 | Esc | Close the menu (or the submenu) |
 
 Text boxes have a context menu too; open it with Shift+F10 or the Menu key and use the same keys.
 
-The menus of a tab, a sidebar row, the Back and Forward history and the cards on Home take the same keys (Home and End go to the first and last item). The keyboard is in the menu while it is open, and goes back to where it was when the menu closes.
+The menus of a tab, a sidebar row, the Back and Forward history and the cards on Home take the same keys, access keys included (Home and End go to the first and last item). The keyboard is in the menu while it is open, and goes back to where it was when the menu closes.
 
 ## Split view
 

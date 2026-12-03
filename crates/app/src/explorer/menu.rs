@@ -49,12 +49,14 @@ mod lazy;
 mod parts;
 mod render;
 mod windows_menu;
-use access::{Cues, own_access};
+pub(crate) use access::{Cues, assign_access};
+use access::own_access;
 #[cfg(test)]
 use access::{button_key, button_text_access, drawn_text};
 pub(crate) use archive::Archives;
 pub(crate) use parts::ShellMenuEvent;
 use render::footer_start;
+pub(crate) use render::{access_key_text, access_text};
 #[cfg(test)]
 use windows_menu::entry_pin;
 pub(crate) use windows_menu::pin_is_submenu;

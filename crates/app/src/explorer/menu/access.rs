@@ -46,6 +46,25 @@ pub(super) fn own_access(name: &str, label: &str, skip: Option<&str>) -> Option<
     access_in(&rust_i18n::locale(), name, label, skip)
 }
 
+/// The access keys of the rows of a menu built outside the file list's (the sidebar's, the tab
+/// strip's, Home's): each row is its `access.*` name, if it takes a key, and its label. As in the
+/// file list's menu a key belongs to one row: the first to have it, so a row never lights up
+/// together with another.
+pub(crate) fn assign_access(rows: &[(Option<&'static str>, &str)]) -> Vec<Option<Access>> {
+    let mut taken: Vec<char> = Vec::new();
+    rows.iter()
+        .map(|&(name, label)| {
+            let access = own_access(name?, label, None)?;
+            let key = access.key.to_lowercase().next()?;
+            if taken.contains(&key) {
+                return None;
+            }
+            taken.push(key);
+            Some(access)
+        })
+        .collect()
+}
+
 /// Whether access keys are drawn underlined, by the Windows rule: not in a menu opened with the
 /// mouse, until a key is pressed in it; from the start in one opened from the keyboard, or when
 /// Windows is set to always underline them.
@@ -287,6 +306,33 @@ mod access_tests {
             "new paste redo_op view sort_by refresh copy_path open_explorer terminal fav_remove \
          props more undo_op",
         ),
+        // The sidebar's, Home's and the tab strip's menus (#795).
+        (
+            "side_folder",
+            "open_tab fav_add move_list move_tiles rename disconnect eject format cleanup \
+         search_net forget secure terminal open_explorer copy_path props",
+        ),
+        (
+            "side_folder_rm",
+            "open_tab fav_remove move_list move_tiles rename disconnect eject format cleanup \
+         search_net forget secure terminal open_explorer copy_path props",
+        ),
+        ("side_file", "open file_location copy_path props"),
+        (
+            "side_tab",
+            "pin_tab dup_tab fav_add close_tab close_others close_all reopen_tab unsplit \
+         close_side",
+        ),
+        (
+            "side_tab_rm",
+            "pin_tab dup_tab fav_remove close_tab close_others close_all reopen_tab unsplit \
+         close_side",
+        ),
+        (
+            "side_window",
+            "reopen_tab win_min win_max win_restore win_close settings",
+        ),
+        ("side_recycle", "open_tab fav_remove"),
     ];
 
     /// The `access.*` key of each row and the `menu.*`-style key of the label it comes with.
@@ -310,7 +356,16 @@ mod access_tests {
          copy_as_path=menu.copy_as_path edit_address=menu.edit_address \
          clear_history=menu.clear_history reset_cols=menu.reset_column_order \
          drop_move=dnd.menu_move drop_copy=dnd.menu_copy drop_shortcut=dnd.menu_shortcut \
-         drop_cancel=dnd.menu_cancel sync=compare.sync_tip compare=compare.compare_tip";
+         drop_cancel=dnd.menu_cancel sync=compare.sync_tip compare=compare.compare_tip \
+         move_list=sidebar.move_to_list move_tiles=sidebar.move_to_tiles \
+         disconnect=sidebar.disconnect_drive eject=sidebar.eject format=menu.format_drive \
+         cleanup=menu.disk_cleanup search_net=sidebar.search_network \
+         forget=sidebar.forget_share secure=sidebar.require_secure pin_tab=sidebar.pin_tab \
+         dup_tab=sidebar.duplicate_tab close_tab=sidebar.close_tab \
+         close_others=sidebar.close_other_tabs close_all=sidebar.close_all_tabs \
+         reopen_tab=sidebar.reopen_closed_tab unsplit=sidebar.unsplit \
+         close_side=sidebar.close_side win_min=window.minimize win_max=window.maximize \
+         win_restore=window.restore win_close=window.close settings=settings.menu";
 
     /// The pane row's "⋯" adds to a menu (#474): "Sort by" to the selection's, and in a split
     /// tab synchronized browsing and compare to it or to the folder's.
@@ -517,6 +572,22 @@ mod access_tests {
         // Sort by loses the O Open has; Compare keeps the M it shares with a button.
         assert_eq!(keys, [Some('O'), None, None, None, Some('n'), Some('m')]);
         assert_eq!(access_hit(&entries, None, 'o'), AccessHit::Run(C::Open));
+    }
+
+    /// A key belongs to the first row to have it: the menus built outside the file list's never
+    /// light two rows with one letter (#795).
+    #[test]
+    fn a_menu_gives_a_key_to_one_row_only() {
+        let keys = assign_access(&[
+            (Some("terminal"), "Open in Terminal"),
+            (None, "Loading…"),
+            (Some("terminal"), "Open in Terminal"),
+            (Some("props"), "Properties"),
+        ]);
+        assert_eq!(keys[0].map(|a| a.key), Some('T'));
+        assert_eq!(keys[1], None);
+        assert_eq!(keys[2], None, "the second T gives it up");
+        assert_eq!(keys[3].map(|a| a.key), Some('r'));
     }
 
     #[test]

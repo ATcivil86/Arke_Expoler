@@ -1776,6 +1776,76 @@ fn the_context_menu_rows_tell_their_keys(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
 }
 
+/// The access key each row of the open tab, sidebar or Home menu tells, as UI Automation's
+/// AccessKey; panics on a row that tells none.
+fn told_access_keys(t: &Value, labels: &[String]) -> Vec<String> {
+    labels
+        .iter()
+        .map(|row| {
+            let item = named_as(t, "MenuItem", row);
+            item["aria"]["access_key"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{row} tells no access key: {item}"))
+                .to_lowercase()
+        })
+        .collect()
+}
+
+/// The rows of the tab strip's menu tell their access keys, one letter to a row (#795).
+#[gpui::test]
+fn the_tab_menu_rows_tell_their_access_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    super::side_menus::open_tab_menu(cx, 0);
+    let labels = ws_menu(&ws, cx).expect("the tab's menu is open");
+    assert!(labels.len() > 3, "{labels:?}");
+    let keys = told_access_keys(&tree(cx), &labels);
+    let mut unique = keys.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), keys.len(), "{labels:?} tell {keys:?}");
+    let ix = labels
+        .iter()
+        .position(|l| *l == t!("sidebar.duplicate_tab"))
+        .expect("Duplicate tab is in it");
+    assert_eq!(keys[ix], t!("access.dup_tab").to_lowercase());
+    cx.simulate_keystrokes("escape");
+}
+
+/// Home's menus tell their access keys too, and the letter runs its row: the card's "Open in new
+/// tab" opens a tab, and a letter nothing has does nothing (#795).
+#[gpui::test]
+fn a_letter_runs_its_row_of_the_home_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    home_on_the_first_card(cx);
+    cx.simulate_keystrokes("shift-f10");
+    let labels = ws_menu(&ws, cx).expect("the card's menu is open");
+    let t = tree(cx);
+    let keys = told_access_keys(&t, &labels);
+    let mut unique = keys.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), keys.len(), "{labels:?} tell {keys:?}");
+    let props = named_as(&t, "MenuItem", &t!("menu.properties"));
+    assert_eq!(
+        props["aria"]["access_key"].as_str(),
+        Some(t!("access.props").to_uppercase().as_str()),
+        "{props}"
+    );
+
+    // A letter no row has: the menu stays.
+    let spare = ('a'..='z')
+        .find(|c| !keys.contains(&c.to_string()))
+        .expect("a spare letter");
+    cx.simulate_keystrokes(&spare.to_string());
+    assert!(ws_menu(&ws, cx).is_some(), "nothing has {spare}");
+
+    let tabs = ws.update(cx, |ws, _| ws.tab_views().count());
+    cx.simulate_keystrokes(&t!("access.open_tab").to_lowercase());
+    cx.run_until_parked();
+    assert_eq!(ws_menu(&ws, cx), None, "the key ran its row");
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), tabs + 1);
+}
+
 /// The window's status bar, where NVDA's "read status bar" (NVDA+End) looks: one along the
 /// window's bottom edge, from its left edge (left of the sidebar), with the active pane's status
 /// text; none while a page is shown (#795).
