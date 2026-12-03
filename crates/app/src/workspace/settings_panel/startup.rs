@@ -1,10 +1,10 @@
 //! Settings › Startup: the Start menu, starting with Windows, the tray, where Arke starts, and
 //! opening folders in place of File Explorer.
 
-use gpui::{AnyElement, Context, div, prelude::*};
+use gpui::{AnyElement, App, Context, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{card, choice, needs, regroup, switch};
+use super::rows::{card, choice, needs, regroup, sub_row, switch};
 use super::{Page, SettingsPanel, search};
 use crate::assets::Icon;
 use crate::settings::StartLocation;
@@ -14,7 +14,7 @@ use crate::theme;
     clippy::too_many_lines,
     reason = "the page's cards, in the order shown"
 )]
-pub(super) fn draw(p: &Page<'_>, _cx: &mut Context<SettingsPanel>) -> Vec<AnyElement> {
+pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElement> {
     let Page { s, ui, .. } = *p;
     let mut startup = vec![
         card(
@@ -71,17 +71,7 @@ pub(super) fn draw(p: &Page<'_>, _cx: &mut Context<SettingsPanel>) -> Vec<AnyEle
                 }
             }),
         ),
-        card(
-            Icon::Folder,
-            t!("settings.takeover"),
-            Some(t!("settings.takeover_desc")),
-            switch("takeover", s.open_folders_in_arke, |st| {
-                st.open_folders_in_arke = !st.open_folders_in_arke;
-                if st.open_folders_in_arke {
-                    st.keep_running = true;
-                }
-            }),
-        ),
+        takeover_card(s.open_folders_in_arke, cx),
         card(
             Icon::Explorer,
             t!("settings.win_e"),
@@ -138,4 +128,41 @@ pub(super) fn draw(p: &Page<'_>, _cx: &mut Context<SettingsPanel>) -> Vec<AnyEle
         );
     }
     regroup(startup, &[(None, &startup_order[..])])
+}
+
+/// "Open folders in Arke". While it is on but programs running as administrator still open File
+/// Explorer (the approval to register Arke for them was declined, or the setting was on before
+/// Arke asked), a line under it says so, with "Fix" to ask again (#451, #629).
+fn takeover_card(on: bool, cx: &App) -> AnyElement {
+    let row = card(
+        Icon::Folder,
+        t!("settings.takeover"),
+        Some(t!("settings.takeover_desc")),
+        switch("takeover", on, |st| {
+            st.open_folders_in_arke = !st.open_folders_in_arke;
+            if st.open_folders_in_arke {
+                st.keep_running = true;
+            }
+        }),
+    );
+    let status = crate::platform::takeover::admin_programs_status(cx);
+    if !status.shows_line(on) {
+        return row;
+    }
+    let fix = crate::components::Button::new(
+        "takeover-admin-fix",
+        t!("settings.takeover_admin_fix").to_string(),
+    )
+    .uac_shield()
+    .in_row()
+    .key_stop()
+    .disabled(status.busy)
+    .on_click(|_, _, cx| crate::platform::takeover::fix_admin_programs(cx))
+    .into_any_element();
+    div()
+        .flex()
+        .flex_col()
+        .child(row)
+        .child(sub_row(t!("settings.takeover_admin"), fix))
+        .into_any_element()
 }

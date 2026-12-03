@@ -4,6 +4,7 @@
 
 pub(crate) mod folder_com;
 pub(crate) mod folder_handler;
+pub(crate) mod machine_class;
 pub(crate) mod pipe;
 mod remote_clip;
 
@@ -456,9 +457,14 @@ pub(crate) fn clipboard_thread() -> virtual_drop::ComThread {
 
 /// The one-shot helper commands of arke.exe that only Windows has, run before anything else:
 /// `--pick-file`, a Browse button's file dialog in its own process (`picker.rs`), and
-/// `--com-check`, whether the shell reaches Arke's folder-open COM class (`folder_com.rs`). `None`
-/// for any other command line.
+/// `--com-check`, whether the shell reaches Arke's folder-open COM class (`folder_com.rs`), and
+/// `--register-elevated` / `--unregister-elevated`, the short elevated run that registers that
+/// class for programs running as administrator (`machine_class.rs`). `None` for any other command
+/// line.
 pub(crate) fn run_helper(args: &[String]) -> Option<std::process::ExitCode> {
+    if let Some(code) = machine_class::run_cli(args) {
+        return Some(code);
+    }
     match args.get(1).map(String::as_str) {
         Some(picker::PICK_ARG) => {
             picker::run();

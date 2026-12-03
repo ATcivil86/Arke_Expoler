@@ -291,6 +291,74 @@ fn an_outdated_search_service_offers_an_update(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("search-service").is_some(), "Remove stays");
 }
 
+/// Settings › Startup: while "Open folders in Arke" is on and programs running as administrator
+/// still open File Explorer, the setting's row says so with "Fix", which asks for approval again
+/// (#451, #629). Not while the setting is off, not once they reach Arke, and "Fix" can't be
+/// pressed while a prompt is up.
+#[gpui::test]
+fn admin_programs_line_offers_a_fix_while_the_setting_is_on(cx: &mut TestAppContext) {
+    use crate::platform::takeover::{
+        AdminProgramsJob, AdminProgramsStatus, set_admin_programs_for_test,
+    };
+    use crate::settings::SettingsStore;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1400.)));
+    let missing = AdminProgramsStatus {
+        missing: true,
+        busy: false,
+    };
+    let jobs = cx.update(|_, cx| set_admin_programs_for_test(missing, cx));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.startup"));
+    cx.run_until_parked();
+    assert!(!settings(cx).open_folders_in_arke, "off by default");
+    assert!(cx.debug_bounds("takeover-admin-fix").is_none(), "setting off");
+
+    let turn = |cx: &mut VisualTestContext, on: bool| {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx)
+                .update(cx, |s, cx| s.update(|st| st.open_folders_in_arke = on, cx));
+        });
+        cx.run_until_parked();
+    };
+    turn(cx, true);
+    let fix = cx
+        .debug_bounds("takeover-admin-fix")
+        .expect("the line and Fix show while the setting is on");
+    cx.simulate_click(fix.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(jobs.try_recv().ok(), Some(AdminProgramsJob::Register));
+
+    // While the prompt is up, Fix is shown but does nothing.
+    let busy_jobs = cx.update(|_, cx| {
+        set_admin_programs_for_test(
+            AdminProgramsStatus {
+                missing: true,
+                busy: true,
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let fix = cx
+        .debug_bounds("takeover-admin-fix")
+        .expect("still shown while busy");
+    cx.simulate_click(fix.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(busy_jobs.try_recv().is_err(), "disabled while busy");
+
+    let _ = cx.update(|_, cx| set_admin_programs_for_test(AdminProgramsStatus::default(), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("takeover-admin-fix").is_none(), "reached");
+
+    let _ = cx.update(|_, cx| set_admin_programs_for_test(missing, cx));
+    turn(cx, false);
+    assert!(cx.debug_bounds("takeover-admin-fix").is_none(), "off again");
+}
+
 /// Settings › About › Show settings file shows the file in Arke, selected, and leaves
 /// File Explorer alone (someone who opens folders in Arke expects Arke there too).
 #[gpui::test]

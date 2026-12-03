@@ -10,6 +10,7 @@ use std::sync::Arc;
 use arke_core::folder_handler::{self, BackupStore, FileBackup, Registry, VerbMode};
 use gpui::{App, Entity};
 
+use super::machine_class;
 use crate::settings::SettingsStore;
 
 /// Whether the shell reaches Arke's folder-open COM class (`folder_com::works`).
@@ -24,6 +25,9 @@ pub(crate) struct Handler {
     /// Decides whether the folder verbs call Arke over COM (#340); without it (an Arke that is not
     /// resident, which doesn't answer COM) the verbs keep the way they are registered.
     com_check: Option<ComCheck>,
+    /// Where the machine-wide class's jobs go when the setting changes (#451, #629); only the
+    /// resident Arke has them.
+    machine_jobs: Option<flume::Sender<machine_class::Job>>,
 }
 
 impl Handler {
@@ -54,12 +58,20 @@ impl Handler {
             backup,
             exe,
             com_check: None,
+            machine_jobs: None,
         }
     }
 
     /// Lets `check` decide whether the folder verbs use COM each time the handler is registered.
     pub(crate) fn with_com_check(mut self, check: ComCheck) -> Self {
         self.com_check = Some(check);
+        self
+    }
+
+    /// Sends the machine-wide class's jobs to `jobs` as the setting changes
+    /// (`machine_class::job_after`).
+    pub(crate) fn with_machine_jobs(mut self, jobs: flume::Sender<machine_class::Job>) -> Self {
+        self.machine_jobs = Some(jobs);
         self
     }
 
@@ -219,15 +231,24 @@ pub(crate) fn follow_setting(store: &Entity<SettingsStore>, handler: Handler, cx
     let (tx, rx) = flume::unbounded::<(bool, bool)>();
     let handler = Arc::new(handler);
     crate::platform::spawn_thread("folder-handler", move || {
-        let mut first = true;
+        // What the last sync made of the setting; `None` before the first, at startup.
+        let mut last: Option<bool> = None;
         while let Ok(mut wanted) = rx.recv() {
             while let Ok(newer) = rx.try_recv() {
                 wanted = newer;
             }
-            if std::mem::take(&mut first) && wanted.0 {
+            if last.is_none() && wanted.0 {
                 handler.repair_com_server();
             }
             handler.sync(wanted.0, wanted.1);
+            // The per-user registration first; then, on a thread of its own as it may wait for
+            // an approval prompt, the machine-wide class.
+            if let Some(job) = machine_class::job_after(last, wanted.0)
+                && let Some(jobs) = &handler.machine_jobs
+            {
+                let _ = jobs.send(job);
+            }
+            last = Some(wanted.0);
         }
     });
     let mut applied: Option<(bool, bool)> = None;
@@ -260,8 +281,14 @@ pub(crate) fn follow_registration(store: &Entity<SettingsStore>, resident: bool,
     let Some(handler) = Handler::real() else {
         return;
     };
+    // Only the resident Arke asks for approval to register the class machine-wide: one prompt
+    // for one change, whichever window it was made in.
     let handler = if resident {
-        handler.with_com_check(Arc::new(super::folder_com::works))
+        let machine = Arc::new(machine_class::SystemMachine::new(handler.exe.clone()));
+        let jobs = machine_class::start(machine, cx);
+        handler
+            .with_com_check(Arc::new(super::folder_com::works))
+            .with_machine_jobs(jobs)
     } else {
         handler
     };
@@ -310,6 +337,9 @@ pub(crate) fn restore_folder_handler() -> Result<(), RestoreError> {
     let Some(handler) = Handler::real() else {
         return Ok(());
     };
+    // What Arke registered machine-wide for this exe goes too (#451, #629): one approval prompt
+    // when there is something; declined, it stays, harmless on its own.
+    machine_class::remove_for_uninstall(&handler.exe);
     if handler.restore() {
         Ok(())
     } else {
@@ -723,6 +753,62 @@ mod tests {
             reg.text(DIR_CMD, "")
                 .is_some_and(|t| t.contains(r"E:\New\arke.exe"))
         });
+    }
+
+    /// The machine-wide class follows the setting after the per-user registration: startup with
+    /// it on only looks, turning it off asks to remove, turning it on asks to register (#451,
+    /// #629). Changing only Win+E asks nothing.
+    #[gpui::test]
+    fn the_machine_wide_class_follows_changes_made_while_running(cx: &mut TestAppContext) {
+        use machine_class::Job;
+        let reg = Arc::new(MemoryRegistry::default());
+        let backup = Arc::new(MemoryBackup::default());
+        let (jobs, received) = flume::unbounded::<Job>();
+        let store = cx.update(|cx| {
+            let store = SettingsStore::global(cx);
+            store.update(cx, |s, cx| {
+                s.update(|st| st.open_folders_in_arke = true, cx);
+                s.mark_loaded(cx);
+            });
+            follow_setting(
+                &store,
+                Handler::new(
+                    Arc::clone(&reg) as Arc<dyn Registry>,
+                    Arc::clone(&backup) as Arc<dyn BackupStore>,
+                    PathBuf::from(r"C:\Apps\Arke\arke.exe"),
+                )
+                .with_machine_jobs(jobs),
+                cx,
+            );
+            store
+        });
+        let next = |cx: &mut TestAppContext| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                cx.run_until_parked();
+                if let Ok(job) = received.try_recv() {
+                    return job;
+                }
+                assert!(Instant::now() < deadline, "timed out waiting for a job");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let set = |cx: &mut TestAppContext, change: fn(&mut crate::settings::Settings)| {
+            cx.update(|cx| store.update(cx, |s, cx| s.update(change, cx)));
+        };
+        assert_eq!(next(cx), Job::Check);
+        assert!(
+            reg.text(DIR_CMD, "").is_some(),
+            "the per-user registration comes first"
+        );
+        set(cx, |st| st.win_e_opens_arke = true);
+        set(cx, |st| st.open_folders_in_arke = false);
+        assert_eq!(next(cx), Job::Unregister, "Win+E alone asks nothing");
+        set(cx, |st| st.open_folders_in_arke = true);
+        assert_eq!(next(cx), Job::Register);
+        std::thread::sleep(Duration::from_millis(50));
+        cx.run_until_parked();
+        assert!(received.try_recv().is_err());
     }
 
     /// At startup the COM class is written again when it starts no Arke: an exe that is gone, or

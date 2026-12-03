@@ -25,6 +25,9 @@
 //!   arke -Embedding             (internal) COM starts Arke for the folder verbs, see
 //!                               `platform/windows/folder_com.rs`
 //!   arke --com-check            (internal) whether COM reaches that class
+//!   arke --register-elevated "<exe>" / --unregister-elevated "<exe>"
+//!                               (internal, run as administrator) that class for programs running
+//!                               as administrator, see `platform/windows/machine_class.rs`
 //!
 //! By default the first Arke stays in the background after its last window closes, so later
 //! launches only open a window without reinitializing the GPU. See `instance.rs`.

@@ -3516,6 +3516,22 @@ settings.takeover_desc:
   es: Registra Arke como controlador de carpetas de esta cuenta de Windows, de modo que «Mostrar en carpeta» en otras aplicaciones también abra Arke. Desactívelo para deshacerlo
   pt-BR: "Registra o Arke como manipulador de pastas desta conta do Windows, para que \"Mostrar na pasta\" em outros aplicativos também abra o Arke. Desative para desfazer"
   ja: この Windows アカウントのフォルダー ハンドラーとして Arke を登録し、他のアプリの「フォルダーを開く」でも Arke を開きます。オフにすると元に戻ります
+settings.takeover_admin:
+  en: "Programs run as administrator, like Task Manager, still open File Explorer"
+  zh-TW: "工作管理員等以系統管理員執行的程式還會用檔案總管開"
+  zh-CN: "任务管理器等以管理员身份运行的程序仍会用文件资源管理器打开"
+  de: "Als Administrator ausgeführte Programme wie der Task-Manager öffnen weiterhin den Datei-Explorer"
+  es: "Los programas que se ejecutan como administrador, como el Administrador de tareas, siguen abriendo el Explorador de archivos"
+  pt-BR: "Programas executados como administrador, como o Gerenciador de Tarefas, ainda abrem o Explorador de Arquivos"
+  ja: "タスク マネージャーなど管理者として実行されるプログラムでは、まだエクスプローラーが開きます"
+settings.takeover_admin_fix:
+  en: "Fix"
+  zh-TW: "修正"
+  zh-CN: "修复"
+  de: "Beheben"
+  es: "Corregir"
+  pt-BR: "Corrigir"
+  ja: "修正"
 settings.single_window:
   en: "Single window"
   zh-TW: "單一視窗"

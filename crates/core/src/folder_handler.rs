@@ -22,6 +22,8 @@
 //! every value back exactly as it was and deletes only the keys Arke created. All operations are
 //! idempotent and safe to repeat after a partial run.
 
+pub mod machine;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -67,6 +69,9 @@ pub enum Error {
     /// A key outside `HKCU\Software\Classes` was about to be touched.
     #[error("refusing to touch a key outside Software\\Classes: {0}")]
     Outside(String),
+    /// Not a path COM can start: not an absolute `.exe` path, or one with a quote in it.
+    #[error("not an exe path COM can start: {0}")]
+    NotAnExe(String),
 }
 
 /// A registry value as stored: its type and raw bytes.
