@@ -5,7 +5,15 @@
 //! (extension only); only `.exe`, `.lnk` and `.ico`, whose icon is their content, ask the system
 //! about the file, and types the theme doesn't know ask it about the type ([`wants_type_icon`]).
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::time::SystemTime;
+
+use parking_lot::Mutex;
+
 use crate::entry::{Entry, EntryKind};
+use crate::fs::Fs;
 
 /// Coarse file category for icons, thumbnails and the type column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -166,6 +174,54 @@ pub fn maybe_transport_stream(entry: &Entry) -> bool {
 pub fn is_transport_stream(head: &[u8]) -> bool {
     head.len() >= TS_SNIFF as usize
         && (0..3).all(|packet| head[packet * TS_PACKET] == TS_SYNC)
+}
+
+/// A `.ts` file as listed: path, modified time, size. A file saved again is looked at again.
+type TsKey = (PathBuf, Option<SystemTime>, u64);
+/// `.ts` files already looked at ([`sniffed_kind`]): whether each is a transport stream.
+static TS_SEEN: LazyLock<Mutex<HashMap<TsKey, bool>>> = LazyLock::new(Mutex::default);
+/// Forgotten past this many.
+const TS_SEEN_MAX: usize = 4096;
+
+fn ts_key(path: &Path, entry: &Entry) -> TsKey {
+    (path.to_path_buf(), entry.modified, entry.size)
+}
+
+/// The file's kind, reading the first bytes of a `.ts` file to tell a recording (D703); other
+/// files by extension, as [`file_kind`]. Remembered for [`known_kind`]. Background threads only.
+pub fn sniffed_kind(fs: &dyn Fs, path: &Path, entry: &Entry) -> FileKind {
+    if !maybe_transport_stream(entry) {
+        return file_kind(entry);
+    }
+    let key = ts_key(path, entry);
+    let seen = TS_SEEN.lock().get(&key).copied();
+    let stream = seen.unwrap_or_else(|| {
+        let stream = fs
+            .read_head(path, TS_SNIFF)
+            .is_ok_and(|head| is_transport_stream(&head));
+        let mut seen = TS_SEEN.lock();
+        if seen.len() >= TS_SEEN_MAX {
+            seen.clear();
+        }
+        seen.insert(key, stream);
+        stream
+    });
+    if stream {
+        FileKind::Video
+    } else {
+        file_kind(entry)
+    }
+}
+
+/// The file's kind as far as it is known without reading it: a `.ts` file is a video once
+/// [`sniffed_kind`] found it to be one (its thumbnail or preview was loaded), else code. Safe on
+/// the UI thread.
+pub fn known_kind(path: &Path, entry: &Entry) -> FileKind {
+    if maybe_transport_stream(entry) && TS_SEEN.lock().get(&ts_key(path, entry)) == Some(&true) {
+        FileKind::Video
+    } else {
+        file_kind(entry)
+    }
 }
 
 /// Audio files get the cover art they hold as their thumbnail, from Windows like a video's frame

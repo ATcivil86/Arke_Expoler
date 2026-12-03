@@ -2,10 +2,10 @@
 default: patch
 ---
 
-`.ts` video recordings (MPEG transport streams) show a frame as their thumbnail in the icons views, like other videos; TypeScript files with the same extension keep their code icon
+`.ts` video recordings (MPEG transport streams) are treated as videos: a frame as their thumbnail, in the preview pane and in Properties, and they play in Quick Look. TypeScript files with the same extension still show as code
 
 <!-- zh-TW -->
-`.ts` 影片錄影檔（MPEG-TS）在圖示檢視會像其他影片一樣顯示畫面縮圖；同副檔名的 TypeScript 程式碼仍顯示程式碼圖示
+`.ts` 影片錄影檔（MPEG-TS）會當成影片處理：縮圖、預覽窗格和內容視窗會顯示畫面，Quick Look 也能播放；同副檔名的 TypeScript 程式碼仍照程式碼顯示
 
 <!-- zh-CN -->
-`.ts` 视频录像文件（MPEG-TS）在图标视图会像其他视频一样显示画面缩略图；同扩展名的 TypeScript 代码仍显示代码图标
+`.ts` 视频录像文件（MPEG-TS）会当成视频处理：缩略图、预览窗格和属性窗口会显示画面，Quick Look 也能播放；同扩展名的 TypeScript 代码仍按代码显示

@@ -123,7 +123,11 @@ fn hero_of(services: &Services, row: &Row) -> (Option<Arc<RenderImage>>, bool, O
             }),
         );
     }
-    if can_video_thumbnail(entry)
+    // A `.ts` file shows a frame if it is a recording (D703).
+    if (can_video_thumbnail(entry)
+        || (arke_core::filetype::maybe_transport_stream(entry)
+            && arke_core::filetype::sniffed_kind(services.fs.as_ref(), &row.path, entry)
+                == arke_core::filetype::FileKind::Video))
         && let Ok(Some(frame)) = services.shell.video_thumbnail(&row.path, HERO_DECODE)
     {
         let image = crate::media::to_render_image(frame);

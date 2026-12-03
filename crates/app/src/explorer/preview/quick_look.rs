@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use arke_core::Entry;
-use arke_core::filetype::{FileKind, file_kind};
+use arke_core::filetype::{FileKind, file_kind, known_kind};
 use arke_core::format::{format_size, type_label};
 use arke_core::text::TextEncoding;
 use gpui::{
@@ -402,7 +402,7 @@ impl PreviewPane {
             .gap(theme::s_12())
             .pl(theme::s_16())
             .pr(theme::s_8())
-            .child(kind_icon(file_kind(&preview.entry), theme::icon_lg()))
+            .child(kind_icon(known_kind(&preview.path, &preview.entry), theme::icon_lg()))
             .child(
                 div()
                     .flex_1()
@@ -508,7 +508,7 @@ impl PreviewPane {
                     }
                 }
                 match body {
-                    PreviewBody::Image { width, height, .. } if shows_pixel_size(entry) => {
+                    PreviewBody::Image { width, height, .. } if shows_pixel_size(&preview.path, entry) => {
                         parts.push(format!("{width} × {height}"));
                     }
                     PreviewBody::Pdf(view) => {
@@ -713,7 +713,7 @@ impl PreviewPane {
             )
             .into_any_element()
         };
-        let kind = file_kind(&preview.entry);
+        let kind = known_kind(&preview.path, &preview.entry);
         let zoom = self.doc_zoom();
         let (width, height, image) = match &preview.body {
             PreviewBody::Image {
@@ -819,11 +819,11 @@ impl PreviewPane {
             PreviewBody::Slides(view) => return self.slides_look(view, cx),
             // Pictures, video frames, PDFs and slides wait on the stage with the same pulsing
             // frame as the side pane: bars would flash where the picture lands.
-            PreviewBody::Loading(since) if media_loading(&preview.entry) => {
+            PreviewBody::Loading(since) if media_loading(&preview.path, &preview.entry) => {
                 return div()
                     .size_full()
                     .p(theme::s_8())
-                    .child(media_placeholder(*since, &preview.entry))
+                    .child(media_placeholder(*since, &preview.path, &preview.entry))
                     .into_any_element();
             }
             PreviewBody::Loading(_) | PreviewBody::Folder { .. } | PreviewBody::Archive(_) => {
@@ -990,7 +990,7 @@ pub(super) fn look_backdrop(preview: &Preview) -> gpui::Rgba {
         | PreviewBody::Slides(_)
         | PreviewBody::Markdown(_)
         | PreviewBody::Document(_) => theme::stage(),
-        PreviewBody::Loading(_) if media_loading(&preview.entry) => theme::stage(),
+        PreviewBody::Loading(_) if media_loading(&preview.path, &preview.entry) => theme::stage(),
         PreviewBody::Text { .. } => theme::surface(),
         _ => theme::overlay(),
     }
@@ -1005,8 +1005,8 @@ pub(super) fn on_stage(entry: &Entry) -> bool {
 
 /// Media that waits behind a picture-shaped placeholder: what lands on the stage as a picture
 /// (images, PDF pages, slides) and a video, which lands as its frame.
-pub(super) fn media_loading(entry: &Entry) -> bool {
-    on_stage(entry) || file_kind(entry) == FileKind::Video
+pub(super) fn media_loading(path: &std::path::Path, entry: &Entry) -> bool {
+    on_stage(entry) || known_kind(path, entry) == FileKind::Video
 }
 
 /// A pill floating at the bottom of Quick Look's stage (page control, zoom). It occludes, so

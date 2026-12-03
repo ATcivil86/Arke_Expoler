@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use arke_core::archive::{ArchiveListing, archive_kind};
-use arke_core::filetype::{FileKind, file_kind};
+use arke_core::filetype::{FileKind, file_kind, known_kind, sniffed_kind};
 use arke_core::format::format_size;
 use arke_core::text::decode_text;
 use arke_core::{Entry, Fs};
@@ -397,8 +397,8 @@ pub(super) fn picture_data(picture: arke_core::thumbs::Thumbnail) -> PreviewData
 /// Whether an image preview's size is the file's own, to show as its dimensions: not for the
 /// picture that stands for a video, an audio file or a design file, nor for a drawing (SVG), which
 /// has no pixel size of its own.
-pub(super) fn shows_pixel_size(entry: &Entry) -> bool {
-    !matches!(file_kind(entry), FileKind::Video | FileKind::Audio)
+pub(super) fn shows_pixel_size(path: &Path, entry: &Entry) -> bool {
+    !matches!(known_kind(path, entry), FileKind::Video | FileKind::Audio)
         && entry.extension() != "svg"
         && arke_core::filetype::design_file(entry.extension()).is_none()
 }
@@ -422,7 +422,8 @@ pub(super) fn media_details_of(
     path: &Path,
     entry: &Entry,
 ) -> Option<arke_core::media_info::MediaDetails> {
-    if !matches!(file_kind(entry), FileKind::Video | FileKind::Audio)
+    // After [`load`] on the same thread, so a `.ts` recording is known.
+    if !matches!(known_kind(path, entry), FileKind::Video | FileKind::Audio)
         || entry.is_cloud_placeholder()
         || entry.size == 0
         || arke_core::remote::is_remote(path)
@@ -446,7 +447,6 @@ pub(super) fn media_details_of(
 }
 
 /// Read and decode on a background thread.
-#[expect(clippy::too_many_lines, reason = "each kind of preview, in order")]
 pub(super) fn load(
     fs: &dyn Fs,
     shell: &dyn Shell,
@@ -457,7 +457,8 @@ pub(super) fn load(
     pdf_target: (u32, u32),
     svg: &gpui::SvgRenderer,
 ) -> PreviewData {
-    let kind = file_kind(entry);
+    // A `.ts` recording is a video (D703), told by its first bytes.
+    let kind = sniffed_kind(fs, path, entry);
     let size = entry.size;
     if entry.is_dir_like() {
         return load_folder(fs, path, show_hidden, sort);
@@ -527,10 +528,7 @@ pub(super) fn load(
         // A frame, or an audio file's cover art, as in the icons view (made by Windows in the
         // thumbnail host). The picture's size is not the file's, so no dimensions are shown for
         // it ([`shows_pixel_size`]).
-        FileKind::Video | FileKind::Audio
-            if arke_core::filetype::can_video_thumbnail(entry)
-                || arke_core::filetype::can_audio_thumbnail(entry) =>
-        {
+        FileKind::Video | FileKind::Audio if size > 0 && !entry.is_cloud_placeholder() => {
             shell
                 .video_thumbnail(path, IMAGE_SIDE)
                 .ok()

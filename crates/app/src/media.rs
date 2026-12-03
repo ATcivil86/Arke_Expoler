@@ -28,8 +28,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use arke_core::Entry;
 use arke_core::filetype::{
-    MAX_THUMBNAIL_SOURCE, TS_SNIFF, can_audio_thumbnail, can_design_thumbnail, can_pdf_thumbnail,
-    can_thumbnail, can_video_thumbnail, design_file, is_transport_stream, maybe_transport_stream,
+    FileKind, MAX_THUMBNAIL_SOURCE, can_audio_thumbnail, can_design_thumbnail, can_pdf_thumbnail,
+    can_thumbnail, can_video_thumbnail, design_file, maybe_transport_stream, sniffed_kind,
     wants_system_icon, wants_type_icon,
 };
 use arke_core::loader::Loader;
@@ -686,9 +686,7 @@ impl MediaStore {
                 let thumb = if failed.lock().contains(&thumb_key) {
                     None
                 } else if is_ts_path(&key.path)
-                    && !fs
-                        .read_head(&key.path, TS_SNIFF)
-                        .is_ok_and(|head| is_transport_stream(&head))
+                    && !is_ts_stream(fs.as_ref(), &key.path, key.modified, key.size)
                 {
                     // TypeScript, not a recording: Windows isn't asked.
                     failed.lock().insert(thumb_key);
@@ -1050,6 +1048,14 @@ impl MediaStore {
 /// Whether `path` ends in `.ts` (any case): a video only if its content says so.
 fn is_ts_path(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ts"))
+}
+
+/// Whether the `.ts` file at `path` (as listed: `modified`, `size`) is a recording, read and
+/// remembered by [`sniffed_kind`] so the preview and Quick Look know it too. Background thread.
+fn is_ts_stream(fs: &dyn arke_core::Fs, path: &Path, modified: Option<SystemTime>, size: u64) -> bool {
+    let name = path.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
+    let entry = Entry::new(name, arke_core::EntryKind::File, size, modified, 0);
+    sniffed_kind(fs, path, &entry) == FileKind::Video
 }
 
 fn image_bytes(image: &RenderImage) -> usize {

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use arke_core::filetype::{FileKind, file_kind};
+use arke_core::filetype::{FileKind, file_kind, maybe_transport_stream};
 use arke_core::format::format_size;
 use arke_core::path::NameError;
 use arke_core::{Entry, NavKind};
@@ -555,8 +555,10 @@ impl Explorer {
         shares: bool,
         tile: theme::Tile,
     ) -> Option<AnyElement> {
+        // A `.ts` file has a frame only if it is a recording (D703).
+        let video = file_kind(entry) == FileKind::Video || maybe_transport_stream(entry);
         image
-            .filter(|_| !shares && file_kind(entry) == FileKind::Video)
+            .filter(|_| !shares && video)
             .and_then(|frame| video_badge(frame, tile.image, tile.icon, self.measured.ui_scale))
     }
 

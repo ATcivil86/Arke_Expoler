@@ -204,6 +204,49 @@ fn switching_items_closes_the_video(cx: &mut TestAppContext) {
     assert!(commands_of(&shell, 3).is_empty(), "no third session");
 }
 
+/// A `.ts` file is TypeScript or a recording (MPEG transport stream, D703): Quick Look shows the
+/// source as text and plays the recording, told apart by their first bytes.
+#[gpui::test]
+fn a_ts_recording_plays_and_typescript_reads(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let mut stream = vec![0xff; 4 * 188];
+    for packet in 0..4 {
+        stream[packet * 188] = 0x47;
+    }
+    let source = "export const answer = 42;\n".repeat(40).into_bytes();
+    fs.insert_dir(
+        r"C:\clips",
+        vec![
+            file("app.ts", source.len() as u64),
+            file("tv.ts", stream.len() as u64),
+        ],
+    );
+    fs.set_content(r"C:\clips\app.ts", source);
+    fs.set_content(r"C:\clips\tv.ts", stream);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\clips");
+    wait_until(cx, &view, "load", loaded(r"C:\clips"));
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+
+    cx.simulate_keystrokes("down space");
+    wait_until_app(cx, &view, "the source shows as text", |v, cx| {
+        v.preview.read(cx).shown().is_some_and(|p| {
+            p.entry.name.as_ref() == "app.ts" && matches!(p.body, PreviewBody::Text { .. })
+        })
+    });
+    assert_eq!(shown(&view, cx), None, "TypeScript plays nothing");
+
+    cx.simulate_keystrokes("down");
+    playing(cx, &view, &shell, 1);
+    assert!(
+        shell
+            .video_thumbs
+            .lock()
+            .contains(&PathBuf::from(r"C:\clips\tv.ts")),
+        "its frame is the poster"
+    );
+}
+
 fn fullscreen(cx: &mut VisualTestContext) -> bool {
     cx.update(|window, _| window.is_fullscreen())
 }

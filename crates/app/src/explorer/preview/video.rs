@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use arke_core::Entry;
-use arke_core::filetype::{FileKind, file_kind};
+use arke_core::filetype::{FileKind, known_kind};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, DispatchPhase, Div, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Stateful, WeakEntity, Window, canvas, div,
@@ -177,7 +177,8 @@ impl Default for Sound {
 /// Whether Quick Look plays this item: a local video with content (an online-only file isn't
 /// downloaded by looking at it, and servers' files aren't Windows').
 fn plays(path: &Path, entry: &Entry) -> bool {
-    file_kind(entry) == FileKind::Video
+    // A `.ts` recording once its preview has read it (D703).
+    known_kind(path, entry) == FileKind::Video
         && !entry.is_dir_like()
         && !entry.is_cloud_placeholder()
         && entry.size > 0
