@@ -202,6 +202,26 @@ fn live_filter_small_and_large_directories(cx: &mut TestAppContext) {
     );
 }
 
+/// The folder's filter ignores case: "Heronite" finds `heronite#2.0.0#abc.zip` (a Scoop cache).
+#[gpui::test]
+fn live_filter_ignores_case(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\f",
+        vec![file("heronite#2.0.0#abc.zip", 1), file("other.zip", 1)],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, shell, r"C:\f");
+    wait_until(cx, &view, "load", loaded(r"C:\f"));
+
+    cx.dispatch_action(FocusFilter);
+    cx.simulate_input("Heronite");
+    assert_eq!(
+        view.update(cx, |v, _| view_names(v)),
+        ["heronite#2.0.0#abc.zip"]
+    );
+}
+
 #[gpui::test]
 fn search_subfolders_and_open_location(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
