@@ -1545,7 +1545,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     (
         "app/workspace/settings_panel.rs dropdown_cursor_for_test",
-        MOVE_LATER,
+        DRAWN,
     ),
     (
         "app/workspace/settings_panel.rs dropdown_drawn_for_test",
@@ -1562,7 +1562,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     (
         "app/workspace/settings_panel/search.rs search_target_for_test",
-        MOVE_LATER,
+        DRAWN,
     ),
     ("app/workspace/sidebar/menu.rs menu_row_for_test", INSIDE),
     ("app/workspace/sidebar/tiles.rs tile_lift_for_test", MOTION),
