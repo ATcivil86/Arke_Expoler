@@ -29,9 +29,15 @@ fn ask_purge(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
     );
 }
 
-/// The button the keyboard is on.
-fn on(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Option<&'static str> {
-    cx.update(|window, cx| view.read(cx).confirm_focus_for_test(window))
+/// The button the keyboard is on, as a screen reader finds it.
+fn on(_view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Option<&'static str> {
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    let focused = screen.focused()?;
+    let element = focused.json()["element_id"].as_str().unwrap_or_default();
+    ["confirm-ok", "confirm-cancel"]
+        .into_iter()
+        .find(|id| element.contains(&format!("\"{id}\"")))
 }
 
 /// Space down and up.

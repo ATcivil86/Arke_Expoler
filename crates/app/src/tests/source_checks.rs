@@ -299,7 +299,6 @@ const STAYS_LOCAL: &[&str] = &[
     "explorer/op_view.rs clear_button",
     "explorer/op_view.rs cancel_button",
     "explorer/op_view.rs retry_button",
-    "explorer/op_view.rs elevate_button",
     "explorer/op_view.rs undo_button",
     "explorer/op_view.rs redo_button",
     "explorer/op_view.rs pause_button",
@@ -1386,6 +1385,7 @@ const MOVE_LATER_AT_MOST: usize = 62;
 /// Every `*_for_test` function outside test files, keyed `crate/path name`, with why the test
 /// can't use the window instead.
 const TEST_HOOKS: &[(&str, &str)] = &[
+    ("app/explorer/elevate.rs run_elevated_for_test", INSIDE),
     ("app/archive_password.rs appears_for_test", MOVE_LATER),
     (
         "app/explorer/columns.rs current_name_tips_for_test",

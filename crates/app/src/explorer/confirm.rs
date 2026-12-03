@@ -610,19 +610,6 @@ impl Explorer {
             .is_some_and(|c| c.space_down.is_some())
     }
 
-    /// The button of the open confirmation that has the keyboard, by its element id (tests).
-    #[cfg(test)]
-    pub(crate) fn confirm_focus_for_test(&self, window: &Window) -> Option<&'static str> {
-        let confirm = self.confirm_dialog.open.as_ref()?;
-        if confirm.ok_focus.is_focused(window) {
-            Some("confirm-ok")
-        } else if confirm.cancel_focus.is_focused(window) {
-            Some("confirm-cancel")
-        } else {
-            None
-        }
-    }
-
     /// The release of a Space that went down in the dialog presses the button it went down on,
     /// if the keyboard is still there. A release alone presses nothing.
     fn confirm_key_up(
