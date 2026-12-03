@@ -373,6 +373,18 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   log says how long it took (`GPU memory released`). Test:
   `releasing_idle_memory_keeps_the_device`. Worth offering upstream. (#658)
 
+## accesskit_windows 0.34.0
+
+AccessKit's Windows adapter (MIT OR Apache-2.0), which gpui-pre-windows uses, unchanged except
+for (its `CHANGELOG.md` is left out):
+
+- `src/node.rs` `NodeWrapper::accelerator_key` and `access_key`, in the `properties!` list: a
+  node's `keyboard_shortcut` and `access_key` are given to UI Automation as `AcceleratorKey` and
+  `AccessKey`. The adapter left both out, so a menu item's key ("Alt+Enter") and access key
+  ("R") never reached a screen reader, which reads them (or not) as it does for Windows' own
+  menus. Worth offering upstream. Not kept by `cargo xtask gpui-patches`: compare the copy with
+  the crates.io package of the same version by hand. (#795)
+
 ## gpui-pre 0.3.14
 
 Zed's GPUI (Apache-2.0), unchanged except for:
@@ -456,6 +468,10 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   wins over `aria_active_descendant` and shows in the debug tree as the active descendant. Quick
   Look keeps the keys in the file list (the arrows move its cursor and the card follows), so a
   screen reader kept reading the list item under it and never the preview. (#795)
+- `src/elements/div.rs` `StatefulInteractiveElement::aria_access_key` (`AriaProperties::access_key`,
+  written in `write_a11y_info`): an element's access key, as `aria_keyshortcuts` gives its
+  keyboard shortcut. A menu item's underlined letter reaches UI Automation's `AccessKey` (with the
+  copy of accesskit_windows below). (#795)
 - `src/platform.rs` `PlatformTextSystem::set_locale` (default: unsupported, returns `false`) and
   `src/text_system.rs` `TextSystem::set_locale`: the app sets the locale text is laid out in, which
   picks locale-specific glyphs and fallback fonts (Han characters in Traditional or Simplified

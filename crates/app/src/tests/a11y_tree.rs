@@ -1744,6 +1744,23 @@ fn quick_look_is_read_while_it_is_open(cx: &mut TestAppContext) {
     assert!(back.1.starts_with(&next.1), "{back:?} after {next:?}");
 }
 
+/// The rows of the file list's menu tell their key and their access key, as a Windows menu's
+/// rows do (UI Automation's AcceleratorKey and AccessKey, #795).
+#[gpui::test]
+fn the_context_menu_rows_tell_their_keys(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    cx.simulate_keystrokes("down shift-f10");
+    let t = tree(cx);
+    let props = named_as(&t, "MenuItem", &t!("menu.properties"));
+    assert_eq!(props["aria"]["keyboard_shortcut"], "Alt+Enter", "{props}");
+    assert_eq!(
+        props["aria"]["access_key"].as_str(),
+        Some(t!("access.props").to_uppercase().as_str()),
+        "{props}"
+    );
+    cx.simulate_keystrokes("escape");
+}
+
 /// Signing in to a share: the dialog has the keyboard from the start, on the user name, and a
 /// screen reader is in it (#795).
 #[gpui::test]

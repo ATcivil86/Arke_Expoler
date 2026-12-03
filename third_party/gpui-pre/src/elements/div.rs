@@ -1413,6 +1413,15 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Arke: the access key that activates this element while its menu (or dialog) is open,
+    /// such as the underlined letter of a menu item (maps to AccessKit's `access_key`, UI
+    /// Automation's `AccessKey`). Like [`Self::aria_keyshortcuts`], it only tells assistive
+    /// technology; it doesn't bind the key.
+    fn aria_access_key(mut self, key: impl Into<SharedString>) -> Self {
+        self.interactivity().aria.access_key = Some(key.into());
+        self
+    }
+
     /// Report this element as the focused node in the accessibility tree,
     /// overriding the element that holds real keyboard focus — but only while
     /// one of its ancestors actually holds focus.
@@ -2239,6 +2248,8 @@ pub(crate) struct AriaProperties {
     pub(crate) label: Option<SharedString>,
     pub(crate) description: Option<SharedString>,
     pub(crate) keyshortcuts: Option<SharedString>,
+    /// Arke: see [`StatefulInteractiveElement::aria_access_key`].
+    pub(crate) access_key: Option<SharedString>,
     pub(crate) selected: Option<bool>,
     pub(crate) expanded: Option<bool>,
     pub(crate) toggled: Option<accesskit::Toggled>,
@@ -3770,6 +3781,9 @@ impl Interactivity {
         }
         if let Some(keyshortcuts) = &self.aria.keyshortcuts {
             node.set_keyboard_shortcut(keyshortcuts.to_string());
+        }
+        if let Some(access_key) = &self.aria.access_key {
+            node.set_access_key(access_key.to_string());
         }
         if let Some(selected) = self.aria.selected {
             node.set_selected(selected);
