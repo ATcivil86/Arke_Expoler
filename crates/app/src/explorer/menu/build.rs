@@ -882,9 +882,11 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         use MenuCommand as C;
+        // Into the folder the items are in already, the policy offers a copy or shortcuts (#667).
         if drop.virtual_files.is_none()
             && let Some(dest) = &drop.dest
             && !crate::explorer::dnd::useful_drop(&drop.sources, dest)
+            && !crate::explorer::dnd::already_in(&drop.sources, dest)
         {
             return;
         }
