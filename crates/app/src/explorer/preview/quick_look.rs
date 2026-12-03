@@ -65,9 +65,19 @@ impl PreviewPane {
             );
         }
         let size = look_card(viewport);
+        // What the title bar says (type, size, pages...), read after the name.
+        let meta = crate::a11y::active().then(|| self.look_meta(preview));
         let card = div()
             .id("quick-look")
             .a11y_lazy(gpui::Role::Dialog, || preview.entry.name.to_string())
+            .when_some(meta, gpui::StatefulInteractiveElement::aria_description)
+            // The keys stay with the list (the arrows move its cursor and the card follows), but
+            // a screen reader reads the card while it is open, and the item under the cursor
+            // again once it closes (#795).
+            .when(
+                leaving.is_none(),
+                gpui::StatefulInteractiveElement::a11y_focus_override,
+            )
             .w(size.width)
             .h(size.height)
             .flex()

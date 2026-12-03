@@ -449,6 +449,13 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   items above it rather than reading its level, read every folder as "level 1". Each row now goes
   under its parent folder's row (`crates/ui/src/a11y.rs` `a11y_tree_row`), with no change to
   layout. (#322)
+- `src/elements/div.rs` `StatefulInteractiveElement::a11y_focus_override` (applied in the
+  accessibility block of `Interactivity::prepaint`) and `src/window/a11y.rs`
+  `A11y::set_focus_override` (used in `A11yNodeBuilder::finalize`): an element can be reported
+  as the focused node wherever the keyboard focus is, while something in the window has it. It
+  wins over `aria_active_descendant` and shows in the debug tree as the active descendant. Quick
+  Look keeps the keys in the file list (the arrows move its cursor and the card follows), so a
+  screen reader kept reading the list item under it and never the preview. (#795)
 - `src/platform.rs` `PlatformTextSystem::set_locale` (default: unsupported, returns `false`) and
   `src/text_system.rs` `TextSystem::set_locale`: the app sets the locale text is laid out in, which
   picks locale-specific glyphs and fallback fonts (Han characters in Traditional or Simplified

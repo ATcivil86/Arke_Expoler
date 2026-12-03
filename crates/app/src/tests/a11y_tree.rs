@@ -1709,3 +1709,64 @@ fn a_clicked_tab_menu_gives_the_keys_back(cx: &mut TestAppContext) {
     assert_eq!(ws_menu(&ws, cx), None);
     assert_eq!(focused(&tree(cx)), file, "back on the file");
 }
+
+/// Quick look is read as what is focused while it is open, with its details (type, size) as the
+/// description; the arrows still move the list and the card follows, and once it closes the file
+/// under the cursor is read again (#795).
+#[gpui::test]
+fn quick_look_is_read_while_it_is_open(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    cx.simulate_keystrokes("down");
+    let file = focused(&tree(cx));
+    assert_eq!(file.0, "ListBoxOption", "{file:?}");
+
+    cx.simulate_keystrokes("space");
+    let t = tree(cx);
+    let look = focused(&t);
+    assert_eq!(look.0, "Dialog", "{look:?}");
+    assert!(!look.1.is_empty() && file.1.starts_with(&look.1), "{look:?} for {file:?}");
+    let card = named_as(&t, "Dialog", &look.1);
+    assert!(
+        card["aria"]["description"]
+            .as_str()
+            .is_some_and(|d| !d.is_empty()),
+        "its details: {card}"
+    );
+
+    cx.simulate_keystrokes("down");
+    let next = focused(&tree(cx));
+    assert_eq!(next.0, "Dialog", "{next:?}");
+    assert_ne!(next.1, look.1, "the next file");
+
+    cx.simulate_keystrokes("escape");
+    let back = focused(&tree(cx));
+    assert_eq!(back.0, "ListBoxOption", "{back:?}");
+    assert!(back.1.starts_with(&next.1), "{back:?} after {next:?}");
+}
+
+/// Signing in to a share: the dialog has the keyboard from the start, on the user name, and a
+/// screen reader is in it (#795).
+#[gpui::test]
+fn the_sign_in_dialog_has_the_keyboard(cx: &mut TestAppContext) {
+    use crate::net_dialog::NetDialogKind;
+    let (ws, cx) = window(cx);
+    cx.simulate_keystrokes("down");
+    assert_eq!(focused(&tree(cx)).0, "ListBoxOption");
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_net_dialog(
+                NetDialogKind::Login {
+                    share: PathBuf::from(r"\\server\share"),
+                },
+                None,
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    let t = tree(cx);
+    let on = focused(&t);
+    assert_eq!(on.0, "TextInput", "{on:?}");
+    assert!(!on.1.is_empty(), "{on:?}");
+}

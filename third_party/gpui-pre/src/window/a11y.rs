@@ -255,6 +255,13 @@ impl A11y {
         }
     }
 
+    /// Arke: see `StatefulInteractiveElement::a11y_focus_override`.
+    pub(crate) fn set_focus_override(&mut self, node_id: NodeId) {
+        if self.nodes.has_node(node_id) {
+            self.nodes.focus_override = Some(node_id);
+        }
+    }
+
     pub(crate) fn set_active_descendant(&mut self, node_id: NodeId) {
         // The active descendant must be a descendant of the focused container,
         // not the focused node itself.
@@ -383,6 +390,9 @@ pub(crate) struct A11yNodeBuilder {
     /// pattern, which allows a focused container to act as if a descendant is
     /// focused.
     active_descendant: Option<NodeId>,
+    /// Arke: a node reported as focused wherever the focus is, while something has it (see
+    /// `StatefulInteractiveElement::a11y_focus_override`). Wins over `active_descendant`.
+    focus_override: Option<NodeId>,
     /// Arke: nodes named this frame (see `StatefulInteractiveElement::a11y_key`).
     named: FxHashMap<SharedString, NodeId>,
     /// Arke: nodes put under another node (see `StatefulInteractiveElement::a11y_parent`), as
@@ -401,6 +411,7 @@ impl A11yNodeBuilder {
             seen_ids: FxHashSet::default(),
             focus: None,
             active_descendant: None,
+            focus_override: None,
             named: FxHashMap::default(),
             moves: Vec::new(),
             #[cfg(debug_assertions)]
@@ -564,6 +575,7 @@ impl A11yNodeBuilder {
         self.nodes_stack.push(root_node);
         self.focus = None;
         self.active_descendant = None;
+        self.focus_override = None;
     }
 
     /// Returns whether a node with the given ID has been pushed in this frame.
@@ -638,6 +650,15 @@ impl A11yNodeBuilder {
             }
         }
         self.apply_moves();
+
+        // Arke: an overlay read as focused instead (`a11y_focus_override`), reported like an
+        // active descendant so the debug tree shows it too. Only while something has the focus:
+        // with none, the window has no keyboard and nothing is read as focused.
+        if let Some(id) = self.focus_override.take()
+            && self.focus.is_some()
+        {
+            self.active_descendant = Some(id);
+        }
 
         let focus = match self.active_descendant {
             Some(id) if self.has_node(id) => id,
@@ -1014,5 +1035,65 @@ mod tests {
         assert_eq!(children(list), vec![top]);
         assert_eq!(children(top), vec![mid]);
         assert_eq!(children(mid), vec![low]);
+    }
+
+    // Arke: an overlay that asks to be read as focused wins over the real focus and over an
+    // active descendant, while something in the window has the keyboard.
+    #[test]
+    fn focus_override_wins_while_something_is_focused() {
+        let mut a11y = new_a11y();
+        let (list, item, overlay) = (NodeId(1), NodeId(2), NodeId(3));
+
+        assert!(a11y.nodes.push(list, test_node()));
+        a11y.set_focusable(list, FocusId::default());
+        a11y.set_focus(list);
+        assert!(a11y.nodes.push(item, test_node()));
+        a11y.set_active_descendant(item);
+        a11y.nodes.pop(); // item
+        a11y.nodes.pop(); // list
+
+        assert!(a11y.nodes.push(overlay, test_node()));
+        a11y.set_focus_override(overlay);
+        a11y.nodes.pop(); // overlay
+
+        let update = a11y.end_frame(Default::default());
+        assert_eq!(update.focus, overlay);
+    }
+
+    // Arke: with nothing focused the override is ignored, like an active descendant.
+    #[test]
+    fn focus_override_ignored_when_nothing_is_focused() {
+        let mut a11y = new_a11y();
+        let overlay = NodeId(1);
+
+        assert!(a11y.nodes.push(overlay, test_node()));
+        a11y.set_focus_override(overlay);
+        a11y.nodes.pop(); // overlay
+
+        let update = a11y.end_frame(Default::default());
+        assert_eq!(update.focus, ROOT_NODE_ID);
+    }
+
+    // Arke: the override lasts one frame.
+    #[test]
+    fn focus_override_lasts_one_frame() {
+        let mut a11y = new_a11y();
+        let (list, overlay) = (NodeId(1), NodeId(2));
+
+        assert!(a11y.nodes.push(list, test_node()));
+        a11y.set_focusable(list, FocusId::default());
+        a11y.set_focus(list);
+        a11y.nodes.pop(); // list
+        assert!(a11y.nodes.push(overlay, test_node()));
+        a11y.set_focus_override(overlay);
+        a11y.nodes.pop(); // overlay
+        assert_eq!(a11y.end_frame(Default::default()).focus, overlay);
+
+        a11y.begin_frame();
+        assert!(a11y.nodes.push(list, test_node()));
+        a11y.set_focusable(list, FocusId::default());
+        a11y.set_focus(list);
+        a11y.nodes.pop(); // list
+        assert_eq!(a11y.end_frame(Default::default()).focus, list);
     }
 }

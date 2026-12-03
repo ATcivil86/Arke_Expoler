@@ -1433,6 +1433,18 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Arke: reports this element as the focused node in the accessibility tree while it is
+    /// drawn, wherever the keyboard focus is in the window (as long as something has it). For an
+    /// overlay whose keys stay with the element below it on purpose, such as a preview that
+    /// follows a list's cursor: a screen reader reads the overlay instead of what it covers, and
+    /// goes back to the element with the keys once it is gone. Wins over
+    /// [`Self::aria_active_descendant`]; the element drawn last wins. Needs a
+    /// [`role`][Self::role] (and an id) to produce a node.
+    fn a11y_focus_override(mut self) -> Self {
+        self.interactivity().a11y_focus_override = true;
+        self
+    }
+
     /// Arke: names this element's accessibility node `key` for the rest of the frame, so elements
     /// drawn after it can be put under it with [`Self::a11y_parent`].
     fn a11y_key(mut self, key: impl Into<SharedString>) -> Self {
@@ -2316,6 +2328,8 @@ pub struct Interactivity {
         Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
     pub(crate) a11y_synthetic_children: Option<Box<dyn FnOnce(&mut crate::A11ySubtreeBuilder)>>,
     pub(crate) report_active_descendant_focus: bool,
+    /// Arke: see [`StatefulInteractiveElement::a11y_focus_override`].
+    pub(crate) a11y_focus_override: bool,
     /// Arke: see [`StatefulInteractiveElement::a11y_key`].
     pub(crate) a11y_key: Option<SharedString>,
     /// Arke: see [`StatefulInteractiveElement::a11y_parent`].
@@ -2481,6 +2495,16 @@ impl Interactivity {
                     .a11y
                     .set_active_descendant(global_id.accesskit_node_id());
             }
+        }
+
+        // Arke: an overlay read as focused while the keys stay below it (`a11y_focus_override`).
+        if self.a11y_focus_override
+            && window.a11y.is_active()
+            && let Some(global_id) = global_id
+        {
+            window
+                .a11y
+                .set_focus_override(global_id.accesskit_node_id());
         }
 
         // Arke: names this element's node and moves it under another (`a11y_key`, `a11y_parent`).
