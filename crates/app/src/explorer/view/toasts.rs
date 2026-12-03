@@ -11,7 +11,7 @@ use super::super::{ErrorAction, Explorer};
 use super::Tone;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::op_center::ToastDelays;
+use crate::op_center::{AdminAsk, AdminPhase, ToastDelays};
 use crate::theme;
 
 /// How long regular toasts stay before closing
@@ -229,8 +229,22 @@ impl Explorer {
                 )],
             ));
         }
+        // Operations of this pane whose card asks to run items as administrator (#586), or waits
+        // on the system's prompt after Continue.
+        let admin: Vec<(u64, AdminAsk, Arc<crate::shell::OpProgress>, &'static str)> =
+            crate::op_center::OpCenter::jobs(cx)
+                .iter()
+                .filter_map(|job| {
+                    let ask = job.admin.as_ref().filter(|a| a.pane == view)?;
+                    Some((job.id, ask.clone(), Arc::clone(&job.progress), job.verb))
+                })
+                .collect();
         if self.running.count() > 0 {
-            if ToastDelays::shown(cx, view, OPS_TOAST) {
+            // A card's own run shows on its card.
+            let own_card = self.running.progress.as_ref().is_some_and(|(progress, _)| {
+                admin.iter().any(|(_, _, p, _)| Arc::ptr_eq(p, progress))
+            });
+            if !own_card && ToastDelays::shown(cx, view, OPS_TOAST) {
                 if let Some((progress, verb)) = &self.running.progress {
                     toasts.push(Self::op_toast(progress, verb, cx));
                 } else {
@@ -247,13 +261,22 @@ impl Explorer {
         } else if let Some(notice) = &self.notice.text {
             toasts.push(self.notice_toast(notice, cx));
         }
+        for (id, ask, progress, verb) in admin {
+            // Approved: it runs, with the progress of any operation.
+            if ask.phase == AdminPhase::Approving
+                && progress.approved.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                toasts.push(Self::op_toast(&progress, verb, cx));
+            } else {
+                toasts.push(admin_card(id, &ask, cx));
+            }
+        }
         if let Some(error) = &self.error {
             let action: Option<(_, Listener)> = self.error_action.as_ref().map(|a| {
                 let label = match a {
                     ErrorAction::Retry(_) | ErrorAction::RetryOp(_) => t!("toast.retry"),
                     ErrorAction::Login(_) => t!("toast.login"),
                     ErrorAction::OpenDefault(_) => t!("toast.open_default"),
-                    ErrorAction::Elevate(_) => t!("elevate.continue"),
                 };
                 let listener: Listener =
                     Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -430,6 +453,142 @@ pub(crate) fn error_toast(
         Progress::None,
         vec![(t!("toast.close"), Box::new(on_close) as Listener)],
     )
+}
+
+/// An operation's card asking to run items as administrator (#586): what was its progress toast,
+/// on the card's own neutral surface (it asks, it isn't an error). The UAC shield, in its own
+/// colors; the sentence naming what and where ("Copying to “Program Files” needs administrator
+/// permission"); under it, fainter, how many items wait and how many are done (or the item's
+/// name, for one) with the answers beside it, the shield on Continue in the accent and Skip when
+/// there are several items; Cancel is the card's ✕. After Continue the line says that the system's
+/// prompt waits, and after a "no" there that nothing changed. It stays until answered.
+fn admin_card(id: u64, ask: &AdminAsk, cx: &mut Context<Explorer>) -> AnyElement {
+    use crate::components::{IconButton, IconButtonSize, uac_shield};
+    const ID: &str = "toast-admin";
+    let sentence = super::super::elevate::sentence(&ask.op);
+    let status = super::super::elevate::status(ask);
+    let asks = ask.asks();
+    let ix = usize::try_from(id).unwrap_or(0);
+    let answers = if asks {
+        Some(admin_answers(id, ask.of > 1, cx))
+    } else {
+        None
+    };
+    let close = asks.then(|| {
+        IconButton::new(("toast-admin-cancel", ix), Icon::Close, t!("toast.cancel"))
+            .size(IconButtonSize::Small)
+            .quiet()
+            .into_div()
+            .debug_selector(move || format!("{ID}-cancel"))
+            .flex_none()
+            // Cancel: the items stay as they are, and the job is the failure it was.
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                crate::op_center::OpCenter::decline_admin(cx, id);
+                cx.notify();
+            }))
+    });
+    let body = div()
+        .id(("toast-admin", ix))
+        .debug_selector(move || ID.to_owned())
+        .a11y_live(gpui::Role::Status, format!("{sentence} {status}"))
+        .px(theme::s_16())
+        .py(theme::s_12())
+        .rounded(theme::r_12())
+        .bg(theme::overlay())
+        .shadow(theme::elev_float())
+        .flex()
+        .gap(theme::s_8())
+        .child(div().pt(theme::s_2()).child(uac_shield(theme::icon())))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(theme::s_4())
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(theme::s_8())
+                        .child(
+                            div()
+                                .debug_selector(|| format!("{ID}-text"))
+                                .flex_1()
+                                .min_w_0()
+                                .line_clamp(2)
+                                .text_ellipsis()
+                                .child(sentence),
+                        )
+                        .children(close),
+                )
+                .child(
+                    // The line under it, with the answers beside it; when the two don't fit side
+                    // by side, the answers go under it, at the right.
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(theme::s_8())
+                        .gap_y(theme::s_8())
+                        .child(
+                            div()
+                                .debug_selector(|| format!("{ID}-status"))
+                                .flex_auto()
+                                .min_w_0()
+                                .text_size(theme::fs_12())
+                                .text_color(theme::text_muted())
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis_middle()
+                                .child(status),
+                        )
+                        .children(answers),
+                ),
+        );
+    crate::motion::appear(
+        div().child(body),
+        gpui::ElementId::Name(format!("{ID}-{id}-appear").into()),
+        0.,
+        crate::motion::NUDGE,
+    )
+}
+
+/// The card's answers: Continue, with the UAC shield, in the accent; Skip beside it when the card
+/// is about several items (`several`), which leaves them as they are.
+fn admin_answers(id: u64, several: bool, cx: &mut Context<Explorer>) -> AnyElement {
+    use crate::components::{Button, ButtonVariant};
+    let ix = usize::try_from(id).unwrap_or(0);
+    div()
+        .debug_selector(|| "toast-admin-actions".to_owned())
+        .ml_auto()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(theme::s_8())
+        .child(
+            Button::new(
+                ("toast-admin-continue", ix),
+                t!("elevate.continue").into_owned(),
+            )
+            .variant(ButtonVariant::Primary)
+            .uac_shield()
+            .selector("toast-admin-continue")
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.continue_admin(id, cx);
+            })),
+        )
+        .when(several, |d| {
+            d.child(
+                Button::new(("toast-admin-skip", ix), t!("elevate.skip").into_owned())
+                    .selector("toast-admin-skip")
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        crate::op_center::OpCenter::decline_admin(cx, id);
+                        cx.notify();
+                    })),
+            )
+        })
+        .into_any_element()
 }
 
 /// A toast that rises in when it first shows up.

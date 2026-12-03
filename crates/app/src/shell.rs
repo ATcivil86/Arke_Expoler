@@ -471,20 +471,6 @@ fn failures_summary_text(summary: &FailureSummary) -> String {
     tn!("fail.many", summary.count, list = list).into_owned()
 }
 
-/// Adds `sentence` after `text`, a failure report: after the gap between sentences, or only a
-/// space where `text` already ends with a sentence of its own (a hint like "Close it there, then
-/// try again.").
-pub(crate) fn add_sentence(text: &mut String, sentence: &str) {
-    let ended = text.ends_with(['.', '!', '?', '\u{3002}', '\u{ff01}', '\u{ff1f}']);
-    let gap = if ended {
-        t!("confirm.gap")
-    } else {
-        t!("fail.sentence_gap")
-    };
-    text.push_str(&gap);
-    text.push_str(sentence);
-}
-
 /// "Stopped before the end. “x” was only partly deleted; … 1 item failed: …".
 fn stopped(partial: Option<&str>, failed: &[ItemFailure]) -> String {
     let mut parts = vec![t!("fail.stopped").into_owned()];

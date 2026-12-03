@@ -95,10 +95,6 @@ impl RingState {
 }
 
 /// One list row, copied out of the global state so events can be attached while drawing.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent facts about the job, copied for one frame"
-)]
 struct Row {
     id: u64,
     icon: Icon,
@@ -114,8 +110,8 @@ struct Row {
     redo: Option<u64>,
     /// A failed job that can be tried again on the failed items.
     retry: bool,
-    /// A failed job whose refused items can run again as administrator.
-    elevate: bool,
+    /// Its card asks to run items as administrator, or waits on the system's prompt (#586).
+    admin: Option<crate::op_center::AdminAsk>,
     /// A job that failed on several items: the list of every one, and whether it is open.
     failures: Option<crate::shell::FailureList>,
     /// Waiting in the queue.
@@ -203,7 +199,11 @@ impl Explorer {
                     .redo
                     .filter(|id| crate::explorer::RedoStack::has(cx, *id)),
                 retry: job.retry.is_some(),
-                elevate: job.elevate.is_some(),
+                // Approved, it runs like any job.
+                admin: job
+                    .admin
+                    .clone()
+                    .filter(|a| a.asks() || !job.progress.approved.load(Ordering::Relaxed)),
                 failures: job.failures.clone(),
                 queued: job.queued(),
             })
@@ -218,7 +218,8 @@ impl Explorer {
             .map(|row| row.fraction)
             .sum::<Option<f32>>()
             .map(|sum| sum / running.len().max(1) as f32);
-        let unseen = OpCenter::unseen(cx);
+        // A card asking about permission waits on the user: the button keeps a dot until then.
+        let unseen = OpCenter::unseen(cx).or_else(|| OpCenter::asking_admin(cx).then_some(false));
         let open = self.ops_list.is_open();
         let tip = if running.is_empty() {
             t!("ops.center_title").into_owned()
@@ -472,12 +473,13 @@ fn rule(selector: String) -> gpui::Div {
 /// bar, then its button (Cancel, Retry, Undo or Redo) or a check. The icon and the button are
 /// centered on the text between them, so they sit with the job rather than on its first line.
 fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
+    if let Some(ask) = row.admin.take() {
+        return admin_row(ix, row, &ask, cx);
+    }
     let running = row.state == JobState::Running;
     let failed = matches!(row.state, JobState::Failed(_));
     let trailing = match &row.state {
         JobState::Running if !row.stopping => Some(cancel_button(ix, &row, cx)),
-        // Refused for lack of permission: run those items again as administrator (#586).
-        JobState::Failed(_) if row.elevate => Some(elevate_button(ix, row.id, cx)),
         // Failed on some items: Retry those (what was done, if anything, stays undoable via
         // Ctrl+Z).
         JobState::Failed(_) if row.retry => Some(retry_button(ix, row.id, cx)),
@@ -731,22 +733,92 @@ fn retry_button(ix: usize, row: u64, cx: &mut Context<Explorer>) -> AnyElement {
     .into_any_element()
 }
 
-/// "Continue as administrator" on a failed row: runs the items refused for lack of permission
-/// again, with the system's permission prompt.
-fn elevate_button(ix: usize, row: u64, cx: &mut Context<Explorer>) -> AnyElement {
-    text_button(
-        ("op-center-elevate", usize::try_from(row).unwrap_or(0)),
-        t!("elevate.continue").into_owned(),
-        true,
-        cx.listener(move |this, _: &ClickEvent, _, cx| {
-            if let Some(op) = OpCenter::take_elevate(cx, row) {
-                this.continue_elevated(op, cx);
-            }
-        }),
-    )
-    .debug_selector(move || format!("op-center-action-{ix}"))
-    .a11y_button(t!("elevate.continue"))
-    .into_any_element()
+/// A job whose card asks to run items as administrator (#586), the same as its toast: the UAC
+/// shield, the sentence naming what and where, and under it how many items wait (or the item's
+/// name) or that the system's prompt waits; Continue (and Skip, for several items) while it asks.
+/// Neutral, not red: it asks, it isn't a failure yet.
+fn admin_row(
+    ix: usize,
+    row: Row,
+    ask: &crate::op_center::AdminAsk,
+    cx: &mut Context<Explorer>,
+) -> AnyElement {
+    let sentence = super::elevate::sentence(&ask.op);
+    let status = super::elevate::status(ask);
+    let label = crate::a11y::item_label(&sentence, &[&status]);
+    let id = row.id;
+    let job = usize::try_from(id).unwrap_or(0);
+    let answers = ask.asks().then(|| {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_4())
+            .child(
+                crate::components::Button::new(
+                    ("op-center-continue", job),
+                    t!("elevate.continue").into_owned(),
+                )
+                .variant(crate::components::ButtonVariant::Primary)
+                .uac_shield()
+                .selector(format!("op-center-action-{ix}"))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.continue_admin(id, cx);
+                })),
+            )
+            .when(ask.of > 1, |d| {
+                d.child(
+                    crate::components::Button::new(
+                        ("op-center-skip", job),
+                        t!("elevate.skip").into_owned(),
+                    )
+                    .selector(format!("op-center-skip-{ix}"))
+                    // Skip: the items stay as they are, and the job is the failure it was.
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        OpCenter::decline_admin(cx, id);
+                        cx.notify();
+                    })),
+                )
+            })
+    });
+    div()
+        .id(("op-center-job", job))
+        .debug_selector(move || format!("op-center-row-{ix}"))
+        .a11y_lazy(gpui::Role::ListItem, move || label)
+        .flex_none()
+        .px(theme::s_8())
+        .py(theme::s_8())
+        .flex()
+        .items_center()
+        .gap(theme::s_8())
+        .rounded(theme::r_8())
+        .hover(|s| s.bg(theme::wash()))
+        .child(
+            div()
+                .debug_selector(move || format!("op-center-row-{ix}-icon"))
+                .child(crate::components::uac_shield(theme::icon())),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("op-center-row-{ix}-text"))
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(theme::s_4())
+                .child(div().line_clamp(2).text_ellipsis().child(sentence))
+                .child(
+                    div()
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text_muted())
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle()
+                        .child(status),
+                ),
+        )
+        .children(answers)
+        .into_any_element()
 }
 
 /// "Undo" on a finished row: undoes that operation like Ctrl+Z would, even if newer ones exist.

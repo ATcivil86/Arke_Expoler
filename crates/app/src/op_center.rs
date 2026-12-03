@@ -109,9 +109,8 @@ pub(crate) struct Job {
     pub(crate) redo: Option<u64>,
     /// For a failed job: the operation that tries the failed items again ("Retry").
     pub(crate) retry: Option<crate::shell::FileOp>,
-    /// For a failed job: the items refused for lack of permission, to run again as administrator
-    /// ("Continue as administrator", #586).
-    pub(crate) elevate: Option<crate::shell::FileOp>,
+    /// Stopped on items only an administrator may change: its card asks to run them so (#586).
+    pub(crate) admin: Option<AdminAsk>,
     /// For a job that failed on several items: every one of them, behind the summary (#575).
     pub(crate) failures: Option<crate::shell::FailureList>,
     /// Was waiting in the queue at the last poll; the clock restarts when it starts for real.
@@ -120,9 +119,69 @@ pub(crate) struct Job {
     samples: VecDeque<(Instant, u64, u64)>,
 }
 
+/// Where an operation that needs administrator permission stands (#586).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AdminPhase {
+    /// Its card asks: Continue runs the refused items as administrator.
+    Asking,
+    /// Continue was pressed: the system's permission prompt is up (or about to be), then the
+    /// items run.
+    Approving,
+    /// The prompt was answered no: the card asks again, saying that nothing changed.
+    NotApproved,
+}
+
+/// An operation stopped on items only an administrator may change (#586): its card, in the toasts
+/// of the pane that ran it and as its row here, asks before the system's prompt shows. The
+/// operation's other items are done by then.
+#[derive(Clone, Debug)]
+pub(crate) struct AdminAsk {
+    /// What runs as administrator: the refused items.
+    pub(crate) op: crate::shell::FileOp,
+    /// Items the operation had in all. More than one: the card counts them and offers Skip.
+    pub(crate) of: usize,
+    /// Items it finished without permission.
+    pub(crate) done: usize,
+    pub(crate) phase: AdminPhase,
+    /// The pane whose toasts show the card.
+    pub(crate) pane: EntityId,
+    /// The job's failure, which it shows again once the offer is declined or the prompt answered
+    /// no.
+    failure: String,
+}
+
+impl AdminAsk {
+    /// Items waiting for permission.
+    pub(crate) fn waiting(&self) -> usize {
+        item_count(&self.op)
+    }
+
+    /// The card asks (rather than waiting on the system's prompt or the items it let run).
+    pub(crate) fn asks(&self) -> bool {
+        self.phase != AdminPhase::Approving
+    }
+}
+
+/// How many items `op` acts on.
+pub(crate) fn item_count(op: &crate::shell::FileOp) -> usize {
+    use crate::shell::FileOp;
+    match op {
+        FileOp::Copy { sources: paths, .. }
+        | FileOp::Move { sources: paths, .. }
+        | FileOp::Delete { paths, .. } => paths.len(),
+        FileOp::RenameMany { items } => items.len(),
+        FileOp::Rename { .. } | FileOp::NewFolder { .. } | FileOp::NewFile { .. } => 1,
+    }
+}
+
 impl Job {
     pub(crate) fn running(&self) -> bool {
         self.state == JobState::Running
+    }
+
+    /// Its card asks to run items as administrator (#586).
+    pub(crate) fn asks_admin(&self) -> bool {
+        self.admin.as_ref().is_some_and(AdminAsk::asks)
     }
 
     /// Waiting for its turn in the queue (not started yet).
@@ -462,28 +521,33 @@ impl OpCenter {
             undo: None,
             redo: None,
             retry: None,
-            elevate: None,
+            admin: None,
             failures: None,
             was_queued: false,
             samples: VecDeque::new(),
         });
-        let start_ticking = !std::mem::replace(&mut center.ticking, true);
         // Notify views watching this global that a job was added.
         cx.update_global::<Self, _>(|_, _| {});
-        if start_ticking {
-            cx.spawn(async move |cx| {
-                loop {
-                    cx.background_executor().timer(TICK).await;
-                    let more =
-                        cx.update(|cx| cx.update_global::<Self, _>(|center, _| center.tick()));
-                    if !more {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
+        Self::keep_ticking(cx);
         (id, progress)
+    }
+
+    /// Starts the periodic progress task unless it runs already (a job just started).
+    fn keep_ticking(cx: &mut App) {
+        let center = cx.default_global::<Self>();
+        if std::mem::replace(&mut center.ticking, true) {
+            return;
+        }
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(TICK).await;
+                let more = cx.update(|cx| cx.update_global::<Self, _>(|center, _| center.tick()));
+                if !more {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Job done (or canceled, failed). `verb` may be more specific than at start (paste turns out
@@ -502,6 +566,14 @@ impl OpCenter {
                 return;
             };
             job.verb = verb;
+            // Run as administrator: the card is answered, whatever came of it.
+            if job
+                .admin
+                .as_ref()
+                .is_some_and(|a| a.phase == AdminPhase::Approving)
+            {
+                job.admin = None;
+            }
             job.state = match result {
                 Ok(OpOutcome::Done) => JobState::Done {
                     took: job.started.elapsed(),
@@ -560,34 +632,97 @@ impl OpCenter {
         });
     }
 
-    /// The failed job can run again as administrator with this operation; its failure says that
-    /// administrator permission is needed (`needed`).
-    pub(crate) fn set_elevate(cx: &mut App, id: u64, op: crate::shell::FileOp, needed: &str) {
+    /// The failed job stopped on items only an administrator may change (#586): its card asks to
+    /// run `op` (those items) so, in `pane`'s toasts and as its row here. `done`: the items it
+    /// finished.
+    pub(crate) fn ask_admin(
+        cx: &mut App,
+        id: u64,
+        op: crate::shell::FileOp,
+        done: usize,
+        pane: EntityId,
+    ) {
         if !cx.has_global::<Self>() {
             return;
         }
         cx.update_global::<Self, _>(|center, _| {
             if let Some(job) = center.jobs.iter_mut().find(|job| job.id == id) {
-                if let JobState::Failed(why) = &mut job.state {
-                    crate::shell::add_sentence(why, needed);
-                }
-                job.elevate = Some(op);
+                let JobState::Failed(failure) = &job.state else {
+                    return;
+                };
+                job.admin = Some(AdminAsk {
+                    of: job.subject.as_ref().map_or(1, |(_, count)| *count),
+                    op,
+                    done,
+                    phase: AdminPhase::Asking,
+                    pane,
+                    failure: failure.clone(),
+                });
             }
         });
     }
 
-    /// Takes the job's operation to run as administrator (once: it runs as a new job).
-    pub(crate) fn take_elevate(cx: &mut App, id: u64) -> Option<crate::shell::FileOp> {
+    /// Continue on the job's card: it runs again, on the items waiting for permission, with a
+    /// fresh progress handle for the background thread. `None` unless the card asks.
+    pub(crate) fn continue_admin(
+        cx: &mut App,
+        id: u64,
+    ) -> Option<(crate::shell::FileOp, Arc<OpProgress>)> {
         if !cx.has_global::<Self>() {
             return None;
         }
+        let started = cx.update_global::<Self, _>(|center, _| {
+            let job = center.jobs.iter_mut().find(|job| job.id == id)?;
+            let admin = job.admin.as_mut().filter(|a| a.asks())?;
+            admin.phase = AdminPhase::Approving;
+            let op = admin.op.clone();
+            let progress = Arc::new(OpProgress::default());
+            job.progress = Arc::clone(&progress);
+            job.state = JobState::Running;
+            job.started = Instant::now();
+            job.samples.clear();
+            job.was_queued = false;
+            Some((op, progress))
+        });
+        if started.is_some() {
+            Self::keep_ticking(cx);
+        }
+        started
+    }
+
+    /// The system's permission prompt was answered no: nothing ran, and the card asks again.
+    pub(crate) fn admin_refused(cx: &mut App, id: u64) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
         cx.update_global::<Self, _>(|center, _| {
-            center
-                .jobs
-                .iter_mut()
-                .find(|job| job.id == id)
-                .and_then(|job| job.elevate.take())
-        })
+            if let Some(job) = center.jobs.iter_mut().find(|job| job.id == id)
+                && let Some(admin) = job.admin.as_mut()
+            {
+                admin.phase = AdminPhase::NotApproved;
+                job.state = JobState::Failed(admin.failure.clone());
+            }
+        });
+    }
+
+    /// Skip or Cancel on the job's card: the items waiting for permission stay as they are, and
+    /// the job is the failure it was.
+    pub(crate) fn decline_admin(cx: &mut App, id: u64) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        cx.update_global::<Self, _>(|center, _| {
+            if let Some(job) = center.jobs.iter_mut().find(|job| job.id == id)
+                && job.asks_admin()
+            {
+                job.admin = None;
+            }
+        });
+    }
+
+    /// A job's card asks to run items as administrator: the top bar's button shows a dot.
+    pub(crate) fn asking_admin(cx: &App) -> bool {
+        Self::jobs(cx).iter().any(Job::asks_admin)
     }
 
     /// Takes the job's retry operation (once: the retry runs as a new job).
@@ -682,10 +817,12 @@ impl OpCenter {
 
     /// Keep only the latest finished jobs.
     fn trim(&mut self) {
-        let finished = self.jobs.iter().filter(|job| !job.running()).count();
+        // A card asking about permission waits on the user, like a running job.
+        let kept = |job: &Job| job.running() || job.admin.is_some();
+        let finished = self.jobs.iter().filter(|job| !kept(job)).count();
         let mut drop = finished.saturating_sub(HISTORY_MAX);
         self.jobs.retain(|job| {
-            if drop > 0 && !job.running() {
+            if drop > 0 && !kept(job) {
                 drop -= 1;
                 false
             } else {
@@ -710,11 +847,14 @@ impl OpCenter {
         }
     }
 
-    /// Remove finished jobs from the list (running ones stay).
+    /// Remove finished jobs from the list (running ones stay, and so do cards asking about
+    /// permission).
     pub(crate) fn clear_finished(cx: &mut App) {
         if cx.has_global::<Self>() {
             cx.update_global::<Self, _>(|center, _| {
-                center.jobs.retain(Job::running);
+                center
+                    .jobs
+                    .retain(|job| job.running() || job.admin.is_some());
                 center.unseen = None;
             });
         }
@@ -799,7 +939,7 @@ mod tests {
             undo: None,
             redo: None,
             retry: None,
-            elevate: None,
+            admin: None,
             failures: None,
             was_queued: false,
             samples: VecDeque::new(),
@@ -824,7 +964,7 @@ mod tests {
             undo: None,
             redo: None,
             retry: None,
-            elevate: None,
+            admin: None,
             failures: None,
             was_queued: false,
             samples: VecDeque::new(),
@@ -901,7 +1041,7 @@ mod tests {
             undo: None,
             redo: None,
             retry: None,
-            elevate: None,
+            admin: None,
             failures: None,
             was_queued: false,
             samples: VecDeque::new(),
@@ -934,7 +1074,7 @@ mod tests {
             undo: None,
             redo: None,
             retry: None,
-            elevate: None,
+            admin: None,
             failures: None,
             was_queued: false,
             samples: VecDeque::new(),
@@ -971,7 +1111,7 @@ mod tests {
                 undo: None,
                 redo: None,
                 retry: None,
-                elevate: None,
+                admin: None,
                 failures: None,
                 was_queued: false,
                 samples: VecDeque::new(),

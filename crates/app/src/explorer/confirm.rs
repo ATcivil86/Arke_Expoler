@@ -63,6 +63,29 @@ pub(crate) enum ConfirmAction {
     /// Copy or move again, without the properties the destination can't keep, the items kept
     /// back for them; cancelling skips them (#613).
     DropProperties(Box<PropertiesAsk>),
+    /// Run a rename or a new item refused for lack of permission again, as administrator (#586).
+    /// Confirming keeps the dialog up while the system's prompt is: a "no" there comes back to
+    /// it, anything else closes it.
+    Elevate(Box<AdminDialog>),
+}
+
+/// The dialog asking to run a rename or a new item as administrator (#586).
+pub(crate) struct AdminDialog {
+    op: FileOp,
+    /// The item's kind, for its icon.
+    kind: arke_core::filetype::FileKind,
+    wait: AdminWait,
+}
+
+/// Where the dialog asking for administrator permission stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AdminWait {
+    /// It asks: Continue, or Cancel.
+    Asking,
+    /// Continue was pressed: the system's prompt is up, and the buttons wait.
+    Approving,
+    /// The operation ran (or failed as administrator): the dialog closes.
+    Finished,
 }
 
 impl ConfirmAction {
@@ -70,7 +93,7 @@ impl ConfirmAction {
     fn cancel_label(&self) -> SharedString {
         match self {
             Self::DropProperties(_) => t!("conflict.skip"),
-            Self::Op(..) | Self::NoBin { .. } => t!("confirm.cancel"),
+            Self::Op(..) | Self::NoBin { .. } | Self::Elevate(_) => t!("confirm.cancel"),
         }
         .into_owned()
         .into()
@@ -373,8 +396,112 @@ impl Explorer {
         );
     }
 
+    /// Asks about a rename or a new item refused for lack of permission (`admin_ask`, #586): run
+    /// it as administrator, or not. Closes the dialog once that has run. Called during render,
+    /// since the dialog takes focus, and only once no other dialog is open.
+    pub(super) fn poll_admin_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(confirm) = &self.confirm_dialog.open
+            && let ConfirmAction::Elevate(dialog) = &confirm.action
+            && dialog.wait == AdminWait::Finished
+        {
+            self.confirm_dialog.open = None;
+            window.focus(&self.list_focus, cx);
+            cx.notify();
+        }
+        if self.confirm_dialog.is_open() {
+            return;
+        }
+        let Some(op) = self.admin_ask.take() else {
+            return;
+        };
+        let kind = self.admin_item_kind(&op);
+        self.ask(
+            super::elevate::sentence(&op),
+            String::new(),
+            t!("elevate.continue").into_owned(),
+            false,
+            ConfirmAction::Elevate(Box::new(AdminDialog {
+                op,
+                kind,
+                wait: AdminWait::Asking,
+            })),
+            window,
+            cx,
+        );
+    }
+
+    /// The kind of the item the dialog asks about, for its icon: as listed here, or else by its
+    /// name.
+    fn admin_item_kind(&self, op: &FileOp) -> arke_core::filetype::FileKind {
+        use arke_core::filetype::{FileKind, file_kind, kind_for_extension};
+        let (path, name) = match op {
+            FileOp::NewFolder { .. } => return FileKind::Folder,
+            FileOp::NewFile { parent, name } => (parent.join(name), name.clone()),
+            FileOp::Rename { path, .. } => (path.clone(), item_name(path)),
+            FileOp::RenameMany { items } => match items.first() {
+                Some((path, _)) => (path.clone(), item_name(path)),
+                None => return FileKind::Other,
+            },
+            FileOp::Copy { .. } | FileOp::Move { .. } | FileOp::Delete { .. } => {
+                return FileKind::Other;
+            }
+        };
+        let listed = self
+            .model
+            .as_ref()
+            .filter(|model| path.parent() == Some(model.path.as_path()))
+            .and_then(|model| {
+                model
+                    .index_of(&name)
+                    .map(|ix| file_kind(&model.entries[ix]))
+            });
+        listed.unwrap_or_else(|| {
+            let ext = name
+                .rsplit_once('.')
+                .map_or("", |(_, ext)| ext)
+                .to_lowercase();
+            kind_for_extension(&ext)
+        })
+    }
+
+    /// The run the dialog asked for is over: a "no" at the system's prompt (`refused`) brings its
+    /// buttons back; anything else closes it (on the next frame, which has the window to give
+    /// the keyboard back to the list).
+    pub(super) fn admin_dialog_answered(&mut self, refused: bool) {
+        if let Some(confirm) = self.confirm_dialog.open.as_mut()
+            && let ConfirmAction::Elevate(dialog) = &mut confirm.action
+            && dialog.wait == AdminWait::Approving
+        {
+            dialog.wait = if refused {
+                AdminWait::Asking
+            } else {
+                AdminWait::Finished
+            };
+        }
+    }
+
+    /// The dialog asking for administrator permission waits on the system's prompt: its buttons,
+    /// Enter and Esc do nothing meanwhile.
+    fn admin_dialog_waiting(&self) -> bool {
+        self.confirm_dialog.open.as_ref().is_some_and(
+            |c| matches!(&c.action, ConfirmAction::Elevate(d) if d.wait != AdminWait::Asking),
+        )
+    }
+
     /// Runs the open dialog's action.
     fn confirm_ok(&mut self, _: &ConfirmOk, window: &mut Window, cx: &mut Context<Self>) {
+        // Run as administrator: the dialog stays up, waiting on the system's prompt.
+        if let Some(confirm) = self.confirm_dialog.open.as_mut()
+            && let ConfirmAction::Elevate(dialog) = &mut confirm.action
+        {
+            if dialog.wait == AdminWait::Asking {
+                dialog.wait = AdminWait::Approving;
+                let op = dialog.op.clone();
+                self.run_elevated(op, None, cx);
+            }
+            cx.notify();
+            return;
+        }
         let Some(confirm) = self.confirm_dialog.open.take() else {
             return;
         };
@@ -408,6 +535,7 @@ impl Explorer {
                 );
             }
             ConfirmAction::DropProperties(ask) => self.run_without_properties(*ask, cx),
+            ConfirmAction::Elevate(_) => {}
         }
         cx.notify();
     }
@@ -524,10 +652,15 @@ impl Explorer {
     /// once, since the operation starts right away. Items kept back for properties the
     /// destination can't keep are skipped, and reported as such.
     fn confirm_cancel(&mut self, _: &ConfirmCancel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.admin_dialog_waiting() {
+            return;
+        }
         if let Some(mut confirm) = self.confirm_dialog.open.take() {
             let skipped = match &mut confirm.action {
                 ConfirmAction::DropProperties(ask) => Some(std::mem::take(&mut ask.failed)),
-                ConfirmAction::Op(..) | ConfirmAction::NoBin { .. } => None,
+                ConfirmAction::Op(..) | ConfirmAction::NoBin { .. } | ConfirmAction::Elevate(_) => {
+                    None
+                }
             };
             crate::motion::Leaving::start(
                 self,
@@ -604,11 +737,20 @@ impl Explorer {
         // The veil covers the whole window (sidebar, tabs and title bar too) and, while the
         // dialog is open, takes every press, hover and wheel turn, so nothing behind it can be
         // clicked or changed (#368). Fading out, it lets them through like Quick Look's.
+        // Run as administrator (#586): the item it is about instead of a message, and while the
+        // system's prompt is up a line saying so, with the buttons waiting. Only its buttons or
+        // Esc close it.
+        let admin = match &confirm.action {
+            ConfirmAction::Elevate(dialog) => Some(dialog.as_ref()),
+            _ => None,
+        };
+        let waiting = admin.is_some_and(|d| d.wait != AdminWait::Asking);
         deferred(
             anchored().position(point(px(0.), px(0.))).child(
                 Dialog::new("confirm", confirm.title.clone())
                     .alert(true)
-                    .message(confirm.body.clone())
+                    .when(admin.is_none(), |d| d.message(confirm.body.clone()))
+                    .children(admin.map(|dialog| admin_item(dialog, waiting)))
                     .viewport(viewport)
                     .leaving(leaving)
                     .key_context(CONTEXT)
@@ -625,12 +767,17 @@ impl Explorer {
                     }))
                     .capture_key_down(cx.listener(Self::confirm_key_down))
                     .capture_key_up(cx.listener(Self::confirm_key_up))
-                    .on_dismiss(cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
-                        this.confirm_cancel(&ConfirmCancel, window, cx);
-                    }))
+                    .when(admin.is_none(), |d| {
+                        d.on_dismiss(cx.listener(
+                            |this, _: &gpui::MouseDownEvent, window, cx| {
+                                this.confirm_cancel(&ConfirmCancel, window, cx);
+                            },
+                        ))
+                    })
                     .buttons(
                         DialogButtons::new(
                             Button::new("confirm-cancel", confirm.action.cancel_label())
+                                .disabled(waiting)
                                 .track_focus(&confirm.cancel_focus)
                                 .when(confirm.space_down == Some(ConfirmButton::Cancel), |b| {
                                     b.bg(theme::wash_strong())
@@ -639,6 +786,8 @@ impl Explorer {
                                     this.confirm_cancel(&ConfirmCancel, window, cx);
                                 })),
                             Button::new("confirm-ok", confirm.ok.clone())
+                                .when(admin.is_some(), Button::uac_shield)
+                                .disabled(waiting)
                                 .track_focus(&confirm.ok_focus)
                                 .when(confirm.space_down == Some(ConfirmButton::Ok), |b| {
                                     b.bg(pressed)
@@ -654,6 +803,65 @@ impl Explorer {
         .with_priority(2)
         .into_any_element()
     }
+}
+
+/// The item the dialog asking for administrator permission is about: its icon, its name and,
+/// fainter, the folder it is in; then, while the system's prompt is up, a line saying so.
+fn admin_item(dialog: &AdminDialog, waiting: bool) -> gpui::AnyElement {
+    let name = super::elevate::first_name(&dialog.op);
+    let parent = match &dialog.op {
+        FileOp::Rename { path, .. } => path.parent().map(std::path::Path::to_path_buf),
+        FileOp::RenameMany { items } => items.first().and_then(|(p, _)| p.parent().map(Into::into)),
+        FileOp::NewFolder { parent, .. } | FileOp::NewFile { parent, .. } => Some(parent.clone()),
+        FileOp::Copy { .. } | FileOp::Move { .. } | FileOp::Delete { .. } => None,
+    };
+    gpui::div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(theme::s_12())
+        .child(
+            gpui::div()
+                .debug_selector(|| "confirm-admin-item".to_owned())
+                .flex()
+                .items_center()
+                .gap(theme::s_12())
+                .child(super::kind_icon(dialog.kind, theme::icon_lg()))
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(theme::s_2())
+                        .child(
+                            gpui::div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis_middle()
+                                .child(name),
+                        )
+                        .children(parent.map(|parent| {
+                            gpui::div()
+                                .text_size(theme::fs_12())
+                                .text_color(theme::text_muted())
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                // A long path keeps its end, the folder the item is in.
+                                .text_ellipsis_start()
+                                .child(parent.display().to_string())
+                        })),
+                ),
+        )
+        .when(waiting, |d| {
+            d.child(
+                gpui::div()
+                    .debug_selector(|| "confirm-admin-waiting".to_owned())
+                    .text_color(theme::text_muted())
+                    .child(t!("search.service_busy").into_owned()),
+            )
+        })
+        .into_any_element()
 }
 
 /// Whether a rename changes the extension (folders and case-only changes don't count).

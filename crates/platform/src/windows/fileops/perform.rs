@@ -424,10 +424,18 @@ pub fn perform_elevated(
         // SAFETY: COM is initialized on this thread until `_com` drops.
         let _elevated = match unsafe { Elevated::begin(owner) } {
             Ok(elevated) => elevated,
-            // The user said no: nothing ran, as with Cancel.
-            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(OpOutcome::Cancelled),
+            // The user said no: nothing ran, as with Cancel, and the card asks again.
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => {
+                progress
+                    .refused
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                return Ok(OpOutcome::Cancelled);
+            }
             Err(e) => return Err(e.into()),
         };
+        progress
+            .approved
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         if is_transfer {
             let (result, _) = engine_settled(op, owner, &progress, true);
             remove_emptied(&op.emptied);

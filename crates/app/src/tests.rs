@@ -458,9 +458,28 @@ struct FakeShell {
     /// While set, an operation run as administrator reports its first item done and waits for a
     /// message on it, or for its cancel.
     elevate_gate: Mutex<Option<flume::Receiver<()>>>,
+    /// The system's permission prompt is answered no: nothing runs as administrator.
+    refuse_elevation: std::sync::atomic::AtomicBool,
 }
 
 impl FakeShell {
+    /// A rename refused like a delete is (`fail_delete` names the item): nothing changes.
+    fn refused_rename(&self, op: &FileOp) -> Option<ShellError> {
+        let FileOp::Rename { path, .. } = op else {
+            return None;
+        };
+        let failing = self.fail_delete.lock().clone();
+        let (_, reason, holders) = failing.into_iter().find(|(f, _, _)| f == path)?;
+        self.ops.lock().push(op.clone());
+        let failed = vec![crate::shell::ItemFailure {
+            path: path.clone(),
+            reason,
+            detail: String::new(),
+            holders,
+        }];
+        Some(ShellError::Items { failed })
+    }
+
     fn ops(&self) -> Vec<FileOp> {
         self.ops.lock().clone()
     }
@@ -619,6 +638,11 @@ impl Shell for FakeShell {
             FileOp::Delete { paths, .. } => paths.len(),
             _ => 1,
         } as u64;
+        if self.refuse_elevation.load(Ordering::Relaxed) {
+            progress.refused.store(true, Ordering::Relaxed);
+            return Ok(OpOutcome::Cancelled);
+        }
+        progress.approved.store(true, Ordering::Relaxed);
         let gate = self.elevate_gate.lock().clone();
         if gate.is_some() {
             // What the copy engine's progress sink reports: its own units, and items as they
@@ -673,6 +697,9 @@ impl Shell for FakeShell {
                     .collect(),
             )
         };
+        if let Some(refused) = self.refused_rename(op) {
+            return (Err(refused), None);
+        }
         // Deletes that fail on some items: the rest go, and only they can be undone. Too big for
         // the Recycle Bin only stops recycling them; deleting them permanently works.
         if let FileOp::Delete { paths, recycle } = op {

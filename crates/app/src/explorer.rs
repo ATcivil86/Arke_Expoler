@@ -36,7 +36,7 @@ mod details;
 mod dnd;
 // The shared drop policy: every place that takes drops asks it (through `dnd.rs`).
 pub(crate) mod drop_policy;
-mod elevate;
+pub(crate) mod elevate;
 mod events;
 mod filters;
 mod fold;
@@ -291,9 +291,6 @@ pub(crate) enum ErrorAction {
     /// Open this archive with the app Windows has for it: Arke can't read how it is compressed
     /// (#341).
     OpenDefault(PathBuf),
-    /// Run this file operation again as administrator: the items of a failed one that were
-    /// refused for lack of permission (#586).
-    Elevate(Box<crate::shell::FileOp>),
 }
 
 #[derive(Clone)]
@@ -876,6 +873,9 @@ pub(crate) struct Explorer {
     /// Items a recycle left because they are too big for the Recycle Bin, waiting to be asked
     /// about (the dialog needs a Window; asked during render, once no other dialog is open).
     pub(crate) too_big_ask: Option<(Vec<PathBuf>, ops::OpFollowUp)>,
+    /// A rename or new item refused for lack of permission, waiting to ask in its dialog whether
+    /// to run it as administrator (#586).
+    pub(crate) admin_ask: Option<crate::shell::FileOp>,
     /// Items copies and moves kept back because the destination can't keep some of their
     /// properties, waiting to be asked about, one operation at a time (asked like `too_big_ask`).
     pub(crate) properties_ask: Vec<ops::PropertiesAsk>,
@@ -1189,6 +1189,7 @@ impl Explorer {
             renders: 0,
             confirm_dialog: confirm::ConfirmDialog::new(),
             too_big_ask: None,
+            admin_ask: None,
             properties_ask: Vec::new(),
             folder_sizes: sizes::FolderSizes::default(),
             sel_totals: selection_totals::TotalsCache::default(),

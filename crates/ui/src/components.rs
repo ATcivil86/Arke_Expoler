@@ -30,7 +30,7 @@ pub mod segmented;
 pub mod switch;
 pub mod toggle;
 
-pub use button::{Button, ButtonSize, ButtonVariant};
+pub use button::{Button, ButtonSize, ButtonVariant, uac_shield};
 pub use card::Card;
 pub use checkbox::{CheckState, Checkbox};
 pub use dialog::{Dialog, DialogWidth, error_line};

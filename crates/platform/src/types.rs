@@ -100,7 +100,7 @@ pub struct Holder {
 }
 
 /// One item a file operation could not process, and why.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ItemFailure {
     /// The item's full path (just its name when the copy engine gave no path).
     pub path: PathBuf,
@@ -685,6 +685,11 @@ pub struct OpProgress {
     pub checking: std::sync::atomic::AtomicBool,
     /// Waiting for the user to say what to do about the names taken in the destination.
     pub asking: std::sync::atomic::AtomicBool,
+    /// Run as administrator (#586): the system's permission prompt was approved, and the
+    /// operation runs.
+    pub approved: std::sync::atomic::AtomicBool,
+    /// Run as administrator: the user said no at the system's permission prompt, so nothing ran.
+    pub refused: std::sync::atomic::AtomicBool,
 }
 
 /// Parameters for connecting to a share, collected by Arke's dialog.

@@ -298,6 +298,9 @@ pub(crate) struct OpFollowUp {
     /// It ran as administrator (#586): a failure offers neither Retry nor running it as
     /// administrator again.
     elevated: bool,
+    /// It was to run as administrator, and the system's permission prompt was answered no: nothing
+    /// ran, and the card or the dialog asks again.
+    refused: bool,
     /// For a copy or move, the items that failed only because the destination can't keep some
     /// of their properties, placed to run again without them ([`lossy_rerun`]): Arke asks about
     /// them instead of reporting them.
@@ -2330,8 +2333,10 @@ impl Explorer {
     }
 
     /// The error toast for a failed operation, with Retry (also in the operation center) when
-    /// trying again can help, or "Continue as administrator" when items were refused for lack of
-    /// permission and that permission can be asked for (#586).
+    /// trying again can help. Items refused for lack of permission, where that permission can be
+    /// asked for, are asked about instead (#586): on the operation's card (a copy, move or delete,
+    /// listed in the operation center) or in a dialog (a rename or a new item); the toast reports
+    /// only what else failed, if anything did.
     fn show_op_failure(
         &mut self,
         verb: &'static str,
@@ -2342,10 +2347,6 @@ impl Explorer {
     ) {
         // Nothing new to show: don't jump to the cursor later, when something else changes.
         self.scroll_to_cursor = None;
-        let retry = op.and_then(|op| retry_of(op, error));
-        if let (Some(job), Some(op)) = (job, retry.clone()) {
-            crate::op_center::OpCenter::set_retry(cx, job, op);
-        }
         // The toast gives a summary in the user's words; the log keeps every item and the
         // system's text for it.
         if let ShellError::Items { failed } | ShellError::Stopped { failed, .. } = error {
@@ -2358,6 +2359,39 @@ impl Explorer {
                 );
             }
         }
+        // The job keeps every item that failed, whatever the toast goes on to report.
+        let list = crate::shell::failure_list(error);
+        if let (Some(job), Some(list)) = (job, list.clone()) {
+            crate::op_center::OpCenter::set_failures(cx, job, list);
+        }
+        let elevate = op
+            .and_then(|op| super::elevate::elevation_of(op, error))
+            .filter(|op| self.services.shell.can_elevate(&op_paths(op)));
+        let rest;
+        let (error, list) = match elevate {
+            Some(elevate) => {
+                let pane = cx.entity_id();
+                match (job, op) {
+                    (Some(job), Some(op)) => {
+                        let done = crate::op_center::item_count(op)
+                            .saturating_sub(super::elevate::failed_items(op, error));
+                        crate::op_center::OpCenter::ask_admin(cx, job, elevate, done, pane);
+                    }
+                    _ => self.admin_ask = Some(elevate),
+                }
+                // Permission is all it lacked: nothing else to report.
+                let Some(other) = super::elevate::other_failures(error) else {
+                    return;
+                };
+                rest = other;
+                (&rest, crate::shell::failure_list(&rest))
+            }
+            None => (error, list),
+        };
+        let retry = op.and_then(|op| retry_of(op, error));
+        if let (Some(job), Some(op)) = (job, retry.clone()) {
+            crate::op_center::OpCenter::set_retry(cx, job, op);
+        }
         let summary = match (error, op) {
             (
                 ShellError::Items { failed },
@@ -2369,30 +2403,10 @@ impl Explorer {
             ) => crate::shell::items_failed_in(failed, roots),
             _ => error.to_string(),
         };
-        let elevate = op
-            .and_then(|op| super::elevate::elevation_of(op, error))
-            .filter(|op| self.services.shell.can_elevate(&op_paths(op)));
-        let mut text = t!("ops.failed", op = t!(verb), error = summary).into_owned();
-        if let Some(elevate) = &elevate {
-            let needed = t!("elevate.needed");
-            crate::shell::add_sentence(&mut text, &needed);
-            if let Some(job) = job {
-                crate::op_center::OpCenter::set_elevate(cx, job, elevate.clone(), &needed);
-            }
-        }
-        if let Some(list) = crate::shell::failure_list(error) {
-            if let Some(job) = job {
-                crate::op_center::OpCenter::set_failures(cx, job, list.clone());
-            }
-            self.error_failures = Some((text.clone(), list));
-        } else {
-            self.error_failures = None;
-        }
+        let text = t!("ops.failed", op = t!(verb), error = summary).into_owned();
+        self.error_failures = list.map(|list| (text.clone(), list));
         self.error = Some(text);
-        self.error_action = match elevate {
-            Some(op) => Some(super::ErrorAction::Elevate(Box::new(op))),
-            None => retry.map(|op| super::ErrorAction::RetryOp(Box::new(op))),
-        };
+        self.error_action = retry.map(|op| super::ErrorAction::RetryOp(Box::new(op)));
     }
 
     /// Runs a failed operation again on the items that failed (the error toast's and the
@@ -2417,27 +2431,48 @@ impl Explorer {
 
     /// Runs an operation as administrator (#586): a copy or move settles its name conflicts with
     /// the user first, on the job's thread (`conflicts.rs`); the system's permission prompt is its
-    /// only window, it is listed in the operation center like a copy or delete (even a rename, so
-    /// something shows while the system asks), and there is nothing to undo (see
-    /// `Shell::file_op_elevated`).
-    pub(super) fn run_elevated(&mut self, op: FileOp, cx: &mut Context<Self>) {
+    /// only window, and there is nothing to undo (see `Shell::file_op_elevated`). `job` is the
+    /// card's job, which runs again with this progress handle; without one (a rename or a new
+    /// item, from its dialog) it isn't listed in the operation center: the dialog shows the wait.
+    pub(super) fn run_elevated(
+        &mut self,
+        op: FileOp,
+        job: Option<(u64, Arc<crate::shell::OpProgress>)>,
+        cx: &mut Context<Self>,
+    ) {
         let env = self.job_env(false, cx);
         let tx = self.events_tx.clone();
         self.running.start();
         self.notice.text = None;
         let verb = op.verb();
-        let (job, progress) = self.track_op(verb, op.subject(), true, cx);
+        let (job, progress) = match job {
+            Some((id, progress)) => {
+                self.running.progress = Some((Arc::clone(&progress), verb));
+                (Some(id), progress)
+            }
+            None => self.track_op(verb, op.subject(), false, cx),
+        };
         let dest = match &op {
             FileOp::Copy { dest, .. } | FileOp::Move { dest, .. } => Some(dest.clone()),
             _ => None,
         };
+        // A renamed or new item is selected once it is there, as after any rename.
+        let select = match &op {
+            FileOp::Rename { new_name, .. } => vec![Arc::from(new_name.as_str())],
+            FileOp::NewFolder { name, .. } | FileOp::NewFile { name, .. } => {
+                vec![Arc::from(name.as_str())]
+            }
+            _ => Vec::new(),
+        };
         let follow = OpFollowUp {
             dest: self.current_path().map(PathBuf::from),
+            select,
             elevated: true,
             ..OpFollowUp::default()
         };
         spawn_thread("file-op-elevated", move || {
             let (result, landed) = env.run_elevated(&op, &progress);
+            let refused = progress.refused.load(std::sync::atomic::Ordering::Relaxed);
             let _ = tx.send(AppEvent::OpFinished {
                 verb,
                 result,
@@ -2445,6 +2480,7 @@ impl Explorer {
                     job,
                     arrive: dest.zip(landed),
                     op: Some(Box::new(op)),
+                    refused,
                     ..follow
                 }),
             });
@@ -2567,6 +2603,17 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         self.running.finish();
+        if follow.refused {
+            match follow.job {
+                Some(id) => crate::op_center::OpCenter::admin_refused(cx, id),
+                None => self.admin_dialog_answered(true),
+            }
+            cx.notify();
+            return;
+        }
+        if follow.elevated && follow.job.is_none() {
+            self.admin_dialog_answered(false);
+        }
         // Delete, copy and move change free space, so refresh the sidebar capacity bars.
         self.refresh_disk_space();
         // Shelf items may have been moved or deleted.

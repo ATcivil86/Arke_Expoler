@@ -163,6 +163,13 @@ icons![
     Globe => "globe",
     Power => "power",
     Info => "info",
+    // What only administrators may change (#586)
+    Lock => "lock",
+    // The UAC shield on what runs as administrator, as Windows marks it (#586): a light edge,
+    // then its blue and gold quarters (see `components::uac_shield`)
+    UacShieldBase => "uac-shield-base",
+    UacShieldBlue => "uac-shield-blue",
+    UacShieldGold => "uac-shield-gold",
     History => "history",
     Clock => "clock",
     Calendar => "calendar",

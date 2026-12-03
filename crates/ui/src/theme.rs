@@ -1510,6 +1510,20 @@ pub fn usage_fill(used: f32) -> Rgba {
 pub fn danger_surface() -> Rgba {
     p().danger_surface
 }
+/// The UAC shield's colors (`components::uac_shield`): Windows' own, the same in every theme
+/// and accent, so the shield reads as the system's mark. Its light edge keeps it apart from an
+/// accent fill.
+pub fn uac_edge() -> Rgba {
+    hex(0xffffff)
+}
+/// The UAC shield's blue quarters.
+pub fn uac_blue() -> Rgba {
+    hex(0x2b6fd6)
+}
+/// The UAC shield's gold quarters.
+pub fn uac_gold() -> Rgba {
+    hex(0xf9c21b)
+}
 /// Cloud file available on this device (status icon, always paired with an icon).
 pub fn synced() -> Rgba {
     p().synced
