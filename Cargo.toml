@@ -209,12 +209,18 @@ opt-level = 3
 strip = "debuginfo"
 
 # For trying a build on a device (`cargo xtask build ... --fast`, ARM64 especially): fat LTO with
-# one codegen unit is the slowest combination to build. Not for releases, size budgets or
-# performance numbers, which stay on `release`.
+# one codegen unit is the slowest combination to build, so this one has no LTO and builds the
+# workspace crates incrementally. Not for releases, size budgets or performance numbers, which
+# stay on `release`.
 [profile.release-fast]
 inherits = "release"
-lto = "thin"
-codegen-units = 16
+lto = "off"
+codegen-units = 256
+incremental = true
+
+# Build scripts and proc macros run once per build; incremental data for them is wasted space.
+[profile.release-fast.build-override]
+incremental = false
 
 # GPUI and its Windows renderer with Arke's changes on top (third_party/README.md lists them).
 # Re-apply when gpui-pre is upgraded.

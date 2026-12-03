@@ -698,7 +698,7 @@ fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
     println!("building Arke {version} ({channel})...");
     let arches = arches(args)?;
     let target_dir = root().join("target").join("dist");
-    // `--fast`: thin LTO and 16 codegen units (`release-fast` in Cargo.toml), many minutes less
+    // `--fast`: no LTO, incremental (`release-fast` in Cargo.toml), many minutes less
     // than the fat-LTO release. Its exes go to dist-fast/, so `publish --prebuilt` never finds
     // them; release builds, size budgets and performance numbers stay on `release`.
     let fast = args.iter().any(|a| a == "--fast");
