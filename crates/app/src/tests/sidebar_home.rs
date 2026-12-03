@@ -55,7 +55,20 @@ fn pin_folders_favorites_and_expand_the_tree(cx: &mut TestAppContext) {
 
     // Tree: expanding b lists subfolders (no files) in the background, in case-insensitive natural
     // order. Folders without subfolders are detected up front (no expand chevron).
-    ws.update(cx, |ws, cx| ws.toggle_expand_for_test(b.clone(), cx));
+    // Pinned to the list, b's row has a chevron to click.
+    let pin = b.clone();
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(move |st| st.pinned = vec![pin], cx));
+    });
+    let chevron: &'static str = format!("fchev-0-{}", b.display()).leak();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while cx.debug_bounds(chevron).is_none() {
+        assert!(Instant::now() < deadline, "{chevron} never drawn");
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    click_drawn(cx, chevron);
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         cx.run_until_parked();

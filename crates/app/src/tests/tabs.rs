@@ -1907,21 +1907,42 @@ fn a_page_over_a_folder_does_not_mark_the_folder_in_the_sidebar(cx: &mut TestApp
     let (ws, cx) = setup_workspace(cx, fs, r"C:\Users\me\Downloads");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "downloads", loaded(r"C:\Users\me\Downloads"));
-    let here = |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.sidebar_here_for_test(cx));
-    assert_eq!(here(cx), Some(p(r"C:\Users\me\Downloads")));
+    // Downloads is a favorite tile, the sidebar row that marks it.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.favorites = Some(vec![p(r"C:\Users\me\Downloads")]),
+                cx,
+            );
+        });
+    });
+    screen::connect(cx);
+    // The rows the sidebar marks as the current folder ("selected" for a screen reader).
+    let here = |cx: &mut VisualTestContext| -> Vec<String> {
+        screen::Screen::read(cx)
+            .with_role("TreeItem")
+            .filter(|n| n.selected() == Some(true))
+            .map(|n| n.label().to_owned())
+            .collect()
+    };
+    let downloads = vec!["Downloads".to_owned()];
+    let none: Vec<String> = Vec::new();
+    assert_eq!(here(cx), downloads);
 
     open_home(cx, false);
-    assert_eq!(here(cx), None, "Home covers Downloads");
+    assert_eq!(here(cx), none, "Home covers Downloads");
     cx.dispatch_action(crate::workspace::OpenSettings);
-    assert_eq!(here(cx), None, "Settings covers Downloads");
+    assert_eq!(here(cx), none, "Settings covers Downloads");
     close_settings(cx);
     let home = t!("home.title").into_owned();
     assert_eq!(shown_page(cx), Some(home));
-    assert_eq!(here(cx), None, "back on Home");
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_home_for_test(window, cx)));
+    assert_eq!(here(cx), none, "back on Home");
+    // Back from Home: the folder it was opened over.
+    click_nav_button(cx, true);
+    assert_eq!(shown_page(cx), None);
     assert_eq!(
         here(cx),
-        Some(p(r"C:\Users\me\Downloads")),
+        downloads,
         "the folder is marked again once nothing covers it"
     );
 
@@ -1935,11 +1956,7 @@ fn a_page_over_a_folder_does_not_mark_the_folder_in_the_sidebar(cx: &mut TestApp
         }
         assert!(shown_page(cx).is_some());
         let tabs = tab_names(cx);
-        cx.update(|window, cx| {
-            ws.update(cx, |ws, cx| {
-                ws.sidebar_open_for_test(p(r"C:\Users\me\Downloads"), window, cx);
-            });
-        });
+        click_drawn(cx, "tile Downloads");
         wait_until(
             cx,
             &view,
@@ -1947,7 +1964,7 @@ fn a_page_over_a_folder_does_not_mark_the_folder_in_the_sidebar(cx: &mut TestApp
             loaded(r"C:\Users\me\Downloads"),
         );
         assert_eq!(shown_page(cx), None);
-        assert_eq!(here(cx), Some(p(r"C:\Users\me\Downloads")));
+        assert_eq!(here(cx), downloads);
         assert_eq!(tab_names(cx).len(), tabs.len(), "the tab stays");
     }
 }

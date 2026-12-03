@@ -1594,18 +1594,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         MOVE_LATER,
     ),
     ("app/workspace/sidebar/tiles.rs tile_lift_for_test", MOTION),
-    (
-        "app/workspace/sidebar/tree.rs sidebar_here_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/tree.rs toggle_expand_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/tree.rs toggle_favorite_expand_for_test",
-        MOVE_LATER,
-    ),
     ("app/workspace/tabdrag.rs tab_lifted_for_test", MOTION),
     ("app/workspace/tabdrag.rs tab_slide_from_for_test", MOTION),
     ("app/workspace/tabghost.rs tab_ghost_shown_for_test", DRAWN),
