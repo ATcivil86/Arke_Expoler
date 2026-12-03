@@ -324,6 +324,12 @@ impl Explorer {
                 }
             }
             InputEvent::Confirm => {
+                // In the empty box: into the search panel, so the scope and filters are reached
+                // without Tab stopping there (#795).
+                if self.query.is_empty() && self.filter_input.read(cx).text().is_empty() {
+                    self.enter_panel(window, cx);
+                    return;
+                }
                 // On "Similar results": opens or closes them.
                 if self.search.mode && self.similar_focused() {
                     self.toggle_similar(cx);

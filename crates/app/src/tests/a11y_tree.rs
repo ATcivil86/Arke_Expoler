@@ -338,12 +338,12 @@ fn the_pane_row_works_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(region, "list", "Escape goes back to the list");
 }
 
-/// The search panel (scope, filters, contents) and the pane row (sort, view, preview, split...)
-/// are one Tab stop each: from the search box a single Tab enters the panel, a second one leaves it
-/// for the list, and the arrows reach every control inside. Tab goes over the row's buttons in one
-/// step (#322).
+/// The search panel (scope, filters, contents) is no Tab stop: Tab goes from the search box to
+/// the list, as in File Explorer (#795), Alt+Down enters the panel, the arrows reach every
+/// control inside and Tab leaves it. The pane row (sort, view, preview, split...) is one Tab stop:
+/// Tab goes over its buttons in one step (#322).
 #[gpui::test]
-fn the_search_panel_and_the_pane_row_are_one_tab_stop_each(cx: &mut TestAppContext) {
+fn tab_passes_the_search_panel_and_crosses_the_pane_row(cx: &mut TestAppContext) {
     use crate::explorer::scope::{PanelItem, Scope};
     use arke_core::index_query::Facet;
     let (_ws, cx) = window(cx);
@@ -358,6 +358,10 @@ fn the_search_panel_and_the_pane_row_are_one_tab_stop_each(cx: &mut TestAppConte
     assert_eq!(stop(cx), "search");
     assert!(!panel(cx).0, "the box has the keyboard");
     cx.simulate_keystrokes("tab");
+    assert_eq!(stop(cx), "list0", "Tab passes the panel by");
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(stop(cx), "search");
+    cx.simulate_keystrokes("alt-down");
     assert_eq!(stop(cx), "search");
     assert_eq!(
         panel(cx),
@@ -369,7 +373,7 @@ fn the_search_panel_and_the_pane_row_are_one_tab_stop_each(cx: &mut TestAppConte
     cx.simulate_keystrokes("down");
     assert_eq!(panel(cx).1, Some(on(PanelItem::Contents)));
     cx.simulate_keystrokes("tab");
-    assert_eq!(stop(cx), "list0", "the second Tab leaves the panel");
+    assert_eq!(stop(cx), "list0", "Tab leaves the panel");
 
     // Backwards: the box, then the row.
     cx.simulate_keystrokes("shift-tab");

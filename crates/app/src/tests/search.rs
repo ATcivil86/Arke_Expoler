@@ -615,7 +615,7 @@ fn whole_computer_search_includes_chosen_network_locations(cx: &mut TestAppConte
     cx.dispatch_action(FocusFilter);
     cx.simulate_input("report");
     // Into the search panel, End: the last scope (this PC).
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("alt-down");
     cx.simulate_keystrokes("end");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -694,8 +694,8 @@ fn search_box_scopes_reach_the_whole_computer(cx: &mut TestAppContext) {
     cx.dispatch_action(FocusFilter);
     cx.simulate_input("quarterly");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
-    // Tab goes into the search panel, onto the selected scope; Right selects the next one.
-    cx.simulate_keystrokes("tab");
+    // Alt+Down goes into the search panel, onto the selected scope; Right selects the next one.
+    cx.simulate_keystrokes("alt-down");
     cx.simulate_keystrokes("right");
     wait_until(cx, &view, "nothing found in subfolders", |v| {
         v.scope() == Scope::Subfolders && v.search.results.as_ref().is_some_and(|r| !r.searching)
@@ -777,7 +777,7 @@ fn search_panel_keyboard(cx: &mut TestAppContext) {
     let on = |item| (true, Some(panel_name(item)), None);
     let menu = |facet, row| Some((filter_name(facet), Some(row)));
 
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("alt-down");
     cx.run_until_parked();
     assert_eq!(state(cx), on(PanelItem::Scope(Scope::Here)));
     cx.simulate_keystrokes("down");
@@ -813,7 +813,7 @@ fn search_panel_keyboard(cx: &mut TestAppContext) {
     assert_eq!(view.update(cx, |v, _| v.query.clone()), r#"content:"memo""#);
 
     // Letters typed in the panel go on into the box; Esc in the panel closes it.
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("alt-down");
     assert!(state(cx).0);
     cx.simulate_keystrokes("x");
     cx.run_until_parked();
@@ -822,7 +822,7 @@ fn search_panel_keyboard(cx: &mut TestAppContext) {
         r#"content:"memo"x"#
     );
     assert!(!state(cx).0);
-    cx.simulate_keystrokes("tab escape");
+    cx.simulate_keystrokes("alt-down escape");
     cx.run_until_parked();
     assert!(!state(cx).0);
     assert!(!panel_shown(cx), "Esc closes the panel");
@@ -1078,4 +1078,40 @@ fn filter_menu_closes_on_a_press_outside(cx: &mut TestAppContext) {
         point(type_button.right() - px(2.), type_button.center().y),
     );
     assert_eq!(menu(cx), None, "its own button's right end closes it");
+}
+
+/// Tab passes the search panel by, as File Explorer's search box does (#795): a screen reader
+/// user tabbing round reaches the files. Enter in the empty box, or
+/// Alt+Down, moves into the panel instead, and Esc closes it.
+#[gpui::test]
+fn tab_passes_the_search_panel_by(cx: &mut TestAppContext) {
+    use crate::explorer::scope::{PanelItem, Scope};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\k", vec![file("a.txt", 1), file("b.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\k");
+    wait_until(cx, &view, "load", loaded(r"C:\k"));
+    let on = (true, Some(panel_name(PanelItem::Scope(Scope::Here))), None);
+
+    cx.dispatch_action(FocusFilter);
+    cx.run_until_parked();
+    assert!(panel_shown(cx), "the panel shows under the focused box");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    // On to the list is the workspace's part (`sidebar_keys.rs`); this view has none.
+    assert!(!panel_read(cx).0, "Tab doesn't stop in the panel");
+
+    cx.dispatch_action(FocusFilter);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        panel_read(cx),
+        on,
+        "Enter in the empty box goes into the panel"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!panel_shown(cx), "Esc closes the panel");
+    cx.simulate_keystrokes("alt-down");
+    cx.run_until_parked();
+    assert_eq!(panel_read(cx), on, "Alt+Down goes into the panel");
 }

@@ -371,21 +371,21 @@ scope.search_in_hint:
   pt-BR: "%{name} e tudo dentro dela"
   ja: "%{name} とその下のすべて"
 scope.chip_tip:
-  en: Search options (Tab)
-  zh-TW: 搜尋選項（Tab）
-  zh-CN: 搜索选项（Tab）
-  de: Suchoptionen (Tab)
-  es: Opciones de búsqueda (Tab)
-  pt-BR: Opções de pesquisa (Tab)
-  ja: 検索オプション (Tab)
-scope.tab_hint:
-  en: Tab for options
-  zh-TW: 按 Tab 調整選項
-  zh-CN: 按 Tab 调整选项
-  de: Tab für Optionen
-  es: Tab para ver opciones
-  pt-BR: Tab para opções
-  ja: Tab でオプション
+  en: Search options (Alt+↓)
+  zh-TW: 搜尋選項（Alt+↓）
+  zh-CN: 搜索选项（Alt+↓）
+  de: Suchoptionen (Alt+↓)
+  es: Opciones de búsqueda (Alt+↓)
+  pt-BR: Opções de pesquisa (Alt+↓)
+  ja: 検索オプション (Alt+↓)
+scope.open_hint:
+  en: Alt+↓ for options
+  zh-TW: 按 Alt+↓ 調整選項
+  zh-CN: 按 Alt+↓ 调整选项
+  de: Alt+↓ für Optionen
+  es: Alt+↓ para ver opciones
+  pt-BR: Alt+↓ para opções
+  ja: Alt+↓ でオプション
 scope.keys_hint:
   en: "Arrows to move · Enter to choose · Esc to close"
   zh-TW: "方向鍵移動 · Enter 選擇 · Esc 關閉"

@@ -185,7 +185,9 @@ opens the path in the same tab, and Esc goes back to Home.
 | Backspace | At the start of the box, remove the last filter token (type, size, date) |
 | Space | After a filter typed in the box (`ext:pdf`, `size:>1mb`...), make it a token |
 | Esc | In the box, clear the text and its filter tokens |
-| Tab, Shift+Tab | From the box into the search panel (scope and filters); inside it, row by row; back to the box |
+| Tab | From the box on to the file list, past the search panel |
+| Alt+Down, or Enter in the empty box | Into the search panel (scope and filters) |
+| Tab, Shift+Tab | In the search panel: on to the file list, back to the box |
 | Up, Down, Left, Right, Home, End | Move inside the panel; the scopes are a radio group, Left and Right choose one |
 | Enter or Space | Use the row under the cursor |
 | Delete or Backspace | Remove the filter under the cursor |

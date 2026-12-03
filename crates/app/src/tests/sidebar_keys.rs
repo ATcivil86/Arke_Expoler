@@ -593,9 +593,10 @@ fn tab_goes_on_from_the_search_box_the_path_bar_and_the_tree(cx: &mut TestAppCon
     assert!(last.starts_with("toolbar:"), "{last}");
     key(cx, "tab");
     assert_eq!(stop(&ws, cx), "search", "and forward again");
-    // Into the panel (scope, filters and contents are one stop), and past it to the list.
-    let after = round_to(&ws, cx, "tab", "list0");
-    assert_eq!(after, ["search"], "the box, the panel, then the list");
+    // Past the search panel straight to the list, as in File Explorer (#795): Alt+Down is
+    // the way into the panel.
+    key(cx, "tab");
+    assert_eq!(stop(&ws, cx), "list0", "the box, then the list");
 
     key(cx, "ctrl-l");
     assert_eq!(stop(&ws, cx), "path");
