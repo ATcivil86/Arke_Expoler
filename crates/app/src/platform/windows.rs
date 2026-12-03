@@ -2710,15 +2710,10 @@ fn cloud_roots() -> Vec<crate::cloud_places::SyncRoot> {
             let root = roots.GetAt(ix)?;
             let path = PathBuf::from(root.Path()?.cast::<IStorageItem>()?.Path()?.to_string());
             let name = root.DisplayNameResource()?.to_string();
-            // Business accounts get folders like "OneDrive - Contoso", clearer than "OneDrive".
             let folder = path
                 .file_name()
                 .map_or_default(|n| n.to_string_lossy().into_owned());
-            let label = if name.is_empty() || folder.starts_with(&name) {
-                folder
-            } else {
-                name
-            };
+            let label = crate::cloud_places::root_label(&name, folder);
             let id = root.Id()?.to_string();
             let provider = id.split('!').next().unwrap_or_default().to_owned();
             if !out

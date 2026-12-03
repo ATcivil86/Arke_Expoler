@@ -29,6 +29,17 @@ pub(crate) struct Pinned {
     pub(crate) path: PathBuf,
 }
 
+/// What a sync root is called: its folder's own name (#801), so a folder named `工作專案` synced
+/// by Synology Drive isn't shown as "Synology Drive" and OneDrive's "OneDrive - Contoso" stays.
+/// The provider's display name only stands in for a root with no folder name (a drive root).
+pub(crate) fn root_label(display_name: &str, folder: String) -> String {
+    if folder.is_empty() {
+        display_name.to_owned()
+    } else {
+        folder
+    }
+}
+
 /// The cloud folders to list, as (label, path), in the order of the sync roots.
 pub(crate) fn pick(roots: &[SyncRoot], pinned: &[Pinned]) -> Vec<(String, PathBuf)> {
     let pinned_keys: Vec<String> = pinned.iter().map(|p| key(&p.path)).collect();
@@ -88,6 +99,25 @@ mod tests {
 
     fn labels(list: &[(String, PathBuf)]) -> Vec<&str> {
         list.iter().map(|(l, _)| l.as_str()).collect()
+    }
+
+    #[test]
+    fn a_root_is_named_after_its_folder_not_the_provider() {
+        assert_eq!(root_label("Synology Drive", "工作專案".into()), "工作專案");
+        assert_eq!(
+            root_label("OneDrive", "OneDrive - Contoso".into()),
+            "OneDrive - Contoso"
+        );
+        assert_eq!(root_label("OneDrive", "OneDrive".into()), "OneDrive");
+        assert_eq!(root_label("Synology Drive", String::new()), "Synology Drive");
+    }
+
+    #[test]
+    fn a_synced_folder_keeps_its_own_name_when_listed() {
+        let label = root_label("Synology Drive", "工作專案".into());
+        let roots = [root("SynologyDrive", &label, r"C:\Users\me\工作專案")];
+        let pinned = [pin("Synology Drive", r"C:\Users\me\工作專案")];
+        assert_eq!(labels(&pick(&roots, &pinned)), ["工作專案"]);
     }
 
     #[test]
