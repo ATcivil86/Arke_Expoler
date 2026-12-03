@@ -697,26 +697,9 @@ impl TextInput {
         cx.notify();
     }
 
-    /// Whether `position` is over the selected text.
-    fn over_selection(&self, position: Point<Pixels>) -> bool {
-        if self.selected_range.is_empty() {
-            return false;
-        }
-        let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
-        else {
-            return false;
-        };
-        if position.y < bounds.top() || position.y > bounds.bottom() {
-            return false;
-        }
-        let x = position.x - bounds.left() + self.scroll_x;
-        let from = line.x_for_index(self.display_offset(self.selected_range.start));
-        let to = line.x_for_index(self.display_offset(self.selected_range.end));
-        x >= from && x <= to
-    }
-
-    /// Right-click: keeps the selection when it lands on it, otherwise puts the caret there (like
-    /// a Windows edit box), then opens the edit menu.
+    /// Right-click: keeps the selection wherever in the box it lands, so Cut and Copy act on it,
+    /// as in Notepad and File Explorer's address bar and rename box (#693). Without a selection
+    /// it puts the caret there. Then it opens the edit menu.
     fn on_right_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -727,7 +710,7 @@ impl TextInput {
         cx.stop_propagation();
         window.focus(&self.focus_handle, cx);
         self.is_selecting = false;
-        if !self.over_selection(event.position) {
+        if self.selected_range.is_empty() {
             self.move_to(self.index_for_mouse_position(event.position), window, cx);
         }
         self.show_menu(event.position, cx);
@@ -1203,6 +1186,73 @@ fn follow_caret(scroll: Pixels, caret: Pixels, text_width: Pixels, field_width: 
     scroll.clamp(Pixels::ZERO, (text_width - view).max(Pixels::ZERO))
 }
 
+/// Where the selected text is drawn on a line: the horizontal spans of the glyphs whose text
+/// offsets are in `range`, left to right, as `(first, rest)` so a selection drawn as one span
+/// (all left-to-right text, the usual case) allocates nothing.
+///
+/// `glyphs` gives each glyph's left edge and the text offset it draws. A glyph reaches to the
+/// next glyph on its right, the last one to `width`. Right-to-left text puts glyphs out of
+/// text order, so a selection can be several spans, and shaping can report runs out of visual
+/// order (#692); then the glyphs are sorted by position first.
+fn selection_spans<I>(
+    glyphs: I,
+    width: Pixels,
+    range: &Range<usize>,
+) -> (Option<Range<Pixels>>, Vec<Range<Pixels>>)
+where
+    I: Iterator<Item = (Pixels, usize)> + Clone,
+{
+    let mut first = None;
+    let mut rest = Vec::new();
+    let mut emit = |span: Range<Pixels>| {
+        if first.is_none() {
+            first = Some(span);
+        } else {
+            rest.push(span);
+        }
+    };
+    if glyphs.clone().is_sorted_by_key(|(x, _)| x) {
+        spans_of_sorted(glyphs, width, range, &mut emit);
+    } else {
+        let mut sorted: Vec<(Pixels, usize)> = glyphs.collect();
+        sorted.sort_by_key(|&(x, _)| x);
+        spans_of_sorted(sorted.into_iter(), width, range, &mut emit);
+    }
+    (first, rest)
+}
+
+/// [`selection_spans`] for glyphs already left to right: each stretch of selected glyphs side by
+/// side is one span.
+fn spans_of_sorted(
+    glyphs: impl Iterator<Item = (Pixels, usize)>,
+    width: Pixels,
+    range: &Range<usize>,
+    emit: &mut impl FnMut(Range<Pixels>),
+) {
+    let mut open: Option<Pixels> = None;
+    for (x, index) in glyphs {
+        match (open, range.contains(&index)) {
+            (None, true) => open = Some(x),
+            (Some(start), false) => {
+                emit(start..x);
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(start) = open {
+        emit(start..width);
+    }
+}
+
+/// Every glyph of `line`: its left edge and the text offset it draws.
+fn glyph_edges(line: &ShapedLine) -> impl Iterator<Item = (Pixels, usize)> + Clone {
+    line.runs
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .map(|glyph| (glyph.position.x, glyph.index))
+}
+
 struct TextElement {
     input: Entity<TextInput>,
 }
@@ -1210,7 +1260,9 @@ struct TextElement {
 struct PrepaintState {
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
+    /// The selection's first rectangle, and any more where right-to-left text splits it.
     selection: Option<PaintQuad>,
+    more_selection: Vec<PaintQuad>,
     scroll_x: Pixels,
 }
 
@@ -1319,9 +1371,10 @@ impl Element for TextElement {
             follow_caret(input.scroll_x, cursor_pos, line.width(), bounds.size.width)
         };
         let left = bounds.left() - scroll_x;
-        let (selection, cursor) = if selected_range.is_empty() {
+        let (selection, more_selection, cursor) = if selected_range.is_empty() {
             (
                 None,
+                Vec::new(),
                 Some(fill(
                     Bounds::new(
                         point(left + cursor_pos, bounds.top()),
@@ -1331,21 +1384,23 @@ impl Element for TextElement {
                 )),
             )
         } else {
-            (
-                Some(fill(
+            let quad = |span: Range<Pixels>| {
+                fill(
                     Bounds::from_corners(
-                        point(left + line.x_for_index(selected_range.start), bounds.top()),
-                        point(left + line.x_for_index(selected_range.end), bounds.bottom()),
+                        point(left + span.start, bounds.top()),
+                        point(left + span.end, bounds.bottom()),
                     ),
                     theme::text_selection(),
-                )),
-                None,
-            )
+                )
+            };
+            let (first, rest) = selection_spans(glyph_edges(&line), line.width(), &selected_range);
+            (first.map(&quad), rest.into_iter().map(&quad).collect(), None)
         };
         PrepaintState {
             line: Some(line),
             cursor,
             selection,
+            more_selection,
             scroll_x,
         }
     }
@@ -1389,6 +1444,9 @@ impl Element for TextElement {
         );
         window.with_content_mask(Some(gpui::ContentMask { bounds: mask }), |window| {
             if let Some(selection) = prepaint.selection.take() {
+                window.paint_quad(selection);
+            }
+            for selection in prepaint.more_selection.drain(..) {
                 window.paint_quad(selection);
             }
             if let Err(err) = line.paint(
@@ -1859,6 +1917,78 @@ mod scroll_tests {
             ),
             crate::theme::scaled_px(120.) - view
         );
+    }
+}
+
+#[cfg(test)]
+mod selection_span_tests {
+    use super::*;
+
+    /// The selection's spans for glyphs given as (left edge, text offset), in the order shaping
+    /// reports them, each 10 px wide.
+    fn spans(glyphs: &[(f32, usize)], range: Range<usize>) -> Vec<Range<Pixels>> {
+        let width = px(glyphs.iter().map(|&(x, _)| x).fold(0., f32::max) + 10.);
+        let glyphs = glyphs.iter().map(|&(x, index)| (px(x), index));
+        let (first, rest) = selection_spans(glyphs, width, &range);
+        first.into_iter().chain(rest).collect()
+    }
+
+    fn span(from: f32, to: f32) -> Range<Pixels> {
+        px(from)..px(to)
+    }
+
+    #[test]
+    fn left_to_right_text_is_one_span_without_allocating() {
+        // "abcdef"
+        let glyphs = [(0., 0), (10., 1), (20., 2), (30., 3), (40., 4), (50., 5)];
+        assert_eq!(spans(&glyphs, 2..4), [span(20., 40.)]);
+        assert_eq!(spans(&glyphs, 4..6), [span(40., 60.)]);
+        assert_eq!(spans(&glyphs, 0..6), [span(0., 60.)]);
+
+        let edges = glyphs.iter().map(|&(x, index)| (px(x), index));
+        let (first, rest) = selection_spans(edges, px(60.), &(0..6));
+        assert_eq!(first, Some(span(0., 60.)));
+        assert_eq!(rest.capacity(), 0, "no allocation for a single span");
+    }
+
+    #[test]
+    fn right_to_left_text_is_selected_from_the_right() {
+        // "\u{5d0}\u{5d1}\u{5d2}\u{5d3}" (two bytes a letter), drawn right to left.
+        let glyphs = [(0., 6), (10., 4), (20., 2), (30., 0)];
+        assert_eq!(spans(&glyphs, 0..8), [span(0., 40.)], "everything");
+        assert_eq!(spans(&glyphs, 0..2), [span(30., 40.)], "the first letter");
+        assert_eq!(spans(&glyphs, 2..6), [span(10., 30.)]);
+    }
+
+    #[test]
+    fn a_selection_across_directions_is_split() {
+        // "ab \u{5d0}\u{5d1}\u{5d2} cd": the Hebrew word is drawn reversed.
+        let glyphs = [
+            (0., 0),
+            (10., 1),
+            (20., 2),
+            (30., 7),
+            (40., 5),
+            (50., 3),
+            (60., 9),
+            (70., 10),
+            (80., 11),
+        ];
+        assert_eq!(spans(&glyphs, 0..12), [span(0., 90.)], "everything");
+        // "b \u{5d0}": "b" and the space on the left, the first Hebrew letter at the word's right.
+        assert_eq!(spans(&glyphs, 1..5), [span(10., 30.), span(50., 60.)]);
+        assert!(spans(&glyphs, 12..12).is_empty());
+    }
+
+    /// Shaping reported two right-to-left words in text order, the word drawn on the right first
+    /// (#692): Select All used to cover only that word.
+    #[test]
+    fn runs_out_of_visual_order_are_sorted() {
+        // "\u{5d0}\u{5d1} \u{5d2}\u{5d3}", drawn as "\u{5d3}\u{5d2} \u{5d1}\u{5d0}".
+        let glyphs = [(30., 2), (40., 0), (20., 4), (0., 7), (10., 5)];
+        assert_eq!(spans(&glyphs, 0..9), [span(0., 50.)], "everything");
+        assert_eq!(spans(&glyphs, 0..4), [span(30., 50.)], "the first word");
+        assert_eq!(spans(&glyphs, 5..9), [span(0., 20.)], "the second word");
     }
 }
 
