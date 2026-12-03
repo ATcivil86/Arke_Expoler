@@ -49,7 +49,12 @@ fn enter_right_after_renaming_opens_the_new_name(cx: &mut TestAppContext) {
     });
 
     release.send(()).unwrap();
-    wait_until(cx, &view, "entered under the new name", loaded(r"C:\r\projects"));
+    wait_until(
+        cx,
+        &view,
+        "entered under the new name",
+        loaded(r"C:\r\projects"),
+    );
     view.update(cx, |v, _| {
         assert!(v.error.is_none(), "{:?}", v.error);
         assert_eq!(names(v), ["inside.txt"]);

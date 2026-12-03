@@ -189,9 +189,10 @@ impl Scanner<'_> {
     /// inside it nor around it: the items would land on themselves or inside themselves.
     fn may_enter(&self, source: &Path, target: &Path, existing: &Entry) -> bool {
         existing.kind == EntryKind::Dir
-            || self.fs.read_link(target).is_ok_and(|points| {
-                !is_within(&points, source) && !is_within(source, &points)
-            })
+            || self
+                .fs
+                .read_link(target)
+                .is_ok_and(|points| !is_within(&points, source) && !is_within(source, &points))
     }
 
     /// `name` is put into `folder` under its own name.

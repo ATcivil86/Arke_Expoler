@@ -412,11 +412,10 @@ impl PreviewPane {
                     .flex()
                     .items_start()
                     .gap(theme::s_12())
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(kind_icon(known_kind(&preview.path, &preview.entry), theme::icon_lg())),
-                    )
+                    .child(div().flex_none().child(kind_icon(
+                        known_kind(&preview.path, &preview.entry),
+                        theme::icon_lg(),
+                    )))
                     .child(
                         div()
                             .debug_selector(|| "pane-name".into())

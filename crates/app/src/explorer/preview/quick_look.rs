@@ -402,7 +402,10 @@ impl PreviewPane {
             .gap(theme::s_12())
             .pl(theme::s_16())
             .pr(theme::s_8())
-            .child(kind_icon(known_kind(&preview.path, &preview.entry), theme::icon_lg()))
+            .child(kind_icon(
+                known_kind(&preview.path, &preview.entry),
+                theme::icon_lg(),
+            ))
             .child(
                 div()
                     .flex_1()
@@ -508,7 +511,9 @@ impl PreviewPane {
                     }
                 }
                 match body {
-                    PreviewBody::Image { width, height, .. } if shows_pixel_size(&preview.path, entry) => {
+                    PreviewBody::Image { width, height, .. }
+                        if shows_pixel_size(&preview.path, entry) =>
+                    {
                         parts.push(format!("{width} × {height}"));
                     }
                     PreviewBody::Pdf(view) => {

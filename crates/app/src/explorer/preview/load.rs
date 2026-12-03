@@ -528,13 +528,11 @@ pub(super) fn load(
         // A frame, or an audio file's cover art, as in the icons view (made by Windows in the
         // thumbnail host). The picture's size is not the file's, so no dimensions are shown for
         // it ([`shows_pixel_size`]).
-        FileKind::Video | FileKind::Audio if size > 0 && !entry.is_cloud_placeholder() => {
-            shell
-                .video_thumbnail(path, IMAGE_SIDE)
-                .ok()
-                .flatten()
-                .map_or(PreviewData::Nothing, picture_data)
-        }
+        FileKind::Video | FileKind::Audio if size > 0 && !entry.is_cloud_placeholder() => shell
+            .video_thumbnail(path, IMAGE_SIDE)
+            .ok()
+            .flatten()
+            .map_or(PreviewData::Nothing, picture_data),
         FileKind::Text | FileKind::Code => {
             let Ok(bytes) = fs.read_head(path, TEXT_HEAD) else {
                 return PreviewData::Nothing;

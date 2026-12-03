@@ -1877,12 +1877,7 @@ impl Explorer {
 
     /// A rename finished: opens the item under its new name if it was opened meanwhile. A
     /// rename that failed or was cancelled opens nothing; its error says why.
-    fn finish_rename_in_flight(
-        &mut self,
-        op: Option<&FileOp>,
-        done: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn finish_rename_in_flight(&mut self, op: Option<&FileOp>, done: bool, cx: &mut Context<Self>) {
         let Some(FileOp::Rename { path, .. }) = op else {
             return;
         };
@@ -2613,7 +2608,7 @@ impl Explorer {
             matches!(result, Ok(OpOutcome::Done)),
             cx,
         );
-        let here =follow.dest.is_none() || follow.dest.as_deref() == self.current_path();
+        let here = follow.dest.is_none() || follow.dest.as_deref() == self.current_path();
         // Servers send no change notifications: relist to show what the operation changed.
         if self
             .current_path()
