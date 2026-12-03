@@ -109,7 +109,10 @@ mod tests {
             "OneDrive - Contoso"
         );
         assert_eq!(root_label("OneDrive", "OneDrive".into()), "OneDrive");
-        assert_eq!(root_label("Synology Drive", String::new()), "Synology Drive");
+        assert_eq!(
+            root_label("Synology Drive", String::new()),
+            "Synology Drive"
+        );
     }
 
     #[test]

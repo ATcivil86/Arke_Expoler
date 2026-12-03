@@ -907,7 +907,7 @@ fn redo_replays_what_the_operation_actually_did() {
 /// still show at once, because the list is read again when the operation finishes.
 #[gpui::test]
 fn operations_in_a_wsl_folder_update_the_list_without_events(cx: &mut TestAppContext) {
-    let wsl = r"\wsl.localhost\Ubuntu\home";
+    let wsl = r"\\wsl.localhost\Ubuntu\home";
     let fs = FakeFs::new();
     fs.insert_dir(wsl, vec![dir("old"), dir("gone"), file("a.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
