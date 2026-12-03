@@ -41,8 +41,28 @@ fn open(
     (ws, view, cx)
 }
 
-fn row_text(cx: &mut VisualTestContext, view: &Entity<Explorer>) -> Option<String> {
-    view.update(cx, |v, cx| v.status_chip_text_for_test(cx))
+/// The panes' status rows a screen reader finds, left to right: what each says. A row reads its
+/// count and its selection as one line, ", " between them ("3 items, 1 selected · 12 B").
+pub(super) fn status_rows(cx: &mut VisualTestContext) -> Vec<String> {
+    screen::connect(cx);
+    screen::Screen::read(cx)
+        .in_order()
+        .into_iter()
+        .filter(|n| {
+            n.role() == "Status"
+                && n.json()["element_id"]
+                    .as_str()
+                    .is_some_and(|id| id.contains("\"status-row\""))
+        })
+        .map(|n| n.label().to_owned())
+        .collect()
+}
+
+/// The one pane's status row, as a screen reader reads it; `None` where none is drawn.
+fn row_text(cx: &mut VisualTestContext) -> Option<String> {
+    let rows = status_rows(cx);
+    assert!(rows.len() <= 1, "one pane, one row: {rows:?}");
+    rows.into_iter().next()
 }
 
 fn set_row(cx: &mut VisualTestContext, on: bool) {
@@ -67,8 +87,8 @@ fn select(cx: &mut VisualTestContext, view: &Entity<Explorer>, names: &[&str]) {
 /// "3 items" in a thin row across the bottom of the paper, under the list.
 #[gpui::test]
 fn the_row_shows_the_item_count_under_the_list(cx: &mut TestAppContext) {
-    let (_ws, view, cx) = open(cx, 1200.);
-    assert_eq!(row_text(cx, &view).as_deref(), Some("3 items"));
+    let (_ws, _view, cx) = open(cx, 1200.);
+    assert_eq!(row_text(cx).as_deref(), Some("3 items"));
     let row = bounds(cx, "status-row");
     let paper = bounds(cx, "paper");
     let list = bounds(cx, "file-list");
@@ -101,30 +121,30 @@ fn a_selection_adds_its_count_and_size(cx: &mut TestAppContext) {
     select(cx, &view, &["a.txt"]);
     let one = t!("sel.count", count = "1");
     assert_eq!(
-        row_text(cx, &view),
-        Some(format!("3 items · {one} · {}", format_size(12)))
+        row_text(cx),
+        Some(format!("3 items, {one} · {}", format_size(12)))
     );
     assert!(cx.debug_bounds("status-row-selection").is_some());
     select(cx, &view, &["a.txt", "b.txt"]);
     let two = t!("sel.count", count = "2");
     assert_eq!(
-        row_text(cx, &view),
-        Some(format!("3 items · {two} · {}", format_size(42)))
+        row_text(cx),
+        Some(format!("3 items, {two} · {}", format_size(42)))
     );
     select(cx, &view, &[]);
-    assert_eq!(row_text(cx, &view).as_deref(), Some("3 items"));
+    assert_eq!(row_text(cx).as_deref(), Some("3 items"));
 }
 
 /// Settings › Files and folders hides the row and the list takes its room; turned on again it
 /// comes back.
 #[gpui::test]
 fn the_setting_hides_the_row(cx: &mut TestAppContext) {
-    let (_ws, view, cx) = open(cx, 1200.);
+    let (_ws, _view, cx) = open(cx, 1200.);
     let with_row = bounds(cx, "file-list");
     let row = bounds(cx, "status-row");
     set_row(cx, false);
     assert!(cx.debug_bounds("status-row").is_none());
-    assert_eq!(row_text(cx, &view), None);
+    assert_eq!(row_text(cx), None);
     let without = bounds(cx, "file-list");
     assert!(
         without.size.height >= with_row.size.height + row.size.height - px(1.),
@@ -132,7 +152,7 @@ fn the_setting_hides_the_row(cx: &mut TestAppContext) {
     );
     set_row(cx, true);
     assert!(cx.debug_bounds("status-row").is_some());
-    assert_eq!(row_text(cx, &view).as_deref(), Some("3 items"));
+    assert_eq!(row_text(cx).as_deref(), Some("3 items"));
 }
 
 /// Split view: each pane counts its own folder, in a row under its own list.
@@ -147,17 +167,15 @@ fn each_split_pane_has_its_own_row(cx: &mut TestAppContext) {
     });
     wait_until(cx, &right, "right pane", loaded(OTHER));
     settle(cx);
-    assert_eq!(row_text(cx, &left).as_deref(), Some("3 items"));
-    assert_eq!(row_text(cx, &right).as_deref(), Some("2 items"));
+    // Left to right: the left pane's row, then the right one's.
+    assert_eq!(status_rows(cx), ["3 items", "2 items"]);
     // A selection on one side shows in its row only.
     select(cx, &right, &["file_000000.txt"]);
     let one = t!("sel.count", count = "1");
-    assert!(
-        row_text(cx, &right).is_some_and(|t| t.contains(&*one)),
-        "{:?}",
-        row_text(cx, &right)
-    );
-    assert_eq!(row_text(cx, &left).as_deref(), Some("3 items"));
+    let rows = status_rows(cx);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[1].contains(&*one), "{rows:?}");
+    assert_eq!(rows[0], "3 items");
     // The row found is one pane's, not one across both.
     let row = bounds(cx, "status-row");
     assert!(row.size.width < px(1600.) / 2., "a row per pane: {row:?}");

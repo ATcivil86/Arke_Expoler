@@ -746,10 +746,7 @@ fn the_search_key_with_no_window_open_types_into_the_search(cx: &mut TestAppCont
     let window = workspaces(cx)[0];
     assert_eq!(page_of(window, cx), None, "Home opened over the search");
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
-    let view = window
-        .update(&mut vcx, |ws, _, _| ws.active_view().clone())
-        .unwrap();
-    assert!(vcx.update(|window, cx| view.read(cx).filter_focused_for_test(window, cx)));
+    assert!(super::search::in_search_box(&mut vcx));
 }
 
 /// The first window opened on a folder before the settings were read (a slow disk): once they

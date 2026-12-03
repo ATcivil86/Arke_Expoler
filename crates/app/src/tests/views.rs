@@ -144,7 +144,8 @@ fn view_options_flyout(cx: &mut TestAppContext) {
         view.update(cx, |v, _| v.view_options.is_open()),
         "stays open"
     );
-    view.update(cx, |v, cx| v.slide_icon_size_for_test(0.5, cx));
+    // A press at the slider's middle.
+    click(cx, "vo-icon-slider");
     let half = IconSize::from_fraction(0.5);
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, half));
     assert_eq!(half, IconSize::from_px(152.));

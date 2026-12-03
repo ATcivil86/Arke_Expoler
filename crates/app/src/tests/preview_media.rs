@@ -132,7 +132,7 @@ fn svg_files_are_rendered_in_the_preview(cx: &mut TestAppContext) {
     wait_until_app(cx, &view, "wide svg", |v, cx| {
         image_size(v, cx) == Some((1600, 800))
     });
-    let rows = view.update(cx, |v, cx| v.preview.read(cx).preview_info_for_test());
+    let rows = super::preview_info::info_rows(cx);
     assert!(
         rows.iter()
             .all(|(label, _)| *label != t!("preview.dimensions")),
@@ -297,12 +297,8 @@ fn gz_files_show_what_they_hold(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\logs");
     wait_until(cx, &view, "load", loaded(r"C:\logs"));
     open_pane(&view, cx, (1200., 900.));
-    let row = |view: &Entity<Explorer>, cx: &mut VisualTestContext, label: String| {
-        view.update(cx, |v, cx| v.preview.read(cx).preview_info_for_test())
-            .into_iter()
-            .find(|(l, _)| *l == label)
-            .map(|(_, value)| value)
-    };
+    let row =
+        |cx: &mut VisualTestContext, label: String| super::preview_info::info_value(cx, &label);
 
     cx.simulate_keystrokes("down");
     wait_until_app(cx, &view, "gz text", |v, cx| {
@@ -320,11 +316,11 @@ fn gz_files_show_what_they_hold(cx: &mut TestAppContext) {
         Some("id,name\n1,Ann".to_string())
     );
     assert_eq!(
-        row(&view, cx, t!("preview.gzip_name").to_string()).as_deref(),
+        row(cx, t!("preview.gzip_name").to_string()).as_deref(),
         Some("inner.csv")
     );
     assert_eq!(
-        row(&view, cx, t!("preview.gzip_size").to_string()),
+        row(cx, t!("preview.gzip_size").to_string()),
         Some(arke_core::format::format_size(text.len() as u64))
     );
 
@@ -337,11 +333,11 @@ fn gz_files_show_what_they_hold(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(
-        row(&view, cx, t!("preview.gzip_name").to_string()).as_deref(),
+        row(cx, t!("preview.gzip_name").to_string()).as_deref(),
         Some("b.bin")
     );
     assert_eq!(
-        row(&view, cx, t!("preview.gzip_size").to_string()),
+        row(cx, t!("preview.gzip_size").to_string()),
         Some(arke_core::format::format_size(binary.len() as u64))
     );
 
@@ -354,7 +350,7 @@ fn gz_files_show_what_they_hold(cx: &mut TestAppContext) {
                 Some(PreviewBody::Nothing)
             )
     });
-    assert_eq!(row(&view, cx, t!("preview.gzip_name").to_string()), None);
+    assert_eq!(row(cx, t!("preview.gzip_name").to_string()), None);
 }
 
 fn saved_split(cx: &mut VisualTestContext) -> Option<u16> {
@@ -512,7 +508,7 @@ fn videos_and_songs_list_their_media_details(cx: &mut TestAppContext) {
     wait_until_app(cx, &view, "the song's cover", |v, cx| {
         image_size(v, cx).is_some()
     });
-    let rows = view.update(cx, |v, cx| v.preview.read(cx).preview_info_for_test());
+    let rows = super::preview_info::info_rows(cx);
     assert!(
         rows.iter().all(|(l, _)| *l != label("preview.dimensions")
             && *l != label("preview.duration")
@@ -522,14 +518,13 @@ fn videos_and_songs_list_their_media_details(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("down");
     let duration = label("preview.duration");
-    wait_until_app(cx, &view, "the video's details", |v, cx| {
-        v.preview
-            .read(cx)
-            .preview_info_for_test()
+    let has_duration = |cx: &mut VisualTestContext| {
+        super::preview_info::info_rows(cx)
             .iter()
             .any(|(l, _)| *l == duration)
-    });
-    let rows = view.update(cx, |v, cx| v.preview.read(cx).preview_info_for_test());
+    };
+    wait_screen(cx, "the video's details", has_duration);
+    let rows = super::preview_info::info_rows(cx);
     let value = |key: &str| {
         rows.iter()
             .find(|(l, _)| *l == label(key))
@@ -541,21 +536,9 @@ fn videos_and_songs_list_their_media_details(cx: &mut TestAppContext) {
 
     // Back to the song and to the video again: its details come from the cache.
     cx.simulate_keystrokes("up");
-    wait_until_app(cx, &view, "the song again", |v, cx| {
-        v.preview
-            .read(cx)
-            .preview_info_for_test()
-            .iter()
-            .all(|(l, _)| *l != duration)
-    });
+    wait_screen(cx, "the song again", |cx| !has_duration(cx));
     cx.simulate_keystrokes("down");
-    wait_until_app(cx, &view, "the video's details again", |v, cx| {
-        v.preview
-            .read(cx)
-            .preview_info_for_test()
-            .iter()
-            .any(|(l, _)| *l == duration)
-    });
+    wait_screen(cx, "the video's details again", has_duration);
     let reads = shell.detail_reads.lock().clone();
     assert_eq!(
         reads.iter().filter(|p| p.ends_with("trip.mp4")).count(),

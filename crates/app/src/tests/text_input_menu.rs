@@ -319,7 +319,7 @@ fn right_click_on_the_empty_search_box_gives_a_working_edit_menu(cx: &mut TestAp
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
-    assert!(cx.update(|window, cx| view.read(cx).filter_focused_for_test(window, cx)));
+    assert!(super::search::in_search_box(cx));
     let open = rows(&input, cx).expect("edit menu open");
     assert_eq!(enabled(&open), [E::Paste]);
     // The menu is in a window of its own, over the panel and everything else in the window.
@@ -559,9 +559,7 @@ fn the_search_box_holding_a_query_takes_clicks_like_a_text_box(cx: &mut TestAppC
     // Down goes to the list: the box shows its query.
     cx.simulate_keystrokes("down");
     cx.run_until_parked();
-    let focused = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| view.read(cx).filter_focused_for_test(window, cx))
-    };
+    let focused = super::search::in_search_box;
     assert!(!focused(cx));
     let summary = view.update(cx, |v, _| v.search_summary_for_test());
     assert!(summary.size.width > gpui::px(0.), "query shown as text");

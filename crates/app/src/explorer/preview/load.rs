@@ -915,14 +915,6 @@ impl PreviewPane {
         cx.notify();
     }
 
-    /// Tests: the Info list's rows (label, value) for the item on screen.
-    #[cfg(test)]
-    pub(crate) fn preview_info_for_test(&self) -> Vec<(String, String)> {
-        self.preview
-            .as_ref()
-            .map_or_default(|p| self.preview_details(p))
-    }
-
     /// A video's or audio file's details arrived for the preview (#574).
     pub(in crate::explorer) fn handle_preview_media(
         &mut self,

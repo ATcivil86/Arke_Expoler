@@ -1012,10 +1012,4 @@ impl Explorer {
             .and_then(|c| c.listing.as_ref())
             .map(|l| l.model.path.clone())
     }
-
-    /// Which of the current column's names are cut off (and get a tooltip).
-    pub(crate) fn current_name_tips_for_test(&self, window: &Window) -> Vec<bool> {
-        let len = self.view().map_or(0, |v| v.len());
-        self.column_name_tips(0..len, window)
-    }
 }

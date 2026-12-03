@@ -62,7 +62,8 @@ fn scrollbar_gutter() -> gpui::Pixels {
 }
 
 impl Explorer {
-    /// Screen reader name of an item: name, type, size and date modified.
+    /// Screen reader name of an item: name, type, size and date modified, and where a link
+    /// points while the Link target column shows it.
     fn item_a11y_label(&self, entry: &Entry) -> String {
         use super::super::sizes::FolderSize;
         let size = if entry.is_dir_like() {
@@ -82,9 +83,17 @@ impl Explorer {
             .shown
             .as_deref()
             .unwrap_or_else(|| arke_core::tree::leaf(&entry.name));
+        let target = self
+            .link_target_text(entry)
+            .map_or_default(|target| target.to_string());
         crate::a11y::item_label(
             name,
-            &[&arke_core::format::type_label(entry), &size, &modified],
+            &[
+                &arke_core::format::type_label(entry),
+                &size,
+                &modified,
+                &target,
+            ],
         )
     }
 
