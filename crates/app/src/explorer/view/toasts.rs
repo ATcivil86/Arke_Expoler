@@ -240,10 +240,11 @@ impl Explorer {
                 })
                 .collect();
         if self.running.count() > 0 {
-            // A card's own run shows on its card.
-            let own_card = self.running.progress.as_ref().is_some_and(|(progress, _)| {
-                admin.iter().any(|(_, _, p, _)| Arc::ptr_eq(p, progress))
-            });
+            // A card's own run shows on its card, and a dialog's in the dialog.
+            let own_card = self.admin_dialog_waiting()
+                || self.running.progress.as_ref().is_some_and(|(progress, _)| {
+                    admin.iter().any(|(_, _, p, _)| Arc::ptr_eq(p, progress))
+                });
             if !own_card && ToastDelays::shown(cx, view, OPS_TOAST) {
                 if let Some((progress, verb)) = &self.running.progress {
                     toasts.push(Self::op_toast(progress, verb, cx));
@@ -468,6 +469,8 @@ fn admin_card(id: u64, ask: &AdminAsk, cx: &mut Context<Explorer>) -> AnyElement
     let sentence = super::super::elevate::sentence(&ask.op);
     let status = super::super::elevate::status(ask);
     let asks = ask.asks();
+    // A lone item's name gives way to the answers (cut in the middle); counts and messages don't.
+    let names_item = ask.phase == AdminPhase::Asking && ask.of <= 1;
     let ix = usize::try_from(id).unwrap_or(0);
     let answers = if asks {
         Some(admin_answers(id, ask.of > 1, cx))
@@ -534,7 +537,8 @@ fn admin_card(id: u64, ask: &AdminAsk, cx: &mut Context<Explorer>) -> AnyElement
                         .child(
                             div()
                                 .debug_selector(|| format!("{ID}-status"))
-                                .flex_auto()
+                                .when(names_item, gpui::Styled::flex_1)
+                                .when(!names_item, gpui::Styled::flex_auto)
                                 .min_w_0()
                                 .text_size(theme::fs_12())
                                 .text_color(theme::text_muted())

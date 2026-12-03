@@ -424,14 +424,17 @@ pub fn perform_elevated(
         // SAFETY: COM is initialized on this thread until `_com` drops.
         let _elevated = match unsafe { Elevated::begin(owner) } {
             Ok(elevated) => elevated,
-            // The user said no: nothing ran, as with Cancel, and the card asks again.
-            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => {
+            // The user said no, or the prompt went away without an answer (ended, timed out):
+            // nothing ran, as with Cancel, and the card asks again.
+            Err(e) => {
+                if e.code() != ERROR_CANCELLED.to_hresult() {
+                    log::warn!("elevation: the prompt ended without an answer: {e}");
+                }
                 progress
                     .refused
                     .store(true, std::sync::atomic::Ordering::Relaxed);
                 return Ok(OpOutcome::Cancelled);
             }
-            Err(e) => return Err(e.into()),
         };
         progress
             .approved

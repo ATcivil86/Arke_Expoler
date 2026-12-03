@@ -746,10 +746,12 @@ fn admin_row(
     let sentence = super::elevate::sentence(&ask.op);
     let status = super::elevate::status(ask);
     let label = crate::a11y::item_label(&sentence, &[&status]);
+    let names_item = ask.phase == crate::op_center::AdminPhase::Asking && ask.of <= 1;
     let id = row.id;
     let job = usize::try_from(id).unwrap_or(0);
     let answers = ask.asks().then(|| {
         div()
+            .ml_auto()
             .flex()
             .flex_none()
             .items_center()
@@ -789,16 +791,19 @@ fn admin_row(
         .px(theme::s_8())
         .py(theme::s_8())
         .flex()
-        .items_center()
+        .items_start()
         .gap(theme::s_8())
         .rounded(theme::r_8())
         .hover(|s| s.bg(theme::wash()))
         .child(
             div()
                 .debug_selector(move || format!("op-center-row-{ix}-icon"))
+                .pt(theme::s_2())
                 .child(crate::components::uac_shield(theme::icon())),
         )
         .child(
+            // Like the toast's card: the whole sentence, then its line with the answers beside it
+            // (under it, at the right, when the two don't fit).
             div()
                 .debug_selector(move || format!("op-center-row-{ix}-text"))
                 .flex_1()
@@ -806,18 +811,29 @@ fn admin_row(
                 .flex()
                 .flex_col()
                 .gap(theme::s_4())
-                .child(div().line_clamp(2).text_ellipsis().child(sentence))
+                .child(div().child(sentence))
                 .child(
                     div()
-                        .text_size(theme::fs_12())
-                        .text_color(theme::text_muted())
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis_middle()
-                        .child(status),
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(theme::s_8())
+                        .gap_y(theme::s_4())
+                        .child(
+                            div()
+                                .when(names_item, gpui::Styled::flex_1)
+                                .when(!names_item, gpui::Styled::flex_auto)
+                                .min_w_0()
+                                .text_size(theme::fs_12())
+                                .text_color(theme::text_muted())
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis_middle()
+                                .child(status),
+                        )
+                        .children(answers),
                 ),
         )
-        .children(answers)
         .into_any_element()
 }
 

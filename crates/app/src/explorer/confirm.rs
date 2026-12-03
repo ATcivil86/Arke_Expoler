@@ -482,7 +482,7 @@ impl Explorer {
 
     /// The dialog asking for administrator permission waits on the system's prompt: its buttons,
     /// Enter and Esc do nothing meanwhile.
-    fn admin_dialog_waiting(&self) -> bool {
+    pub(super) fn admin_dialog_waiting(&self) -> bool {
         self.confirm_dialog.open.as_ref().is_some_and(
             |c| matches!(&c.action, ConfirmAction::Elevate(d) if d.wait != AdminWait::Asking),
         )

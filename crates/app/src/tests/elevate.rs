@@ -87,6 +87,13 @@ fn a_refused_item_turns_the_card_into_a_request(cx: &mut TestAppContext) {
         crate::explorer::elevate::status(&ask),
         tn!("elevate.waiting", 1, done = "1")
     );
+    // With nothing done, the line only counts what waits.
+    let mut none_done = ask;
+    none_done.done = 0;
+    assert_eq!(
+        crate::explorer::elevate::status(&none_done),
+        tn!("elevate.items_waiting", 1)
+    );
     view.update(cx, |v, _| {
         assert_eq!(v.error, None, "permission is all it lacked");
         assert_eq!(v.error_action, None);

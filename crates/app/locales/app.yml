@@ -11588,6 +11588,22 @@ elevate.waiting_other:
   es: "%{count} elementos en espera · %{done} completados"
   pt-BR: "%{count} itens aguardando · %{done} concluídos"
   ja: "%{count} 個の項目が待機中 · %{done} 個完了"
+elevate.items_waiting_one:
+  en: "1 item waiting"
+  zh-TW: "%{count} 個項目等待中"
+  zh-CN: "%{count} 项等待中"
+  de: "1 Element wartet"
+  es: "1 elemento en espera"
+  pt-BR: "1 item aguardando"
+  ja: "%{count} 個の項目が待機中"
+elevate.items_waiting_other:
+  en: "%{count} items waiting"
+  zh-TW: "%{count} 個項目等待中"
+  zh-CN: "%{count} 项等待中"
+  de: "%{count} Elemente warten"
+  es: "%{count} elementos en espera"
+  pt-BR: "%{count} itens aguardando"
+  ja: "%{count} 個の項目が待機中"
 elevate.not_approved:
   en: "Not approved. Nothing was changed."
   zh-TW: "未獲同意，沒有做任何變更。"

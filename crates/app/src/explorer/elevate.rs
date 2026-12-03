@@ -202,6 +202,9 @@ pub(crate) fn status(ask: &AdminAsk) -> String {
     match ask.phase {
         AdminPhase::Approving => t!("search.service_busy").into_owned(),
         AdminPhase::NotApproved => t!("elevate.not_approved").into_owned(),
+        AdminPhase::Asking if ask.of > 1 && ask.done == 0 => {
+            tn!("elevate.items_waiting", ask.waiting()).into_owned()
+        }
         AdminPhase::Asking if ask.of > 1 => tn!(
             "elevate.waiting",
             ask.waiting(),
