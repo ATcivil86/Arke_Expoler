@@ -154,8 +154,12 @@ pub(super) fn section(
         let texts: Vec<String> = all
             .iter()
             .map(|(_, c)| {
-                let key = commands::shown_key(c, overrides).unwrap_or_default();
-                format!("{} {key}", c.label())
+                // Every key the row shows, so a command is found by its second key too.
+                let keys: Vec<String> = commands::keys_of(c, overrides)
+                    .iter()
+                    .map(|k| commands::display(k))
+                    .collect();
+                format!("{} {}", c.label(), keys.join(" "))
             })
             .collect();
         arke_core::filter::rank_paths(&texts, &query)

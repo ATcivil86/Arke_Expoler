@@ -317,6 +317,17 @@ fn a_recorded_key_is_stored_and_works_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_command_is_found_by_its_second_key(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    // Next tab is Ctrl+Tab and Ctrl+PageDown; the search finds it by either.
+    open_shortcuts(cx, "pagedown");
+    assert!(
+        cx.debug_bounds("shortcut-key-next_tab").is_some(),
+        "Next tab should be listed for its second key"
+    );
+}
+
+#[gpui::test]
 fn escape_stops_recording_and_changes_nothing(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     open_shortcuts(cx, "up one");
