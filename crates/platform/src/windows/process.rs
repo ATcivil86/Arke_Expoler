@@ -281,7 +281,7 @@ pub fn process_alive(pid: u32) -> bool {
 static CRASH_HANDLER: OnceLock<fn(u32, usize, &str)> = OnceLock::new();
 
 /// Calls `handler` when a crash is about to end the process (a last-chance exception filter): with
-/// the exception code, its address and the path of the module it is in. Windows then goes on with
+/// the exception code, its address and the module it is in (path+offset). Windows then goes on with
 /// error reporting and termination.
 pub fn on_crash(handler: fn(u32, usize, &str)) {
     use windows::Win32::System::Diagnostics::Debug::{
@@ -316,7 +316,7 @@ pub fn on_crash(handler: fn(u32, usize, &str)) {
     }
 }
 
-/// Path of the module (DLL or exe) containing `address`.
+/// Path of the module (DLL or exe) containing `address`, and the offset of `address` in it.
 fn module_at(address: usize) -> String {
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::System::LibraryLoader::{
@@ -339,7 +339,12 @@ fn module_at(address: usize) -> String {
     let mut buf = [0u16; 520];
     // SAFETY: `buf` is a correctly sized output buffer.
     let len = unsafe { GetModuleFileNameW(Some(module), &mut buf) } as usize;
-    String::from_utf16_lossy(&buf[..len.min(buf.len())])
+    // The offset into the module: with its PDB, it names the function, whatever the load address.
+    format!(
+        "{}+0x{:X}",
+        String::from_utf16_lossy(&buf[..len.min(buf.len())]),
+        address.wrapping_sub(module.0 as usize)
+    )
 }
 
 /// Whether the process `pid` still runs.
