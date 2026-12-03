@@ -1320,6 +1320,9 @@ impl Explorer {
             .on_action(cx.listener(|this, _: &super::super::LookZoomReset, window, cx| {
                 this.look_zoom_key(None, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &super::super::LookOpenWith, _, cx| {
+                this.look_open_with_key(cx);
+            }))
             .child(body)
             .children(self.render_marquee(cx))
             // A drag resting near the top or bottom scrolls the list.

@@ -31,6 +31,25 @@ pub(crate) fn ghost_button(
     ghost_button_turned(id, icon, 0., enabled, tip, on_click)
 }
 
+/// [`ghost_button`] that tells the key doing the same (`keys`, as UI Automation's
+/// AcceleratorKey), for a button Quick Look's keys also reach (#795).
+pub(crate) fn ghost_button_keyed(
+    id: &'static str,
+    icon: Icon,
+    enabled: bool,
+    tip: impl std::fmt::Display,
+    keys: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let tip = SharedString::from(tip.to_string());
+    crate::components::IconButton::new(id, icon, tip.clone())
+        .disabled(!enabled)
+        .into_div()
+        .aria_keyshortcuts(keys)
+        .when(enabled, |d| d.toolbar_button(id, on_click))
+        .tooltip_below(tip)
+}
+
 /// [`ghost_button`] with its icon rotated by `turn` radians (a chevron pointing up or down).
 pub(crate) fn ghost_button_turned(
     id: &'static str,

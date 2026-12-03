@@ -186,6 +186,8 @@ actions!(
         LookZoomIn,
         LookZoomOut,
         LookZoomReset,
+        /// Ctrl+Shift+Enter in Quick Look: choose the app to open the item with.
+        LookOpenWith,
     ]
 );
 
@@ -234,6 +236,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-=", LookZoomIn, list),
         KeyBinding::new("ctrl--", LookZoomOut, list),
         KeyBinding::new("ctrl-0", LookZoomReset, list),
+        KeyBinding::new("ctrl-shift-enter", LookOpenWith, list),
         // Down in the filter box moves focus to the list.
         KeyBinding::new("down", SelectNext, filter),
         KeyBinding::new("alt-up", GoUp, root),

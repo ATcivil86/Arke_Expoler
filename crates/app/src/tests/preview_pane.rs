@@ -94,6 +94,44 @@ fn quick_look_buttons_move_and_open(cx: &mut TestAppContext) {
     assert!(!view.update(cx, |v, _| v.quick_look.open));
 }
 
+/// Ctrl+Shift+Enter in Quick Look is its Open with button: the app chooser for the file. On a
+/// folder, or with Quick Look closed, it does nothing (#795).
+#[gpui::test]
+fn ctrl_shift_enter_opens_with_in_quick_look(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\q", vec![dir("sub"), file("a.txt", 5)]);
+    fs.set_content(Path::new(r"C:\q\a.txt"), b"hello".to_vec());
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\q");
+    wait_until(cx, &view, "load", loaded(r"C:\q"));
+    let previewing = |name: &'static str| {
+        move |v: &Explorer, cx: &App| {
+            v.preview
+                .read(cx)
+                .shown()
+                .is_some_and(|p| p.entry.name.as_ref() == name)
+        }
+    };
+
+    // Quick Look closed: the key is not for it.
+    cx.simulate_keystrokes("down down ctrl-shift-enter");
+    // On a folder, which has no Open with button.
+    cx.simulate_keystrokes("up space");
+    wait_until_app(cx, &view, "sub previewed", previewing("sub"));
+    cx.simulate_keystrokes("ctrl-shift-enter");
+    // On the file.
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "a.txt previewed", previewing("a.txt"));
+    cx.simulate_keystrokes("ctrl-shift-enter");
+    wait_shell("choose another app", || !shell.chose_app.lock().is_empty());
+    cx.run_until_parked();
+    assert_eq!(
+        *shell.chose_app.lock(),
+        [PathBuf::from(r"C:\q\a.txt")],
+        "once, from the file in Quick Look"
+    );
+}
+
 #[gpui::test]
 fn space_opens_quick_look_with_text_preview(cx: &mut TestAppContext) {
     let fs = FakeFs::new();

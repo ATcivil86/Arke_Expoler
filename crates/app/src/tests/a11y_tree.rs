@@ -1846,6 +1846,31 @@ fn a_letter_runs_its_row_of_the_home_menu(cx: &mut TestAppContext) {
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), tabs + 1);
 }
 
+/// Quick Look's Open, Open with and Close buttons tell the keys that do the same, as UI
+/// Automation's AcceleratorKey (#795).
+#[gpui::test]
+fn quick_look_buttons_tell_their_keys(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    cx.simulate_keystrokes("down space");
+    let t = tree(cx);
+    let button = |name: &str| {
+        nodes(&t)
+            .find(|n| {
+                role(n) == "Button"
+                    && (label(n) == name || label(n).starts_with(&format!("{name} (")))
+            })
+            .unwrap_or_else(|| panic!("no button {name:?}"))
+    };
+    for (name, keys) in [
+        (t!("menu.open"), "Enter"),
+        (t!("menu.choose_app"), "Ctrl+Shift+Enter"),
+        (t!("toast.close"), "Esc"),
+    ] {
+        let node = button(&name);
+        assert_eq!(node["aria"]["keyboard_shortcut"], keys, "{name}: {node}");
+    }
+}
+
 /// The window's status bar, where NVDA's "read status bar" (NVDA+End) looks: one along the
 /// window's bottom edge, from its left edge (left of the sidebar), with the active pane's status
 /// text; none while a page is shown (#795).
