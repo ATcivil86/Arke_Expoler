@@ -20,9 +20,33 @@ fn refresh(cx: &mut VisualTestContext) {
     }
 }
 
-fn listed(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(PathBuf, String)> {
-    ws.update(cx, |ws, cx| ws.home_favorites_for_test(cx))
-        .expect("Home is open")
+/// The favorite cards Home shows, in order, as `(folder, name)`: the name a screen reader reads,
+/// the folder from the card's id (`home-quick-<path>`).
+fn listed(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(PathBuf, String)> {
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    assert!(
+        screen
+            .with_role("Heading")
+            .any(|n| n.label() == t!("home.drives")),
+        "Home is open"
+    );
+    screen
+        .in_order()
+        .into_iter()
+        .filter(|n| n.role() == "Button")
+        .filter_map(|n| {
+            // The id as GPUI prints it: `Name("home-quick-C:\\w\\a")`.
+            let path = n
+                .element()
+                .strip_prefix("Name(\"home-quick-")?
+                .strip_suffix("\")")?;
+            Some((
+                PathBuf::from(path.replace("\\\\", "\\")),
+                n.label().to_owned(),
+            ))
+        })
+        .collect()
 }
 
 /// Home lists the sidebar's favorites in its order with the names given to them, and follows

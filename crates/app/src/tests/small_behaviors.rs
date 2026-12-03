@@ -133,27 +133,29 @@ fn home_hides_recent_files_when_windows_does(cx: &mut TestAppContext) {
     shell
         .recent_off
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\t");
+    let (_ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\t");
+    screen::connect(cx);
     open_home(cx, false);
+    let heading = |screen: &screen::Screen, title: &str| {
+        screen.with_role("Heading").any(|n| n.label() == title)
+    };
+    // The section is drawn (with "Loading") until the answer comes back, then goes.
     let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if ws
-            .update(cx, |ws, cx| ws.home_recent_for_test(cx))
-            .is_some()
+    let screen = loop {
+        let screen = screen::Screen::read(cx);
+        if heading(&screen, t!("home.drives").as_ref())
+            && !heading(&screen, t!("home.recent").as_ref())
         {
-            break;
+            break screen;
         }
-        assert!(Instant::now() < deadline, "home never loaded");
+        assert!(Instant::now() < deadline, "the recent files never went");
         std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(
-        ws.update(cx, |ws, cx| ws.home_recent_shown_for_test(cx)),
-        Some(false)
-    );
-    assert_eq!(
-        ws.update(cx, |ws, cx| ws.home_recent_for_test(cx)),
-        Some(Vec::new())
+    };
+    assert!(
+        !screen
+            .nodes()
+            .any(|n| n.element().contains("\"home-recent\"")),
+        "no recent file is listed"
     );
     assert_eq!(*shell.recent_limit.lock(), None, "the list wasn't read");
 }

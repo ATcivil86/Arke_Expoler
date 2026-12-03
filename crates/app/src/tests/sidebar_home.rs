@@ -98,21 +98,33 @@ fn home_lists_the_ten_most_recent_files(cx: &mut TestAppContext) {
             used: now - Duration::from_secs(60 * i),
         })
         .collect();
-    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\t");
+    let (_ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\t");
+    // Tall enough that every row is on the page.
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1600.)));
+    screen::connect(cx);
     open_home(cx, false);
+    // The recent files as Home lists them, by name ("file0.txt, docs": name, folder).
+    let rows = |cx: &mut VisualTestContext| -> Vec<String> {
+        screen::Screen::read(cx)
+            .in_order()
+            .into_iter()
+            .filter(|n| n.role() == "Button" && n.element().contains("\"home-recent\""))
+            .map(|n| n.label().split(", ").next().unwrap_or_default().to_owned())
+            .collect()
+    };
     let deadline = Instant::now() + Duration::from_secs(20);
     let listed = loop {
-        cx.run_until_parked();
-        if let Some(listed) = ws.update(cx, |ws, cx| ws.home_recent_for_test(cx)) {
+        let listed = rows(cx);
+        if !listed.is_empty() {
             break listed;
         }
         assert!(Instant::now() < deadline, "recent files never loaded");
         std::thread::sleep(Duration::from_millis(10));
     };
     assert_eq!(*shell.recent_limit.lock(), Some(crate::home::RECENT_MAX));
-    assert_eq!(listed.len(), 10);
-    assert_eq!(listed[0], PathBuf::from(r"C:\docs\file0.txt"));
-    assert_eq!(listed[9], PathBuf::from(r"C:\docs\file9.txt"));
+    assert_eq!(listed.len(), 10, "{listed:?}");
+    assert_eq!(listed[0], "file0.txt");
+    assert_eq!(listed[9], "file9.txt");
 }
 
 /// #330: a drive plugged in while Arke runs shows in the sidebar of every window right away,

@@ -1502,10 +1502,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         MOVE_LATER,
     ),
     ("app/home.rs card_drag_for_test", MOTION),
-    ("app/home.rs cursor_for_test", MOVE_LATER),
-    ("app/home.rs favorites_for_test", MOVE_LATER),
-    ("app/home.rs recent_for_test", MOVE_LATER),
-    ("app/home.rs recent_shown_for_test", MOVE_LATER),
     ("app/net_dialog.rs remote_url_for_test", INSIDE),
     ("app/properties.rs app_for_test", MOVE_LATER),
     ("app/properties.rs blocked_for_test", MOVE_LATER),
@@ -1535,22 +1531,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     ("app/workspace/dialogs.rs net_dialog_for_test", REACHES),
     ("app/workspace/home_page.rs home_card_drag_for_test", MOTION),
-    (
-        "app/workspace/home_page.rs home_cursor_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/home_page.rs home_favorites_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/home_page.rs home_recent_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/home_page.rs home_recent_shown_for_test",
-        MOVE_LATER,
-    ),
     ("app/workspace/nav.rs menu_row_for_test", MOVE_LATER),
     (
         "app/workspace/nav.rs open_history_menu_for_test",
