@@ -1050,7 +1050,9 @@ impl Workspace {
 }
 
 /// Tree row label. Drives add their free space on the right and a usage bar under both, which
-/// starts at the label's left edge and fits inside the row (its height matches the other rows).
+/// starts at the label's left edge and fits inside the row (its height matches the other rows):
+/// a compact row is too short for a full line, the gap and the bar, so its line is tighter, or
+/// the bar of the last drive hung out of the places and was cut off (#673).
 fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
     let Some(space) = space else {
         // Most rows are folders: one text box, as before. A drive keeps its letter in view.
@@ -1076,6 +1078,9 @@ fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap(theme::s_2())
+        .when(theme::h_row_side() < theme::s_32(), |d| {
+            d.line_height(gpui::relative(theme::LH_TIGHT))
+        })
         .child(
             div()
                 .flex()
@@ -1092,6 +1097,7 @@ fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
         )
         .child(
             div()
+                .debug_selector(|| "drive usage bar".to_owned())
                 .h(usage_bar_h())
                 .rounded(theme::R_FULL)
                 .bg(theme::line())

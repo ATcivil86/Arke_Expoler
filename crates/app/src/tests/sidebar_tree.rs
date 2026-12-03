@@ -622,3 +622,42 @@ fn a_favorite_and_its_twin_under_this_pc_open_on_their_own(cx: &mut TestAppConte
         "closing one leaves the other"
     );
 }
+
+/// #673: a drive's usage bar stays inside its row at every density. A compact row was shorter
+/// than the line, the gap and the bar, so the bar hung below the row and the last drive's was cut
+/// off where the places end.
+#[gpui::test]
+fn a_drives_usage_bar_stays_inside_its_row(cx: &mut TestAppContext) {
+    use crate::settings::Density;
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        label: "Local Disk (C:)".into(),
+        path: PathBuf::from(r"C:\"),
+        kind: PlaceKind::Drive {
+            remote: false,
+            space: Some((40, 100)),
+        },
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs(), shell, r"C:\work");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| {
+        loaded(r"C:\work")(v) && v.places.len() > 1
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    for density in [Density::Compact, Density::Standard, Density::Comfortable] {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.density = density, cx));
+        });
+        refresh(cx);
+        let row = cx
+            .debug_bounds("sidebar Local Disk (C:)")
+            .expect("the drive's row is drawn");
+        let bar = cx
+            .debug_bounds("drive usage bar")
+            .expect("the drive's usage bar is drawn");
+        assert!(
+            bar.top() > row.top() && bar.bottom() <= row.bottom(),
+            "{density:?}: the bar {bar:?} is inside its row {row:?}"
+        );
+    }
+}
