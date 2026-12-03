@@ -19,7 +19,9 @@
 //! [`Explorer::right_press_moved`]); from there it is the same drag, with the same targets, card and
 //! spring-loaded folders. The real right-button release drops it (GPUI's drop handlers don't look at
 //! which button was released), and [`RightDrag`] tells the drop to ask. A right drag from another
-//! program asks the same way: Windows reports its button with the drag (#667).
+//! program asks the same way: Windows reports its button with the drag (#667). One that leaves the
+//! window goes on in Windows' drag loop with the right button held, so the program it is let go on
+//! asks with its own menu, as File Explorer does.
 //!
 //! The image shown when dragging into other apps is built in the background as soon as the drag
 //! starts. If it isn't ready when the cursor leaves the window, the drag proceeds without it.
@@ -765,9 +767,18 @@ pub(crate) fn dest_kind(path: &Path) -> DestKind {
 /// Whether dropping `sources` into `dest` would do anything: not into the folder they are all in
 /// already, nor into one of them or a folder inside one.
 pub(crate) fn useful_drop(sources: &[PathBuf], dest: &Path) -> bool {
-    !sources.is_empty()
-        && !sources.iter().all(|p| p.parent() == Some(dest))
-        && !sources.iter().any(|p| dest.starts_with(p))
+    !sources.is_empty() && !already_in(sources, dest) && !into_itself(sources, dest)
+}
+
+/// Whether `sources` are all in `dest` already: a move there does nothing, but a copy or
+/// shortcuts there do, as the drop menu offers them (#667).
+pub(crate) fn already_in(sources: &[PathBuf], dest: &Path) -> bool {
+    !sources.is_empty() && sources.iter().all(|p| p.parent() == Some(dest))
+}
+
+/// Whether `dest` is one of `sources` or inside one: nothing can go there.
+fn into_itself(sources: &[PathBuf], dest: &Path) -> bool {
+    sources.iter().any(|p| dest.starts_with(p))
 }
 
 /// Whether an item named `name` (not a folder) opens files dropped on it, as File Explorer has
@@ -920,10 +931,14 @@ impl FileDrag {
         cx: &App,
     ) -> DropDecision {
         let dest_volume = dest.and_then(volume);
-        let dest = dest.map(|path| Dest {
-            kind: dest_kind(path),
-            volume: dest_volume.as_deref(),
-            useful: self.useful(target, path),
+        let dest = dest.map(|path| {
+            let (useful, here) = self.useful(target, path);
+            Dest {
+                kind: dest_kind(path),
+                volume: dest_volume.as_deref(),
+                useful,
+                here,
+            }
         });
         policy::decide(&DropInput {
             source: self.source,
@@ -963,16 +978,25 @@ impl FileDrag {
         decision.op == Op::AddFavorite
     }
 
-    /// Whether a drop on `target`, showing `dest`, would do anything ([`Dest::useful`]).
-    fn useful(&self, target: Target, dest: &Path) -> bool {
+    /// Whether a drop on `target`, showing `dest`, would do anything ([`Dest::useful`]), and
+    /// whether the dragged items are all in `dest` already ([`Dest::here`]).
+    fn useful(&self, target: Target, dest: &Path) -> (bool, bool) {
         if target == Target::Program {
             // A program opens files on disk, and not itself.
-            return !self.paths.is_empty()
+            let useful = !self.paths.is_empty()
                 && !self.paths.iter().any(|p| arke_core::remote::is_remote(p))
-                && !self.paths.iter().any(|p| dest.starts_with(p));
+                && !into_itself(&self.paths, dest);
+            return (useful, false);
         }
         // Virtual files and a drop for the shell aren't anywhere yet: any folder takes them.
-        matches!(self.source, Source::Virtual | Source::Shell) || useful_drop(&self.paths, dest)
+        if matches!(self.source, Source::Virtual | Source::Shell) {
+            return (true, false);
+        }
+        if self.paths.is_empty() {
+            return (false, false);
+        }
+        let here = already_in(&self.paths, dest);
+        (!here && !into_itself(&self.paths, dest), here)
     }
 }
 
@@ -1495,7 +1519,8 @@ fn dropped(
         _ => {
             if let Some(runner) = runner {
                 let dest = place.dest.as_deref().map(Path::to_path_buf);
-                apply(drag, decision, dest, &runner, window, cx);
+                let shown = place.tab.as_ref().and_then(|tab| tab.shown(cx));
+                apply(drag, decision, dest, &runner, shown.as_ref(), window, cx);
             }
         }
     }
@@ -1846,13 +1871,16 @@ impl PendingDrop {
 }
 
 /// Does what `decision` says with the files of `drag`, let go on `dest` (`None`: the Recycle Bin),
-/// with `runner` the tab whose list carries it out. What a place adds to the shelf or the
-/// favorites is that place's own business ([`DropPlace::on_add`]).
+/// with `runner` the tab whose list carries it out. A menu that asks first opens in `shown`, the
+/// tab showing the place it was let go on, when known: the drag may have come from a tab hidden
+/// behind it, or from another window, where the menu wouldn't be seen (#667). What a place adds
+/// to the shelf or the favorites is that place's own business ([`DropPlace::on_add`]).
 pub(crate) fn apply(
     drag: FileDrag,
     decision: DropDecision,
     dest: Option<PathBuf>,
     runner: &Entity<Explorer>,
+    shown: Option<&Entity<Explorer>>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -1884,7 +1912,8 @@ pub(crate) fn apply(
             }
         }
         Op::Ask { default, offers } => {
-            ask(source, paths, dest, (default, offers), runner, window, cx);
+            let asker = shown.unwrap_or(runner);
+            ask(source, paths, dest, (default, offers), asker, window, cx);
         }
         Op::Recycle | Op::DeletePermanently => {
             let recycle = decision.op == Op::Recycle;
@@ -1950,7 +1979,8 @@ fn transfer_into(
     }
 }
 
-/// Asks with the drop menu what to do, offering what the policy said.
+/// Asks with the drop menu what to do, offering what the policy said. The menu opens in `runner`,
+/// which then carries out the answer.
 fn ask(
     source: Source,
     paths: Vec<PathBuf>,
@@ -2198,8 +2228,9 @@ impl Explorer {
         is_move: bool,
         cx: &mut Context<Self>,
     ) {
-        // Not highlighted as a target, so no message either.
-        if !useful_drop(&sources, &dest) {
+        // Not highlighted as a target, so no message either. A copy into the folder the items
+        // are in already is what the drop menu offers there (#667): Windows names the copies.
+        if !useful_drop(&sources, &dest) && (is_move || !already_in(&sources, &dest)) {
             return;
         }
         self.run_transfer(sources, dest, is_move, cx);
@@ -2224,7 +2255,7 @@ pub(crate) fn drop_for_test(
         return;
     }
     if let Some(runner) = dragged.source.upgrade() {
-        apply(drag, decision, dest, &runner, window, cx);
+        apply(drag, decision, dest, &runner, None, window, cx);
     }
 }
 
@@ -2346,6 +2377,11 @@ mod tests {
         let folder = [PathBuf::from(r"C:\d\target")];
         assert!(!useful_drop(&folder, Path::new(r"C:\d\target\sub")));
         assert!(!useful_drop(&[], Path::new(r"C:\e")));
+        // Where they are already, a copy or shortcuts still do something (#667).
+        assert!(already_in(&src, Path::new(r"C:\d")));
+        assert!(!already_in(&src, Path::new(r"C:\d\target")));
+        assert!(!already_in(&folder, Path::new(r"C:\d\target\sub")));
+        assert!(!already_in(&[], Path::new(r"C:\e")));
     }
 
     #[test]

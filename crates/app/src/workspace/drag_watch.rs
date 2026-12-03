@@ -33,7 +33,7 @@ impl Workspace {
                         // A finger's drag stays in Arke: Windows' drag loop reads the mouse
                         // button, which a finger doesn't hold, and would drop at once (#378).
                         if phase != gpui::DispatchPhase::Bubble
-                            || e.pressed_button != Some(MouseButton::Left)
+                            || e.pressed_button.is_none_or(|b| !drags(b, cx))
                             || cx.has_global::<crate::touch_hold::TouchPress>()
                         {
                             return;
@@ -61,7 +61,7 @@ impl Workspace {
                         let lost = e.click_count == 0 && e.position.x < px(-50_000.);
                         if phase == gpui::DispatchPhase::Capture
                             && lost
-                            && e.button == MouseButton::Left
+                            && drags(e.button, cx)
                             && cx.has_global::<crate::explorer::PendingDragOut>()
                             && !cx.has_global::<crate::touch_hold::TouchPress>()
                         {
@@ -99,6 +99,12 @@ impl Workspace {
                             if !cx.has_active_drag() {
                                 crate::explorer::clear_drop_hover(cx);
                                 pindrop::clear(cx);
+                                // A right drag let go where nothing took it, after its tab was
+                                // left for another (whose list doesn't end it): the next left
+                                // drag must not ask.
+                                if cx.has_global::<crate::explorer::RightDrag>() {
+                                    cx.remove_global::<crate::explorer::RightDrag>();
+                                }
                                 window.refresh();
                             }
                         });
@@ -145,6 +151,14 @@ impl Workspace {
         self.cancel_home_card_drags(cx);
         menuprefs::cancel_reorder(cx);
     }
+}
+
+/// Whether `button` is the one holding the current drag: the left button, or the right one for a
+/// right drag, which goes on into the program it is let go on: there File Explorer's own menu asks
+/// what to do, as Arke's does inside (#667).
+fn drags(button: MouseButton, cx: &App) -> bool {
+    button == MouseButton::Left
+        || (button == MouseButton::Right && cx.has_global::<crate::explorer::RightDrag>())
 }
 
 /// Hands the files of the current drag to Windows drag and drop, once (the drag-out data is taken):

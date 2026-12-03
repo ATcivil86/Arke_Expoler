@@ -637,7 +637,9 @@ fn the_drop_menu_offers_only_what_the_policy_said(cx: &mut TestAppContext) {
 }
 
 /// Dragging with the right button and dropping on a folder asks (move, copy, shortcut, cancel)
-/// instead of moving; a right click without moving still opens the item's menu on release.
+/// instead of moving; a right click without moving still opens the item's menu on release. Let go
+/// in the folder the item is in, it asks too, with a copy and shortcuts and no move, as File
+/// Explorer does (#667).
 #[gpui::test]
 fn right_button_drag_asks_what_to_do_on_drop(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point, px};
@@ -726,7 +728,7 @@ fn right_button_drag_asks_what_to_do_on_drop(cx: &mut TestAppContext) {
         }]
     );
 
-    // Released on empty space in the same folder (nowhere to move to): the drag just ends.
+    // Released on empty space in the folder it is in: a copy or shortcuts here, no move (#667).
     cx.simulate_mouse_down(on_a, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
     cx.simulate_mouse_move(
@@ -735,15 +737,207 @@ fn right_button_drag_asks_what_to_do_on_drop(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
     cx.run_until_parked();
-    let nowhere = point(bounds.left() + px(60.), bounds.top() + row * 4.5);
-    cx.simulate_mouse_move(nowhere, Some(MouseButton::Right), Modifiers::none());
-    cx.simulate_mouse_up(nowhere, MouseButton::Right, Modifiers::none());
+    let blank = point(bounds.left() + px(60.), bounds.top() + row * 4.5);
+    cx.simulate_mouse_move(blank, Some(MouseButton::Right), Modifiers::none());
+    cx.simulate_mouse_up(blank, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
     cx.update(|_, cx| {
         assert!(!cx.has_active_drag());
         assert!(!cx.has_global::<crate::explorer::RightDrag>());
     });
-    assert_eq!(shell.ops().len(), 1);
+    let (commands, pending) = view.update(cx, |v, _| {
+        (
+            v.context_menu
+                .open
+                .as_ref()
+                .map_or_default(crate::explorer::ContextMenuForTest::commands),
+            v.pending_drop
+                .as_ref()
+                .map(|p| (p.sources.clone(), p.dest.clone())),
+        )
+    });
+    assert_eq!(
+        commands,
+        [
+            MenuCommand::DropCopy,
+            MenuCommand::DropShortcut,
+            MenuCommand::DropCancel
+        ],
+        "a copy first, shortcuts, no move"
+    );
+    assert_eq!(
+        pending,
+        Some((
+            vec![PathBuf::from(r"C:\rd\a.txt")],
+            Some(PathBuf::from(r"C:\rd"))
+        ))
+    );
+    assert_eq!(shell.ops().len(), 1, "nothing happens before choosing");
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.run_menu_command(MenuCommand::DropCopy, window, cx);
+        });
+    });
+    wait_shell("copy here", || shell.ops().len() > 1);
+    assert_eq!(
+        shell.ops()[1],
+        FileOp::Copy {
+            sources: vec![PathBuf::from(r"C:\rd\a.txt")],
+            dest: PathBuf::from(r"C:\rd"),
+        }
+    );
+}
+
+/// #667: a right drag taken to another tab (by resting on it) and let go in its folder asks
+/// there, in the tab in front: the tab the drag came from is behind it now, and a menu there
+/// would never be seen. The answer runs.
+#[gpui::test]
+fn a_right_drag_into_another_tabs_folder_asks_in_that_tab(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, nested_folders(), Arc::clone(&shell), r"C:\r\1\2\3");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\r\1\2\3"));
+    first.update(cx, |_, cx| {
+        cx.emit(ExplorerEvent::OpenInNewTab {
+            path: PathBuf::from(r"C:\r\1\2"),
+            activate: false,
+        });
+    });
+    cx.run_until_parked();
+
+    // Right drag the file.
+    let (bounds, row) = first.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let start = point(bounds.left() + px(60.), bounds.top() + row * 0.5);
+    cx.simulate_mouse_down(start, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(
+        start + point(px(30.), px(4.)),
+        Some(MouseButton::Right),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert!(cx.has_active_drag(), "the right button started Arke's drag");
+        assert!(cx.has_global::<crate::explorer::RightDrag>());
+    });
+
+    // Rest on the second tab until it comes forward.
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let tab = cx
+        .debug_bounds("tab-1")
+        .expect("tab-1 should be drawn")
+        .center();
+    cx.simulate_mouse_move(tab, Some(MouseButton::Right), Modifiers::none());
+    cx.run_until_parked();
+    cx.executor().advance_clock(crate::spring::SPRING_DELAY);
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active),
+        1,
+        "the drag switched tabs"
+    );
+    let second = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &second, "the second tab", loaded(r"C:\r\1\2"));
+    cx.run_until_parked();
+
+    // Let go on its blank area.
+    let (bounds, row) = second.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let blank = point(bounds.left() + px(60.), bounds.top() + row * 4.5);
+    assert!(bounds.contains(&blank), "the list has room below its rows");
+    cx.simulate_mouse_move(blank, Some(MouseButton::Right), Modifiers::none());
+    cx.simulate_mouse_up(blank, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert!(!cx.has_active_drag());
+        assert!(!cx.has_global::<crate::explorer::RightDrag>());
+    });
+    assert!(
+        first.update(cx, |v, _| v.context_menu.open.is_none() && v.pending_drop.is_none()),
+        "no menu in the tab behind"
+    );
+    let pending = second.update(cx, |v, _| {
+        v.context_menu.open.as_ref().and(
+            v.pending_drop
+                .as_ref()
+                .map(|p| (p.sources.clone(), p.dest.clone())),
+        )
+    });
+    assert_eq!(
+        pending,
+        Some((
+            vec![PathBuf::from(r"C:\r\1\2\3\file")],
+            Some(PathBuf::from(r"C:\r\1\2"))
+        )),
+        "the menu, in the tab in front"
+    );
+    assert!(shell.ops().is_empty(), "nothing happens before choosing");
+    cx.update(|window, cx| {
+        second.update(cx, |v, cx| {
+            v.run_menu_command(MenuCommand::DropMove, window, cx);
+        });
+    });
+    wait_shell("move", || !shell.ops().is_empty());
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Move {
+            sources: vec![PathBuf::from(r"C:\r\1\2\3\file")],
+            dest: PathBuf::from(r"C:\r\1\2"),
+        }]
+    );
+}
+
+/// #667: a right drag that leaves the window goes on in Windows' drag and drop (with the right
+/// button held, so the program it is let go on, File Explorer, asks with its own menu), offering
+/// a copy, a move or shortcuts. Arke opens no menu of its own, and its right drag is over once
+/// Windows' is.
+#[gpui::test]
+fn a_right_drag_out_of_the_window_hands_the_files_to_windows(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1), file("b.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    cx.run_until_parked();
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let start = point(bounds.left() + px(60.), bounds.top() + row * 1.5);
+    cx.simulate_mouse_down(start, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(
+        start + point(px(30.), px(4.)),
+        Some(MouseButton::Right),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(cx.has_active_drag(), "Arke's own drag inside the window"));
+    assert!(shell.dragged_out.lock().is_empty());
+    wait_for_drag_image(cx);
+    cx.simulate_mouse_move(
+        point(px(-20.), start.y),
+        Some(MouseButton::Right),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        *shell.dragged_out.lock(),
+        [vec![PathBuf::from(r"C:\o\b.txt")]]
+    );
+    assert_eq!(
+        *shell.dragged_out_offers.lock(),
+        [crate::shell::DragOffers::ALL]
+    );
+    cx.update(|_, cx| {
+        assert!(!cx.has_active_drag(), "Arke's own drag should have ended");
+        assert!(!cx.has_global::<crate::explorer::RightDrag>());
+    });
+    assert!(
+        view.update(cx, |v, _| v.context_menu.open.is_none()),
+        "no menu of Arke's"
+    );
+    assert!(shell.ops().is_empty(), "nothing done inside Arke");
 }
 
 /// A folder dropped where nothing happens (on itself, or on its own folder's empty space) takes

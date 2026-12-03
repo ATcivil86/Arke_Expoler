@@ -26,7 +26,8 @@
 //!   Windows' shell has ([`DestKind::Local`], [`DestKind::Unc`]); on a server or a phone
 //!   Ctrl+Shift copies.
 //! - Alt, or a drag with the right button, asks with Arke's own menu ([`Op::Ask`]). Its first
-//!   item (its `default`) is what the same drop would do with no key held. This holds for
+//!   item (its `default`) is what the same drop would do with no key held (in the folder the
+//!   items are in already, where that is nothing, a copy: see Folders). This holds for
 //!   every drag that ends in a folder: Arke's own, files from another program, virtual files and
 //!   shell drops alike, and for the Recycle Bin (see there).
 //!   Reason for not following File Explorer (where Alt makes shortcuts): dragging with the right
@@ -72,6 +73,9 @@
 //! Every place that shows a folder takes the same drags in the same way: Arke's files, the shelf's,
 //! files from another program, virtual files and shell drops. A folder doesn't take a drop into
 //! the folder the items are in already, or into one of the dragged folders ([`Dest::useful`]).
+//! With Alt or the right button, the folder the items are in already ([`Dest::here`]) asks
+//! with a copy first and shortcuts, and no move, as File Explorer's right drag offers "Copy
+//! here" and "Create shortcuts here" there (#667).
 //!
 //! # The Recycle Bin
 //!
@@ -367,6 +371,9 @@ pub(crate) struct Dest<'a> {
     /// False when the dragged items are in this folder already, or it is one of them or inside
     /// one: such a drop does nothing.
     pub(crate) useful: bool,
+    /// The dragged items are all in this folder already: a move does nothing, but the menu (Alt,
+    /// the right button) can still copy them or make shortcuts here.
+    pub(crate) here: bool,
 }
 
 /// The keys held: for a drag from another program, those the drag reports.
@@ -705,7 +712,8 @@ const fn insert_at(zone: Zone) -> Insert {
 
 fn into_folder(input: &DropInput<'_>, role: Role) -> DropDecision {
     let spring = folder_spring(role);
-    let Some(dest) = input.dest.filter(|d| d.useful) else {
+    let asks = input.keys.alt || input.button == Button::Right;
+    let Some(dest) = input.dest.filter(|d| d.useful || (asks && d.here)) else {
         return refused(Some(Label::NoTarget), spring);
     };
     if input.source == Source::Shell && !dest.kind.in_shell() {
@@ -721,7 +729,7 @@ fn into_folder(input: &DropInput<'_>, role: Role) -> DropDecision {
         Highlight::Into
     };
     let keys_matter = offers.count() > 1;
-    if input.keys.alt || input.button == Button::Right {
+    if asks {
         // The cursor shows what the menu offers first.
         return DropDecision {
             op: Op::Ask {
@@ -762,7 +770,8 @@ fn offers_for(input: &DropInput<'_>, dest: Dest<'_>) -> Allowed {
     let on_disk = !held && input.source != Source::Virtual;
     Allowed {
         copy: input.allowed.copy,
-        moves: input.allowed.moves && on_disk,
+        // Where they are already, a move would do nothing.
+        moves: input.allowed.moves && on_disk && !dest.here,
         links: input.allowed.links && on_disk && dest.kind.in_shell(),
     }
 }
@@ -1038,6 +1047,13 @@ mod tests {
         links: false,
     };
 
+    /// What the folder the items are in already offers: no move.
+    const COPY_OR_LINK: Allowed = Allowed {
+        copy: true,
+        moves: false,
+        links: true,
+    };
+
     /// A plain left drag of `source` over `target`, of items that aren't all folders, all on C:,
     /// into a local folder on C: that can take them.
     fn drag(source: Source, target: Target) -> DropInput<'static> {
@@ -1055,6 +1071,7 @@ mod tests {
                 kind: DestKind::Local,
                 volume: Some("c:"),
                 useful: true,
+                here: false,
             }),
             keys: Keys::default(),
             button: Button::Left,
@@ -1102,6 +1119,16 @@ mod tests {
         fn useless(mut self) -> Self {
             if let Some(dest) = &mut self.dest {
                 dest.useful = false;
+                dest.here = true;
+            }
+            self
+        }
+
+        /// Into one of the dragged folders, or a folder inside one.
+        fn into_itself(mut self) -> Self {
+            if let Some(dest) = &mut self.dest {
+                dest.useful = false;
+                dest.here = false;
             }
             self
         }
@@ -1334,6 +1361,28 @@ mod tests {
             (
                 "into the folder they are in: nothing",
                 drag(Files, ROW).useless(),
+                refuses(Some(NO_TARGET)),
+            ),
+            (
+                "the right button in the folder they are in asks: a copy or shortcuts (#667)",
+                drag(Files, folder(Role::ListBackground))
+                    .button(Button::Right)
+                    .useless(),
+                takes(ask(Transfer::Copy, COPY_OR_LINK), OFF, CHOOSE),
+            ),
+            (
+                "Alt in the folder they are in asks the same",
+                drag(Files, ROW).alt().useless(),
+                takes(ask(Transfer::Copy, COPY_OR_LINK), INTO, CHOOSE),
+            ),
+            (
+                "so does a right drag from another program",
+                drag(External, ROW).button(Button::Right).useless(),
+                takes(ask(Transfer::Copy, COPY_OR_LINK), INTO, CHOOSE),
+            ),
+            (
+                "the right button into one of the dragged folders: nothing",
+                drag(Files, ROW).button(Button::Right).into_itself(),
                 refuses(Some(NO_TARGET)),
             ),
             // The drag default.
@@ -2017,7 +2066,8 @@ mod tests {
     }
 
     /// The menu's first item is what the same drop does with no key held; on the Recycle Bin,
-    /// with Shift still held (without Alt and the right button).
+    /// with Shift still held (without Alt and the right button). In the folder the items are in
+    /// already, where that drop does nothing, a copy.
     #[test]
     fn the_menu_offers_the_plain_drop_first() {
         for (name, input, _) in table() {
@@ -2025,6 +2075,10 @@ mod tests {
                 continue;
             };
             assert!(offers.has(default), "{name}");
+            if input.dest.is_some_and(|d| d.here) {
+                assert_eq!(default, Choice::Transfer(Transfer::Copy), "{name}");
+                continue;
+            }
             let keys = match offers {
                 Offers::Transfers(_) => Keys::default(),
                 Offers::Deletes => Keys {
