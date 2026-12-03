@@ -91,7 +91,8 @@ confirm button:
 | Y | Confirm |
 | N · Esc | Cancel |
 
-When a copy or move meets names that are already taken, Arke lists them in one dialog:
+When a copy or move meets names that are already taken, Arke lists them in one dialog. The
+keyboard starts on Continue:
 
 | Keys | Action |
 | --- | --- |
@@ -99,7 +100,8 @@ When a copy or move meets names that are already taken, Arke lists them in one d
 | Left · Right | The item's previous · next choice (Keep both, Replace, Skip) |
 | 1 · 2 · 3 | Keep both · Replace · Skip for the item |
 | Ctrl+1 · Ctrl+2 · Ctrl+3 | Keep both · Replace · Skip for every item (Replace only where it is offered) |
-| Enter | Go on with the choices shown |
+| Tab · Shift+Tab | Move between the buttons, each item's choices included |
+| Enter · Space | Press the button the keyboard is on (Enter elsewhere: go on with the choices shown) |
 | Esc | Cancel: nothing is copied or moved |
 
 ## Views
