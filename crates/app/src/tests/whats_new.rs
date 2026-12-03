@@ -303,63 +303,82 @@ fn update_notice_shows_the_notes_and_can_be_closed(cx: &mut TestAppContext) {
     );
 }
 
+/// The lines of the first notes the page shows, as a screen reader reads them: `(role, text)`,
+/// a heading or a line of text.
+fn first_notes(cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    let screen = screen::Screen::read(cx);
+    let Some(notes) = screen
+        .nodes()
+        .find(|n| n.element() == "NamedInteger(\"whats-new-notes\", 0)")
+    else {
+        return Vec::new();
+    };
+    notes
+        .descendants()
+        .into_iter()
+        .filter(|n| matches!(n.role(), "Heading" | "Label"))
+        .map(|n| {
+            // A label's text is in its value (see `A11yExt::a11y_text`).
+            let text = if n.value().is_empty() {
+                n.label()
+            } else {
+                n.value()
+            };
+            (n.role().to_owned(), text.to_owned())
+        })
+        .collect()
+}
+
 /// The notes the page shows first for an update to 0.4.0 in a Traditional Chinese UI, when the
-/// changelog fetch gives `fetched`.
-fn update_notes_with(
-    cx: &mut TestAppContext,
-    fetched: Option<&str>,
-) -> Vec<crate::whats_new::Block> {
+/// changelog fetch gives `fetched`, as [`first_notes`] reads them.
+fn update_notes_with(cx: &mut TestAppContext, fetched: Option<&str>) -> Vec<(String, String)> {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     cx.update(|_, cx| Workspace::pretend_build_for_test("0.3.0", Some(Channel::Stable), cx));
     rust_i18n::set_locale("zh-TW");
     crate::whats_new::set_localized_changelog_for_test(fetched);
     cx.update(|_, cx| UpdateState::set_for_test(cx, UpdateState::Available(release("0.4.0"))));
     cx.run_until_parked();
+    screen::connect(cx);
     click(cx, "update-notice-notes");
-    let page = ws.update(cx, |ws, _| ws.whats_new_for_test()).unwrap();
     // The fetch runs on its own thread: give it time to answer. Without a translation nothing
     // changes, so that case just waits the same while.
-    let english = page.update(cx, |p, _| p.first_notes_for_test());
+    let english = first_notes(cx);
+    assert!(!english.is_empty(), "the page shows the notes");
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
     let mut notes = english.clone();
     while std::time::Instant::now() < deadline && (fetched.is_none() || notes == english) {
-        cx.run_until_parked();
-        notes = page.update(cx, |p, _| p.first_notes_for_test());
+        notes = first_notes(cx);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     rust_i18n::set_locale("en");
     notes
 }
 
+fn line(role: &str, text: &str) -> (String, String) {
+    (role.to_owned(), text.to_owned())
+}
+
 /// The GitHub release body is English; with a translated UI the page swaps in that language's
 /// changelog section once it is fetched.
 #[gpui::test]
 fn an_update_shows_its_notes_in_the_ui_language(cx: &mut TestAppContext) {
-    use crate::whats_new::Block;
     let zh = "# 變更記錄
 
 ## 0.4.0 (2026-11-20)\n\n### 修正\n\n- 修好圖示\n";
     assert_eq!(
         update_notes_with(cx, Some(zh)),
-        [
-            Block::Heading("修正".into()),
-            Block::Item("修好圖示".into())
-        ]
+        [line("Heading", "修正"), line("Label", "修好圖示")]
     );
 }
 
 /// A failed fetch (or a changelog without the version) leaves the English release notes.
 #[gpui::test]
 fn the_english_notes_stay_when_the_translation_cant_be_fetched(cx: &mut TestAppContext) {
-    use crate::whats_new::Block;
     assert_eq!(
         update_notes_with(cx, None),
-        [
-            Block::Heading("Features".into()),
-            Block::Item("Something new".into())
-        ]
+        [line("Heading", "Features"), line("Label", "Something new")]
     );
 }
 

@@ -483,12 +483,14 @@ impl Sidebar {
                 .into_any_element(),
             None => glyph.with_transformation(turn(1.)).into_any_element(),
         };
+        let id = format!(
+            "{}chev-{depth}-{}",
+            if favorite { "f" } else { "" },
+            path.display()
+        );
         div()
-            .id(SharedString::from(format!(
-                "{}chev-{depth}-{}",
-                if favorite { "f" } else { "" },
-                path.display()
-            )))
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id)
             .size(theme::s_20())
             .flex()
             .flex_none()
@@ -1026,26 +1028,6 @@ impl Sidebar {
                 this.follow_tree(here, cx);
             });
         });
-    }
-}
-
-#[cfg(test)]
-impl Workspace {
-    pub(crate) fn toggle_expand_for_test(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.toggle_expand(path, false, cx);
-    }
-
-    /// A click on the chevron of a row under the favorites list.
-    pub(crate) fn toggle_favorite_expand_for_test(
-        &mut self,
-        path: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_expand(path, true, cx);
-    }
-
-    pub(crate) fn sidebar_here_for_test(&self, cx: &App) -> Option<PathBuf> {
-        self.sidebar_here(cx)
     }
 }
 

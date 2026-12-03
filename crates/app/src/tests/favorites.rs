@@ -1085,20 +1085,29 @@ const FOLDER_TAIL: [&str; 5] = [
 /// favorite has the same rows without it, and Ctrl+click shows on "Open in new tab".
 #[gpui::test]
 fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     change(cx, |st| {
         st.favorites = Some(vec![p("a"), p("b")]);
-        st.pinned = vec![p("c")];
+        st.pinned = vec![p("c"), PathBuf::from(r"C:\w")];
     });
     refresh(cx);
-    let menu = |ws: &Entity<Workspace>,
-                cx: &mut VisualTestContext,
-                path: PathBuf,
-                depth: Option<usize>,
-                home: bool| {
-        ws.update(cx, |ws, cx| {
-            ws.folder_menu_drawn_for_test(&path, depth, home, cx)
-        })
+    // `C:\w` opened in the list, so its folder `d` has a row in the tree. Before any menu is
+    // open, which would take the click.
+    click_drawn(cx, r"fchev-0-C:\w");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !drawn(cx, "sidebar d") {
+        assert!(std::time::Instant::now() < deadline, "w never listed d");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        refresh(cx);
+    }
+    // The menu a right click on what is drawn as `selector` opens, as drawn.
+    let menu = |cx: &mut VisualTestContext, selector: &str| {
+        side_menus::right_click(cx, selector);
+        // A menu still open from before may take the press to close.
+        if side_menus::labels(cx).is_none() {
+            side_menus::right_click(cx, selector);
+        }
+        side_menus::drawn(cx).expect("a menu opens")
     };
     let open = ["sidebar.open_in_new_tab|menu.ctrl_click", "-"];
     let with = |rows: &[&str]| {
@@ -1115,9 +1124,9 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
         "sidebar.move_to_list",
         "menu.rename",
     ]);
-    assert_eq!(menu(&ws, cx, p("a"), None, false), tile, "a tile");
+    assert_eq!(menu(cx, "tile-slot-0"), tile, "a tile");
     assert_eq!(
-        menu(&ws, cx, p("c"), None, false),
+        menu(cx, "pin-row-0"),
         with(&[
             "sidebar.remove_favorite",
             "sidebar.move_to_tiles",
@@ -1125,8 +1134,16 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
         ]),
         "a list row"
     );
+    // A folder in the tree: under the favorite `C:\w` (see above).
     assert_eq!(
-        menu(&ws, cx, p("a"), None, true),
+        menu(cx, "sidebar d"),
+        with(&["sidebar.add_favorite"]),
+        "a folder in the tree"
+    );
+    open_home(cx, false);
+    refresh(cx);
+    assert_eq!(
+        menu(cx, "home-favorite a"),
         with(&[
             "sidebar.remove_favorite",
             "home.move_to_sidebar_list",
@@ -1134,13 +1151,11 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
         ]),
         "a card on Home, which has no list below"
     );
-    assert_eq!(
-        menu(&ws, cx, p("d"), Some(1), false),
-        with(&["sidebar.add_favorite"]),
-        "a folder in the tree"
-    );
 
     // A right click on the tile opens that menu (built then, not when the tile is drawn).
+    // The last menu closes first, as a click elsewhere closes it.
+    click(cx, over_the_content());
+    assert_eq!(side_menus::labels(cx), None);
     let at = bounds(cx, "tile-slot-0").center();
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());

@@ -887,16 +887,6 @@ impl Workspace {
     pub(crate) const fn sidebar(&self) -> &Entity<Sidebar> {
         &self.sidebar
     }
-
-    /// A quick access tile or tree row was clicked.
-    pub(crate) fn sidebar_open_for_test(
-        &mut self,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.navigate_active(path, window, cx);
-    }
 }
 
 /// Highlight for the current location (favorite tile, tab): a paper surface (the selection's

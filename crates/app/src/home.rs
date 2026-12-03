@@ -730,15 +730,6 @@ impl HomePage {
         )
     }
 
-    /// The favorites the page lists, as `(path, name)` (tests).
-    #[cfg(test)]
-    pub(crate) fn favorites_for_test(&self) -> Vec<(PathBuf, String)> {
-        self.favorites
-            .iter()
-            .map(|(path, name, _)| (path.clone(), name.clone()))
-            .collect()
-    }
-
     /// Custom place names changed, or a place is (no longer) being renamed.
     /// Passed on every frame Home is shown: the names are copied only when they changed.
     pub(crate) fn set_names(
@@ -775,19 +766,6 @@ impl HomePage {
         }
     }
 
-    /// Whether the recent files section is drawn.
-    #[cfg(test)]
-    pub(crate) const fn recent_shown_for_test(&self) -> bool {
-        self.show_recent
-    }
-
-    #[cfg(test)]
-    pub(crate) fn recent_for_test(&self) -> Option<Vec<PathBuf>> {
-        self.recent
-            .as_ref()
-            .map(|r| r.iter().map(|f| f.path.clone()).collect())
-    }
-
     fn open_file(&self, path: PathBuf, cx: &mut App) {
         crate::search_history::SearchHistory::record(&path, false, cx);
         let shell = Arc::clone(&self.shell);
@@ -798,15 +776,20 @@ impl HomePage {
         });
     }
 
-    /// Section heading, the same for every section.
+    /// Section heading, the same for every section: a heading screen readers can jump to, as
+    /// Settings' are.
     fn section(title: impl Into<SharedString>) -> impl IntoElement {
+        let title = title.into();
         div()
+            .id(SharedString::from(format!("home-section {title}")))
+            .a11y(gpui::Role::Heading, title.clone())
+            .aria_level(2)
             .pt(theme::s_24())
             .pb(theme::s_8())
             .px(theme::s_4())
             .text_size(theme::fs_15())
             .font_weight(theme::FW_STRONG)
-            .child(title.into())
+            .child(title)
     }
 
     fn time_label(&self, used: SystemTime) -> String {
@@ -1564,16 +1547,6 @@ impl HomePage {
             MenuOf::Place => HomeEvent::PlaceMenu { path, position },
             MenuOf::File => HomeEvent::FileMenu { path, position },
         });
-    }
-
-    /// The spot under the keyboard's cursor (tests): a card's key, or a recent file's path.
-    #[cfg(test)]
-    pub(crate) fn cursor_for_test(&self) -> Option<String> {
-        let ix = self.acting_ix()?;
-        self.spots.borrow().get(ix).map(|s| match &s.spot {
-            Spot::Card(key) => key.clone(),
-            Spot::Recent(path) => path.display().to_string(),
-        })
     }
 }
 

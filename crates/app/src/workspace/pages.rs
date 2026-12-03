@@ -498,10 +498,3 @@ impl Workspace {
         }
     }
 }
-
-#[cfg(test)]
-impl Workspace {
-    pub(crate) fn close_home_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_home(window, cx);
-    }
-}

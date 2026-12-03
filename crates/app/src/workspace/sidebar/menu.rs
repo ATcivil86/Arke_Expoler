@@ -20,9 +20,6 @@ use crate::shell::PlaceKind;
 use crate::theme::{self, UiFont as _};
 use crate::workspace::{Tab, Workspace};
 
-#[cfg(test)]
-use std::path::PathBuf;
-
 /// Where a folder's menu was opened, for [`Workspace::folder_menu`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::workspace) enum MenuFor {
@@ -362,78 +359,17 @@ impl Workspace {
 
     // --- Context menu ---
 
-    /// Tests: the entries of the menu a right click on the place's row opens.
+    /// Row `ix` of the open menu, held to be chosen later (`run_menu_row_for_test`): a click
+    /// that arrives after the menu closed under it, which a test can't time through the window.
     #[cfg(test)]
-    pub(crate) fn place_menu_labels_for_test(
-        &self,
-        path: &Path,
-        cx: &mut Context<Self>,
-    ) -> Vec<String> {
-        self.tree_menu(path, 0, cx)
-            .into_iter()
-            .map(|(label, _)| label.to_string())
-            .collect()
-    }
-
-    /// Tests: "Rename" picked from the place's menu.
-    #[cfg(test)]
-    pub(crate) fn rename_place_from_menu_for_test(
-        &mut self,
-        path: &Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_sidebar_action(SidebarAction::RenamePlace(path.to_path_buf()), window, cx);
-    }
-
-    /// Tests: `items` as their menu draws them: each label, its key on the right in brackets,
-    /// and `-` for a line between two groups.
-    #[cfg(test)]
-    fn drawn_for_test(&self, items: &[SidebarRow], cx: &App) -> Vec<String> {
-        let mut out = Vec::new();
-        for (ix, (label, action)) in items.iter().enumerate() {
-            if line_before(items, ix) {
-                out.push("-".to_owned());
-            }
-            out.push(match self.menu_shortcut(action, cx) {
-                Some(key) => format!("{label} [{key}]"),
-                None => label.to_string(),
-            });
-        }
-        out
-    }
-
-    /// Tests: the menu of folder `path` as drawn (`drawn_for_test`), opened from the tree at
-    /// `depth` (`Some`), from a favorite in the sidebar (`None`), or from a card on Home (`home`).
-    #[cfg(test)]
-    pub(crate) fn folder_menu_drawn_for_test(
-        &self,
-        path: &Path,
-        depth: Option<usize>,
-        home: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<String> {
-        let at = match (depth, home) {
-            (_, true) => MenuFor::HomeFavorite,
-            (None, false) => MenuFor::Favorite,
-            (Some(depth), false) => MenuFor::Tree { depth },
-        };
-        let items = self.folder_menu(path, at, cx);
-        self.drawn_for_test(&items, cx)
-    }
-
-    #[cfg(test)]
-    pub(in crate::workspace) fn sidebar_menu_action_for_test(
-        &self,
-        ix: usize,
-    ) -> Option<SidebarAction> {
+    pub(crate) fn menu_row_for_test(&self, ix: usize) -> Option<crate::workspace::nav::MenuRow> {
         let tabs = self.tab_ids();
         self.menu
             .as_ref()
             .filter(|m| m.tabs == tabs)?
             .items
             .get(ix)
-            .map(|(_, a)| a.clone())
+            .map(|(_, a)| crate::workspace::nav::MenuRow(a.clone()))
     }
 
     pub(in crate::workspace) fn open_sidebar_menu(
@@ -860,18 +796,5 @@ impl Workspace {
             ));
         }
         items
-    }
-}
-
-#[cfg(test)]
-impl Workspace {
-    /// A sidebar folder's "Open in new tab" (also Ctrl+click on it).
-    pub(crate) fn sidebar_open_in_new_tab_for_test(
-        &mut self,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_sidebar_action(SidebarAction::OpenInNewTab(path), window, cx);
     }
 }

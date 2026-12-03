@@ -94,8 +94,7 @@ fn ctrl_tab_and_ctrl_shift_tab_cycle_in_tab_order_and_wrap(cx: &mut TestAppConte
     assert_eq!(active(&ws, cx), 0);
 
     // Order is the tab list's, also after a reorder.
-    ws.update(cx, |ws, cx| ws.move_tab_for_test(2, 0, cx));
-    cx.run_until_parked();
+    drag_tab_up(cx, 2, 0);
     ws.update(cx, |ws, cx| {
         assert_eq!(ws.active, 1, "the active tab moved one down");
         assert_eq!(tab_paths(ws, cx)[0], Some(p(r"C:\c")));
@@ -137,13 +136,22 @@ fn pinned_tabs_stay_first_and_survive_bulk_closes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(tab_paths(ws, cx)[1], Some(p(r"C:\d")));
-        ws.move_tab_for_test(3, 0, cx);
+    });
+    drag_tab_up(cx, 3, 0);
+    ws.update(cx, |ws, cx| {
         assert_eq!(
             tab_paths(ws, cx)[1],
             Some(p(r"C:\b")),
             "stops below the pin"
         );
-        ws.move_tab_for_test(0, 3, cx);
+    });
+    // The pinned tab let go in the space under the last tab.
+    start_tab_drag(cx, 0);
+    let end = cx
+        .debug_bounds("tab-list-end")
+        .expect("the space under the tabs");
+    drop_tab_at(cx, end.center());
+    ws.update(cx, |ws, cx| {
         assert_eq!(
             tab_paths(ws, cx)[0],
             Some(p(r"C:\c")),
@@ -187,7 +195,7 @@ fn pinned_tabs_stay_first_and_survive_bulk_closes(cx: &mut TestAppContext) {
 fn start_tab_drag(cx: &mut VisualTestContext, ix: usize) -> gpui::Point<gpui::Pixels> {
     use gpui::{Modifiers, MouseButton, point, px};
     let start = cx
-        .debug_bounds(["tab-0", "tab-1", "tab-2"][ix])
+        .debug_bounds(format!("tab-{ix}").leak())
         .expect("the tab should be drawn")
         .center();
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
@@ -207,6 +215,19 @@ fn drop_tab_at(cx: &mut VisualTestContext, to: gpui::Point<gpui::Pixels>) {
     cx.run_until_parked();
     cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
+}
+
+/// Drags tab `from` up over the top edge of tab `onto` (past its midline, so it takes that
+/// place) and lets go there: the only way to reorder tabs, there is no key or menu for it.
+fn drag_tab_up(cx: &mut VisualTestContext, from: usize, onto: usize) {
+    start_tab_drag(cx, from);
+    let target = cx
+        .debug_bounds(format!("tab-{onto}").leak())
+        .expect("the tab should be drawn");
+    drop_tab_at(
+        cx,
+        gpui::point(target.center().x, target.top() + gpui::px(4.)),
+    );
 }
 
 #[gpui::test]
@@ -1675,7 +1696,8 @@ fn closing_a_page_onto_the_folder_it_came_from_is_back(cx: &mut TestAppContext) 
     let page = shown_page;
 
     open_home(cx, false);
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_home_for_test(window, cx)));
+    // Home's Back button: with the folder behind it, a step back.
+    click_nav_button(cx, true);
     settle(cx);
     assert_eq!(page(cx), None);
     assert!(
@@ -1907,21 +1929,42 @@ fn a_page_over_a_folder_does_not_mark_the_folder_in_the_sidebar(cx: &mut TestApp
     let (ws, cx) = setup_workspace(cx, fs, r"C:\Users\me\Downloads");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "downloads", loaded(r"C:\Users\me\Downloads"));
-    let here = |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.sidebar_here_for_test(cx));
-    assert_eq!(here(cx), Some(p(r"C:\Users\me\Downloads")));
+    // Downloads is a favorite tile, the sidebar row that marks it.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.favorites = Some(vec![p(r"C:\Users\me\Downloads")]),
+                cx,
+            );
+        });
+    });
+    screen::connect(cx);
+    // The rows the sidebar marks as the current folder ("selected" for a screen reader).
+    let here = |cx: &mut VisualTestContext| -> Vec<String> {
+        screen::Screen::read(cx)
+            .with_role("TreeItem")
+            .filter(|n| n.selected() == Some(true))
+            .map(|n| n.label().to_owned())
+            .collect()
+    };
+    let downloads = vec!["Downloads".to_owned()];
+    let none: Vec<String> = Vec::new();
+    assert_eq!(here(cx), downloads);
 
     open_home(cx, false);
-    assert_eq!(here(cx), None, "Home covers Downloads");
+    assert_eq!(here(cx), none, "Home covers Downloads");
     cx.dispatch_action(crate::workspace::OpenSettings);
-    assert_eq!(here(cx), None, "Settings covers Downloads");
+    assert_eq!(here(cx), none, "Settings covers Downloads");
     close_settings(cx);
     let home = t!("home.title").into_owned();
     assert_eq!(shown_page(cx), Some(home));
-    assert_eq!(here(cx), None, "back on Home");
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_home_for_test(window, cx)));
+    assert_eq!(here(cx), none, "back on Home");
+    // Back from Home: the folder it was opened over.
+    click_nav_button(cx, true);
+    assert_eq!(shown_page(cx), None);
     assert_eq!(
         here(cx),
-        Some(p(r"C:\Users\me\Downloads")),
+        downloads,
         "the folder is marked again once nothing covers it"
     );
 
@@ -1935,11 +1978,7 @@ fn a_page_over_a_folder_does_not_mark_the_folder_in_the_sidebar(cx: &mut TestApp
         }
         assert!(shown_page(cx).is_some());
         let tabs = tab_names(cx);
-        cx.update(|window, cx| {
-            ws.update(cx, |ws, cx| {
-                ws.sidebar_open_for_test(p(r"C:\Users\me\Downloads"), window, cx);
-            });
-        });
+        click_drawn(cx, "tile Downloads");
         wait_until(
             cx,
             &view,
@@ -1947,7 +1986,7 @@ fn a_page_over_a_folder_does_not_mark_the_folder_in_the_sidebar(cx: &mut TestApp
             loaded(r"C:\Users\me\Downloads"),
         );
         assert_eq!(shown_page(cx), None);
-        assert_eq!(here(cx), Some(p(r"C:\Users\me\Downloads")));
+        assert_eq!(here(cx), downloads);
         assert_eq!(tab_names(cx).len(), tabs.len(), "the tab stays");
     }
 }
@@ -2455,17 +2494,26 @@ fn a_very_long_folder_name_stays_inside_the_path_bar(cx: &mut TestAppContext) {
     }
 }
 
-/// Opens the back (or forward) button's menu on the active pane, the way its right click does.
+/// Opens the back (or forward) button's menu with a right click on the button, and reads it.
+/// The buttons list the active pane's history: `view` must be that pane.
 fn open_history_menu(
     ws: &Entity<Workspace>,
     view: &Entity<Explorer>,
     cx: &mut VisualTestContext,
     back: bool,
 ) -> Option<Vec<String>> {
-    ws.update(cx, |ws, cx| {
-        ws.open_history_menu_for_test(view, back, gpui::point(gpui::px(100.), gpui::px(40.)), cx);
-    });
-    cx.run_until_parked();
+    let active = ws.update(cx, |ws, _| ws.active_view().entity_id());
+    assert_eq!(
+        view.entity_id(),
+        active,
+        "the buttons' menu is the active pane's"
+    );
+    let button = if back { "back" } else { "forward" };
+    side_menus::right_click(cx, button);
+    // A menu still open from before may take the press to close.
+    if ws.update(cx, |ws, _| ws.menu_labels()).is_none() {
+        side_menus::right_click(cx, button);
+    }
     ws.update(cx, |ws, _| ws.menu_labels())
 }
 
@@ -2582,6 +2630,22 @@ fn tab_count(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
     ws.update(cx, |ws, _| ws.tab_views().count())
 }
 
+/// Makes `paths` the favorite tiles, so the sidebar has a tile to click for each.
+fn favorite_tiles(cx: &mut VisualTestContext, paths: &[&str]) {
+    let paths: Vec<PathBuf> = paths.iter().map(|path| p(path)).collect();
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(move |st| st.favorites = Some(paths), cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// A click on the favorite tile named `name` (see [`favorite_tiles`]).
+fn click_tile(cx: &mut VisualTestContext, name: &str, modifiers: gpui::Modifiers) {
+    click_drawn_with(cx, format!("tile {name}").leak(), modifiers);
+}
+
 #[gpui::test]
 fn a_pinned_tab_opens_other_folders_in_a_new_tab(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -2628,16 +2692,14 @@ fn a_pinned_tab_opens_other_folders_in_a_new_tab(cx: &mut TestAppContext) {
         Some(p(r"C:\p"))
     );
 
-    // The sidebar too: a new tab the first time, the tab already on it the second.
-    ws.update_in(cx, |ws, window, cx| {
-        ws.sidebar_open_for_test(p(r"C:\other"), window, cx);
-    });
+    // The sidebar too: a new tab the first time, the tab already on it the second (a tile with
+    // another spelling of the folder).
+    favorite_tiles(cx, &[r"C:\other", r"C:\Other\"]);
+    click_tile(cx, "other", gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(tab_count(&ws, cx), 3);
-    ws.update_in(cx, |ws, window, cx| {
-        ws.activate(0, window, cx);
-        ws.sidebar_open_for_test(p(r"C:\Other\"), window, cx);
-    });
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    click_tile(cx, "Other", gpui::Modifiers::none());
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(tab_paths(ws, cx).len(), 3);
@@ -2689,10 +2751,10 @@ fn opening_a_folder_already_in_a_tab_switches_to_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (2, 0));
 
-    // The sidebar's Open in new tab, and the Go to folder box.
-    ws.update_in(cx, |ws, window, cx| {
-        ws.sidebar_open_in_new_tab_for_test(p(r"C:\b"), window, cx);
-    });
+    // The sidebar's Open in new tab (a favorite tile's menu), and the Go to folder box.
+    favorite_tiles(cx, &[r"C:\b"]);
+    side_menus::right_click(cx, "tile b");
+    side_menus::pick(cx, &t!("sidebar.open_in_new_tab"));
     cx.run_until_parked();
     assert_eq!((tab_count(&ws, cx), active(&ws, cx)), (2, 1));
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
@@ -3069,7 +3131,22 @@ fn a_history_jump_on_the_other_side_of_a_split(cx: &mut TestAppContext) {
     go(&left, cx, r"C:\b");
     let (left, right) = split_to(&ws, cx, r"C:\c");
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
+    // The buttons' menu is the active side's: open it on the left, then go to the right with
+    // the keyboard, which leaves the menu open, and choose from it there.
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("shift-tab");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0);
     let menu = open_history_menu(&ws, &left, cx, true).expect("a menu");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 1);
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.menu_labels()),
+        Some(menu.clone()),
+        "the left side's menu is still open"
+    );
     assert_eq!(menu.last().map(String::as_str), Some("a"));
     pick_menu_row(cx, menu.len() - 1);
     wait_until(cx, &left, "left back to a", loaded(r"C:\a"));
@@ -3212,9 +3289,8 @@ fn a_pinned_tab_on_a_missing_folder_can_be_pointed_elsewhere(cx: &mut TestAppCon
     wait_until(cx, &view, "error page", |e| e.failed.is_some());
     ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
     cx.run_until_parked();
-    ws.update_in(cx, |ws, window, cx| {
-        ws.sidebar_open_for_test(p(r"C:\other"), window, cx);
-    });
+    favorite_tiles(cx, &[r"C:\other"]);
+    click_tile(cx, "other", gpui::Modifiers::none());
     wait_until(cx, &view, "in place", loaded(r"C:\other"));
     assert_eq!(tab_count(&ws, cx), 1);
     assert_eq!(ws.update(cx, |ws, cx| pinned_tabs(ws, cx)), [true]);
@@ -3433,10 +3509,9 @@ fn a_page_over_a_pinned_tab_opens_folders_beside_it(cx: &mut TestAppContext) {
     assert_eq!(at(&pinned, cx), Some(p(r"C:\p")));
 
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    favorite_tiles(cx, &[r"C:\third"]);
     cx.dispatch_action(crate::workspace::OpenSettings);
-    ws.update_in(cx, |ws, window, cx| {
-        ws.sidebar_open_for_test(p(r"C:\third"), window, cx);
-    });
+    click_tile(cx, "third", gpui::Modifiers::none());
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(
@@ -3592,7 +3667,7 @@ fn a_tab_row_id_follows_the_tab_through_a_reorder(cx: &mut TestAppContext) {
     open_tabs(&ws, cx, &[r"C:\b"]);
     let (id_a, id_b) = ws.update(cx, |ws, _| (ws.tab_row_id(0), ws.tab_row_id(1)));
     assert_ne!(id_a, id_b);
-    ws.update(cx, |ws, cx| ws.move_tab_for_test(1, 0, cx));
+    drag_tab_up(cx, 1, 0);
     ws.update(cx, |ws, cx| {
         assert_eq!(ws.tab_row_id(0), id_b, "b moved to the top with its id");
         assert_eq!(ws.tab_row_id(1), id_a);

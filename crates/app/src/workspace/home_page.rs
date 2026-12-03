@@ -481,21 +481,6 @@ impl Workspace {
         }
     }
 
-    /// Recent files the Home page lists (`None` while loading or closed).
-    #[cfg(test)]
-    pub(crate) fn home_recent_for_test(&self, cx: &App) -> Option<Vec<std::path::PathBuf>> {
-        self.home_here()?.view.read(cx).recent_for_test()
-    }
-
-    /// The favorites Home lists, as `(path, name)` (`None` while closed).
-    #[cfg(test)]
-    pub(crate) fn home_favorites_for_test(
-        &self,
-        cx: &App,
-    ) -> Option<Vec<(std::path::PathBuf, String)>> {
-        Some(self.home_here()?.view.read(cx).favorites_for_test())
-    }
-
     /// Home's favorite card `path` during a drag: whether it is the one lifted, and where it
     /// slides in from (`None` while closed).
     #[cfg(test)]
@@ -505,19 +490,6 @@ impl Workspace {
         cx: &App,
     ) -> Option<(bool, Option<(f32, f32)>)> {
         Some(self.home_here()?.view.read(cx).card_drag_for_test(path))
-    }
-
-    /// The card under Home's keyboard cursor (`None` while closed or with no ring and nothing
-    /// picked).
-    #[cfg(test)]
-    pub(crate) fn home_cursor_for_test(&self, cx: &App) -> Option<String> {
-        self.home_here()?.view.read(cx).cursor_for_test()
-    }
-
-    /// Whether Home draws its recent files section (tests).
-    #[cfg(test)]
-    pub(crate) fn home_recent_shown_for_test(&self, cx: &App) -> Option<bool> {
-        Some(self.home_here()?.view.read(cx).recent_shown_for_test())
     }
 
     /// Home page for the content area, or `None` when closed.

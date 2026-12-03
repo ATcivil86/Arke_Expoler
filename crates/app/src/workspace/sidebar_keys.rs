@@ -613,36 +613,6 @@ impl Region {
     ];
 }
 
-#[cfg(test)]
-impl Workspace {
-    /// Where the keyboard is, as Tab sees it ("none": on no stop, where Tab isn't ours), with the
-    /// pane row's button.
-    pub(crate) fn stop_for_test(&self, window: &Window, cx: &gpui::App) -> String {
-        match self.stop(window, cx) {
-            None => "none".to_owned(),
-            Some(Stop::List(pane)) => format!("list{pane}"),
-            Some(Stop::Sidebar) => "sidebar".to_owned(),
-            Some(Stop::PathBar) => "path".to_owned(),
-            Some(Stop::Toolbar) => {
-                let at = self.active_view().read(cx).toolbar_at_for_test();
-                format!("toolbar:{}", at.unwrap_or("?"))
-            }
-            Some(Stop::Search) => "search".to_owned(),
-        }
-    }
-
-    /// Where the keyboard is, as F6 sees it.
-    pub(crate) fn region_for_test(&self, window: &Window, cx: &gpui::App) -> &'static str {
-        match self.region(window, cx) {
-            Region::List => "list",
-            Region::Sidebar => "sidebar",
-            Region::PathBar => "path",
-            Region::Toolbar => "toolbar",
-            Region::Search => "search",
-        }
-    }
-}
-
 impl super::sidebar::Sidebar {
     /// Gives `el` (a sidebar row with an id and a role) what the keyboard and screen readers
     /// need: the actions `row` makes, run on the window `ws`, the cursor's outline and focus

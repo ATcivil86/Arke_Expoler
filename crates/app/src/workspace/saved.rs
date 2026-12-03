@@ -909,10 +909,3 @@ impl Focusable for WorkspacesPanel {
         self.name.read(cx).focus_handle(cx)
     }
 }
-
-#[cfg(test)]
-impl Workspace {
-    pub(crate) fn move_tab_for_test(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        self.move_tab(from, to, cx);
-    }
-}

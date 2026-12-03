@@ -1464,10 +1464,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     ("app/explorer/view/context_bar.rs row_debug_for_test", DRAWN),
     ("app/home.rs card_drag_for_test", MOTION),
-    ("app/home.rs cursor_for_test", MOVE_LATER),
-    ("app/home.rs favorites_for_test", MOVE_LATER),
-    ("app/home.rs recent_for_test", MOVE_LATER),
-    ("app/home.rs recent_shown_for_test", MOVE_LATER),
     ("app/net_dialog.rs remote_url_for_test", INSIDE),
     ("app/properties.rs cancel_for_test", INSIDE),
     ("app/properties.rs columns_for_test", DRAWN),
@@ -1486,29 +1482,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     ("app/workspace/dialogs.rs net_dialog_for_test", REACHES),
     ("app/workspace/home_page.rs home_card_drag_for_test", MOTION),
-    (
-        "app/workspace/home_page.rs home_cursor_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/home_page.rs home_favorites_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/home_page.rs home_recent_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/home_page.rs home_recent_shown_for_test",
-        MOVE_LATER,
-    ),
-    ("app/workspace/nav.rs menu_row_for_test", MOVE_LATER),
-    (
-        "app/workspace/nav.rs open_history_menu_for_test",
-        MOVE_LATER,
-    ),
-    ("app/workspace/nav.rs run_menu_row_for_test", MOVE_LATER),
-    ("app/workspace/pages.rs close_home_for_test", MOVE_LATER),
+    ("app/workspace/nav.rs run_menu_row_for_test", INSIDE),
     ("app/workspace/recycle_page.rs recycle_for_test", REACHES),
     (
         "app/workspace/report_page.rs set_report_text_for_test",
@@ -1516,14 +1490,13 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     ("app/workspace/requests.rs api_publish_for_test", OUTSIDE),
     ("app/workspace/requests.rs api_state_for_test", OUTSIDE),
-    ("app/workspace/saved.rs move_tab_for_test", MOVE_LATER),
     (
         "app/workspace/settings_panel.rs accent_input_for_test",
         REACHES,
     ),
     (
         "app/workspace/settings_panel.rs dropdown_cursor_for_test",
-        MOVE_LATER,
+        DRAWN,
     ),
     (
         "app/workspace/settings_panel.rs dropdown_drawn_for_test",
@@ -1540,45 +1513,10 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     (
         "app/workspace/settings_panel/search.rs search_target_for_test",
-        MOVE_LATER,
+        DRAWN,
     ),
-    ("app/workspace/sidebar.rs sidebar_open_for_test", MOVE_LATER),
-    ("app/workspace/sidebar/menu.rs drawn_for_test", MOVE_LATER),
-    (
-        "app/workspace/sidebar/menu.rs folder_menu_drawn_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/menu.rs place_menu_labels_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/menu.rs rename_place_from_menu_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/menu.rs sidebar_menu_action_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/menu.rs sidebar_open_in_new_tab_for_test",
-        MOVE_LATER,
-    ),
+    ("app/workspace/sidebar/menu.rs menu_row_for_test", INSIDE),
     ("app/workspace/sidebar/tiles.rs tile_lift_for_test", MOTION),
-    (
-        "app/workspace/sidebar/tree.rs sidebar_here_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/tree.rs toggle_expand_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/tree.rs toggle_favorite_expand_for_test",
-        MOVE_LATER,
-    ),
-    ("app/workspace/sidebar_keys.rs region_for_test", MOVE_LATER),
-    ("app/workspace/sidebar_keys.rs stop_for_test", MOVE_LATER),
     ("app/workspace/tabdrag.rs tab_lifted_for_test", MOTION),
     ("app/workspace/tabdrag.rs tab_slide_from_for_test", MOTION),
     ("app/workspace/tabghost.rs tab_ghost_shown_for_test", DRAWN),
@@ -1588,10 +1526,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/workspace/tabstrip.rs strip_offset_for_test", DRAWN),
     ("app/workspace/update_page.rs opened_urls_for_test", OUTSIDE),
     ("app/workspace/welcome.rs set_first_run_for_test", SETS_UP),
-    (
-        "app/workspace/whats_new_page.rs first_notes_for_test",
-        MOVE_LATER,
-    ),
     (
         "app/workspace/whats_new_page.rs pretend_build_for_test",
         SETS_UP,

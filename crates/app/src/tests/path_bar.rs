@@ -214,8 +214,7 @@ fn home_has_the_path_bar(cx: &mut TestAppContext) {
         }
     };
     let page = shown_page;
-    let stop =
-        |cx: &mut VisualTestContext| cx.update(|window, cx| ws.read(cx).stop_for_test(window, cx));
+    let stop = super::sidebar_keys::keyboard_stop;
     let editing = editing_path;
     let home = Some(t!("home.title").into_owned());
 
