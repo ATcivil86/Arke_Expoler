@@ -1498,12 +1498,14 @@ pub fn danger() -> Rgba {
 }
 /// Above this fraction used, a drive's usage bar turns to the danger color.
 pub const USAGE_DANGER: f32 = 0.9;
-/// The fill of a drive's usage bar (the sidebar's and Home's): gray, red when nearly full.
+/// The fill of a drive's usage bar (the sidebar's and Home's): the accent, like other progress,
+/// red when nearly full. A gray bar left the accent nowhere on Home, so a new accent looked like it
+/// did nothing (#716).
 pub fn usage_fill(used: f32) -> Rgba {
     if used > USAGE_DANGER {
         danger()
     } else {
-        text_subtle()
+        signal()
     }
 }
 /// Error InfoBar fill; text on it stays `text()` (>= 10:1), only the icon uses `danger()`.
@@ -2457,12 +2459,12 @@ mod tests {
         }
     }
 
-    /// A drive's usage bar is gray, and turns red only above 90% (the sidebar and Home share it).
+    /// A drive's usage bar wears the accent, and turns red only above 90% (the sidebar and Home
+    /// share it).
     #[test]
-    fn usage_bar_is_gray_until_nearly_full() {
-        assert_eq!(pack(usage_fill(0.)), pack(text_subtle()));
-        assert_eq!(pack(usage_fill(USAGE_DANGER)), pack(text_subtle()));
+    fn usage_bar_is_the_accent_until_nearly_full() {
+        assert_eq!(pack(usage_fill(0.)), pack(signal()));
+        assert_eq!(pack(usage_fill(USAGE_DANGER)), pack(signal()));
         assert_eq!(pack(usage_fill(0.95)), pack(danger()));
-        assert_ne!(pack(usage_fill(0.5)), pack(signal()));
     }
 }
