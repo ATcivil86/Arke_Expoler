@@ -81,6 +81,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f10", OpenContextMenu, Some("FileList")),
         // The Menu key, which is what most keyboard and screen reader users press (#322).
         KeyBinding::new("menu", OpenContextMenu, Some("FileList")),
+        // Shift+Menu, like a right click with Shift held: the extended menu, as Shift+F10 opens
+        // (`open_context_menu` reads Shift). Without it the key did nothing (#795).
+        KeyBinding::new("shift-menu", OpenContextMenu, Some("FileList")),
         KeyBinding::new("up", MenuUp, menu),
         KeyBinding::new("down", MenuDown, menu),
         KeyBinding::new("home", MenuHome, menu),

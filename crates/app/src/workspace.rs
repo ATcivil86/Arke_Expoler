@@ -339,6 +339,8 @@ pub(crate) struct Workspace {
     /// The window's small menu while open: a place's or heading's in the sidebar, a tab's, or the
     /// back or forward history. Drawn in a window of its own, which finds it here (`popup.rs`).
     menu: Option<sidebar::SidebarMenu>,
+    /// Where the keyboard was when that menu took it, given back once it closes (#795).
+    menu_return: Option<gpui::FocusHandle>,
     /// A tab was just split: the new right pane (its view) slides in from the right as it fades in.
     split_cue: (Option<gpui::EntityId>, crate::motion::Cue),
     /// The window a settings dropdown's list was drawn in last frame, drawn again after this one.
@@ -533,6 +535,7 @@ impl Workspace {
             active: 0,
             sidebar,
             menu: None,
+            menu_return: None,
             split_cue: (None, crate::motion::Cue::default()),
             dropdown_window: Rc::default(),
             tab_flash: None,

@@ -122,6 +122,13 @@ impl Explorer {
         )
     }
 
+    /// The row's text as a screen reader reads it ("6 items, 1 selected · 12 B"), for the
+    /// window's status bar (`workspace/render.rs`), also while the row is hidden.
+    pub(crate) fn status_line(&self, cx: &App) -> Option<String> {
+        self.status_texts(cx)
+            .map(|(info, selection)| join(&info, selection.as_deref(), ", "))
+    }
+
     /// Tests: the row's text as drawn, or `None` where none is drawn.
     #[cfg(test)]
     pub(crate) fn status_chip_text_for_test(&self, cx: &App) -> Option<String> {

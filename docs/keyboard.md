@@ -64,6 +64,7 @@ Opening and navigating:
 | Left, Right | In Quick Look on a video: back or forward 5 seconds (on a PDF or slides: turn pages) |
 | F | In Quick Look on a video: full screen and back (so does a double-click on the picture); Esc leaves full screen first, a second Esc closes Quick Look |
 | Shift+F10 or the Menu key | Open the context menu for the selection |
+| Shift+Menu key | The same; like Shift+F10 and Shift+right-click, it also lists the extra commands Windows shows only with Shift |
 
 Changing files:
 
@@ -90,7 +91,8 @@ confirm button:
 | Y | Confirm |
 | N · Esc | Cancel |
 
-When a copy or move meets names that are already taken, Arke lists them in one dialog:
+When a copy or move meets names that are already taken, Arke lists them in one dialog. The
+keyboard starts on Continue:
 
 | Keys | Action |
 | --- | --- |
@@ -98,7 +100,8 @@ When a copy or move meets names that are already taken, Arke lists them in one d
 | Left · Right | The item's previous · next choice (Keep both, Replace, Skip) |
 | 1 · 2 · 3 | Keep both · Replace · Skip for the item |
 | Ctrl+1 · Ctrl+2 · Ctrl+3 | Keep both · Replace · Skip for every item (Replace only where it is offered) |
-| Enter | Go on with the choices shown |
+| Tab · Shift+Tab | Move between the buttons, each item's choices included |
+| Enter · Space | Press the button the keyboard is on (Enter elsewhere: go on with the choices shown) |
 | Esc | Cancel: nothing is copied or moved |
 
 ## Views
@@ -214,6 +217,8 @@ Both open the same box.
 
 Text boxes have a context menu too; open it with Shift+F10 or the Menu key and use the same keys.
 
+The menus of a tab, a sidebar row, the Back and Forward history and the cards on Home take the same keys (Home and End go to the first and last item). The keyboard is in the menu while it is open, and goes back to where it was when the menu closes.
+
 ## Split view
 
 | Keys | Action |
@@ -247,6 +252,7 @@ Sections that expand and dropdowns open with Enter, or with the screen reader's 
 | Ctrl+A | Select all the items shown (Recycle Bin) |
 | Enter | Confirm the highlighted choice |
 | Delete | Delete the selected items permanently (Recycle Bin) |
+| Shift+F10 or the Menu key | The menu of the item the keyboard is on (Recycle Bin): Restore, Open original location, Delete permanently |
 | F5 | Reload (Recycle Bin) |
 | Esc | Close the dialog, clear the selection, then the Recycle Bin's filter, then close the page (also the Properties window and the network connection dialog) |
 

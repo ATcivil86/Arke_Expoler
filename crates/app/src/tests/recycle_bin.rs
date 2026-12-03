@@ -683,3 +683,94 @@ fn a_bin_that_cant_be_listed_says_why_instead_of_loading(cx: &mut TestAppContext
     wait_screen(cx, "listed whole", offers_whole_bin);
     assert_eq!(bin_rows(cx), ["b.txt", "a.txt"]);
 }
+
+/// What a screen reader reads as focused now, as (role, label).
+fn bin_reads(cx: &mut VisualTestContext) -> (String, String) {
+    let screen = Screen::read(cx);
+    let on = screen.focused().expect("something has the focus");
+    (on.role().to_owned(), on.label().to_owned())
+}
+
+/// The bin's menu from the keyboard (#795): the menu key, Shift+F10 and Shift with the menu key
+/// open the menu of the item the cursor is on, which takes the keyboard; Esc gives it back to the
+/// list. The arrows walk the menu's rows, read as focused, and Enter runs one as its click does.
+/// Enter on a row itself runs nothing: the bin has no default command (a double-click has none
+/// either).
+#[gpui::test]
+fn the_bin_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let item = |name: &str, secs: u64| crate::shell::RecycledItem {
+        now: format!(r"C:\$Recycle.Bin\S-1\$R{name}"),
+        name: name.to_owned(),
+        from: PathBuf::from(r"C:\o"),
+        deleted: Some(std::time::UNIX_EPOCH + Duration::from_secs(secs)),
+        size: 1,
+        is_dir: false,
+    };
+    *shell.recycled.lock() = vec![item("old.txt", 100), item("new.txt", 300)];
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    read_bin(cx);
+    open_recycle(cx);
+    wait_screen(cx, "listed", |cx| bin_rows(cx) == ["new.txt", "old.txt"]);
+    let (restore, origin, purge) = (
+        t!("recycle.restore").into_owned(),
+        t!("recycle.open_from").into_owned(),
+        t!("recycle.purge").into_owned(),
+    );
+
+    cx.simulate_keystrokes("down");
+    assert_eq!(bin_selected(cx), ["new.txt"]);
+    assert!(bin_focused(cx));
+    for keys in ["menu", "shift-f10", "shift-menu"] {
+        cx.simulate_keystrokes(keys);
+        let (role, _) = bin_reads(cx);
+        assert_eq!(role, "Menu", "{keys} opens the menu, which has the keys");
+        let rows = Screen::read(cx).labels("MenuItem");
+        for row in [&restore, &origin, &purge] {
+            assert!(rows.contains(row), "{keys}: {row} in {rows:?}");
+        }
+        cx.simulate_keystrokes("escape");
+        let (role, name) = bin_reads(cx);
+        assert_eq!(role, "ListBoxOption", "{keys}: Esc gives the keys back to the list");
+        assert!(name.starts_with("new.txt"), "{keys}: on the item: {name}");
+        assert_eq!(bin_selected(cx), ["new.txt"], "{keys}");
+    }
+
+    // Enter on the row: no default command, nothing happens.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!asking(cx));
+    assert!(shell.undone.lock().is_empty());
+    assert_eq!(bin_rows(cx), ["new.txt", "old.txt"]);
+
+    // The arrows walk the rows, round the ends.
+    cx.simulate_keystrokes("shift-f10");
+    bin_reads(cx);
+    cx.simulate_keystrokes("down");
+    assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), restore.clone()));
+    cx.simulate_keystrokes("down");
+    assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), origin.clone()));
+    cx.simulate_keystrokes("end");
+    assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), purge.clone()));
+    cx.simulate_keystrokes("down");
+    assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), restore.clone()));
+    cx.simulate_keystrokes("up");
+    assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), purge.clone()));
+
+    // Enter on Delete permanently asks first, as its click does.
+    cx.simulate_keystrokes("enter");
+    assert!(asking(cx), "Delete permanently asks");
+    answer(cx, false);
+    assert!(shell.purged.lock().is_empty());
+
+    // Enter on Restore restores.
+    cx.simulate_keystrokes("shift-f10");
+    bin_reads(cx);
+    cx.simulate_keystrokes("down enter");
+    wait_screen(cx, "restored", |cx| bin_rows(cx) == ["old.txt"]);
+    assert_eq!(shell.undone.lock().len(), 1);
+}

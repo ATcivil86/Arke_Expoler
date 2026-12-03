@@ -334,6 +334,40 @@ impl Render for Workspace {
                     }),
             )
             .children(crate::frame_probe::marker())
+            // Last, so it is what a screen reader finds at the window's bottom edge.
+            .children(self.render_status_line(cx))
+    }
+}
+
+/// How far the window's status bar reaches past the window's left, right and bottom edges, into
+/// the invisible resize border Windows counts as part of the window.
+const STATUS_REACH: f32 = 24.;
+
+impl Workspace {
+    /// The window's status bar for screen readers (#795): the active pane's status row, as one
+    /// status bar along the window's bottom edge. NVDA's "read status bar" (NVDA+End) takes the
+    /// element at the window's bottom-left corner and looks for a status bar among it and its
+    /// parents; the panes' own rows start right of the sidebar, so it never found one. It reaches
+    /// past the edges (the corner NVDA uses may be the window's outer one) and is 2 px tall
+    /// inside, takes no pointer and draws nothing. Only while a screen reader is attached, and
+    /// none while a page (Home, Settings, the Recycle Bin) is shown.
+    fn render_status_line(&self, cx: &App) -> Option<AnyElement> {
+        if !crate::a11y::active() || self.page_focus(cx).is_some() {
+            return None;
+        }
+        let text = self.active_view().read(cx).status_line(cx)?;
+        Some(
+            div()
+                .id("window-status")
+                .debug_selector(|| "window-status".to_owned())
+                .a11y(gpui::Role::Status, text)
+                .absolute()
+                .left(px(-STATUS_REACH))
+                .right(px(-STATUS_REACH))
+                .bottom(px(-STATUS_REACH))
+                .h(px(STATUS_REACH + 2.))
+                .into_any_element(),
+        )
     }
 }
 

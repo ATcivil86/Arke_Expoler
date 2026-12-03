@@ -423,6 +423,9 @@ impl Render for Properties {
         self.fit_window(window, cx);
         div()
             .id("properties")
+            // The window's keys are here from the start: a screen reader is told it is in the
+            // Properties of the item, not just in a window with nothing focused (#795).
+            .a11y_lazy(gpui::Role::Dialog, || window_title(&self.targets))
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::close))

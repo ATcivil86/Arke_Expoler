@@ -460,6 +460,14 @@ fn the_edit_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
     assert!(rows(&input, cx).is_none());
 }
 
+/// Shift with the menu key opens it too, as Shift+F10 does (#795).
+#[gpui::test]
+fn shift_and_the_menu_key_open_the_edit_menu(cx: &mut TestAppContext) {
+    let (input, cx) = lone_input(cx, "abc");
+    cx.simulate_keystrokes("shift-menu");
+    assert!(rows(&input, cx).is_some());
+}
+
 /// Going to another window closes the edit menu, as Windows' menus do.
 #[gpui::test]
 fn the_edit_menu_closes_when_the_window_goes_to_the_background(cx: &mut TestAppContext) {

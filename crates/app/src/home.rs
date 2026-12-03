@@ -59,7 +59,7 @@ actions!(
         HomeLast,
         /// Enter: opens the card.
         HomeOpen,
-        /// Shift+F10 or the Menu key: the card's menu.
+        /// Shift+F10 or the Menu key (with or without Shift): the card's menu.
         HomeMenu
     ]
 );
@@ -80,6 +80,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", HomeOpen, ctx),
         KeyBinding::new("shift-f10", HomeMenu, ctx),
         KeyBinding::new("menu", HomeMenu, ctx),
+        KeyBinding::new("shift-menu", HomeMenu, ctx),
     ]);
 }
 

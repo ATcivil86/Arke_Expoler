@@ -1610,3 +1610,238 @@ fn the_view_options_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
     let region = cx.update(|window, cx| ws.read(cx).region_for_test(window, cx));
     assert_eq!(region, "list", "it stays in the list");
 }
+
+/// The favorites on Home are `C:\w`, Home is shown and the keyboard is on its first card.
+fn home_on_the_first_card(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.favorites = Some(vec![PathBuf::from(r"C:\w")]), cx);
+        });
+    });
+    open_home(cx, false);
+    cx.simulate_keystrokes("home");
+    assert_eq!(
+        focused(&tree(cx)),
+        ("Button".to_owned(), "w".to_owned())
+    );
+}
+
+/// The labels of the open tab, sidebar or Home menu.
+fn ws_menu(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
+    ws.update(cx, |ws, _| ws.menu_labels())
+}
+
+/// A card's menu on Home (Shift+F10) takes the keyboard: a screen reader is in a menu, the
+/// arrows walk its rows round the ends and read each as focused, Esc closes it and gives the
+/// keys back to the card, and Enter runs a row (#795).
+#[gpui::test]
+fn the_home_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    home_on_the_first_card(cx);
+
+    cx.simulate_keystrokes("shift-f10");
+    let labels = ws_menu(&ws, cx).expect("the card's menu is open");
+    assert!(labels.len() > 2, "{labels:?}");
+    let t = tree(cx);
+    let menu = gpui_focused(&t);
+    assert_eq!(role(menu), "Menu", "the menu has the keys");
+    assert!(!label(menu).is_empty(), "and a name");
+    let items: Vec<&str> = nodes(&t)
+        .filter(|n| role(n) == "MenuItem")
+        .map(label)
+        .collect();
+    for row in &labels {
+        assert!(items.contains(&row.as_str()), "{row} is told: {items:?}");
+    }
+
+    let item = |cx: &mut VisualTestContext| focused(&tree(cx));
+    let row = |ix: usize| ("MenuItem".to_owned(), labels[ix].clone());
+    let last = labels.len() - 1;
+    cx.simulate_keystrokes("down");
+    assert_eq!(item(cx), row(0));
+    cx.simulate_keystrokes("down");
+    assert_eq!(item(cx), row(1));
+    cx.simulate_keystrokes("end");
+    assert_eq!(item(cx), row(last));
+    cx.simulate_keystrokes("down");
+    assert_eq!(item(cx), row(0), "round the end");
+    cx.simulate_keystrokes("up");
+    assert_eq!(item(cx), row(last), "and back");
+    cx.simulate_keystrokes("home");
+    assert_eq!(item(cx), row(0));
+    // No submenus: Left and Right stay in the menu.
+    cx.simulate_keystrokes("right left");
+    assert_eq!(item(cx), row(0));
+    assert_eq!(ws.update(cx, |ws, _| ws.menu_highlighted()), Some(0));
+
+    cx.simulate_keystrokes("escape");
+    assert_eq!(ws_menu(&ws, cx), None, "Esc closes it");
+    assert_eq!(
+        focused(&tree(cx)),
+        ("Button".to_owned(), "w".to_owned()),
+        "the keys are back on the card"
+    );
+
+    // Enter runs the row: the first is "Open in new tab".
+    assert_eq!(labels[0], t!("sidebar.open_in_new_tab"));
+    let tabs = ws.update(cx, |ws, _| ws.tab_views().count());
+    cx.simulate_keystrokes("shift-f10");
+    // Drawn once, which gives it the keys.
+    tree(cx);
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(ws_menu(&ws, cx), None, "Enter closes it");
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), tabs + 1);
+}
+
+/// Shift with the menu key opens the card's menu, as Shift+F10 does (#795).
+#[gpui::test]
+fn shift_and_the_menu_key_open_the_home_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    home_on_the_first_card(cx);
+    cx.simulate_keystrokes("shift-menu");
+    assert!(ws_menu(&ws, cx).is_some());
+    assert_eq!(role(gpui_focused(&tree(cx))), "Menu");
+}
+
+/// A tab's menu opened with the mouse takes the keyboard too, and a click outside it gives the
+/// keys back to where they were (#795).
+#[gpui::test]
+fn a_clicked_tab_menu_gives_the_keys_back(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    cx.simulate_keystrokes("down");
+    let file = focused(&tree(cx));
+    assert_eq!(file.0, "ListBoxOption", "{file:?}");
+    super::side_menus::open_tab_menu(cx, 0);
+    assert!(ws_menu(&ws, cx).is_some(), "the tab's menu is open");
+    assert_eq!(role(gpui_focused(&tree(cx))), "Menu");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(ws_menu(&ws, cx), None);
+    assert_eq!(focused(&tree(cx)), file, "back on the file");
+}
+
+/// Quick look is read as what is focused while it is open, with its details (type, size) as the
+/// description; the arrows still move the list and the card follows, and once it closes the file
+/// under the cursor is read again (#795).
+#[gpui::test]
+fn quick_look_is_read_while_it_is_open(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    cx.simulate_keystrokes("down");
+    let file = focused(&tree(cx));
+    assert_eq!(file.0, "ListBoxOption", "{file:?}");
+
+    cx.simulate_keystrokes("space");
+    let t = tree(cx);
+    let look = focused(&t);
+    assert_eq!(look.0, "Dialog", "{look:?}");
+    assert!(!look.1.is_empty() && file.1.starts_with(&look.1), "{look:?} for {file:?}");
+    let card = named_as(&t, "Dialog", &look.1);
+    assert!(
+        card["aria"]["description"]
+            .as_str()
+            .is_some_and(|d| !d.is_empty()),
+        "its details: {card}"
+    );
+
+    cx.simulate_keystrokes("down");
+    let next = focused(&tree(cx));
+    assert_eq!(next.0, "Dialog", "{next:?}");
+    assert_ne!(next.1, look.1, "the next file");
+
+    cx.simulate_keystrokes("escape");
+    let back = focused(&tree(cx));
+    assert_eq!(back.0, "ListBoxOption", "{back:?}");
+    assert!(back.1.starts_with(&next.1), "{back:?} after {next:?}");
+}
+
+/// The rows of the file list's menu tell their key and their access key, as a Windows menu's
+/// rows do (UI Automation's AcceleratorKey and AccessKey, #795).
+#[gpui::test]
+fn the_context_menu_rows_tell_their_keys(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    cx.simulate_keystrokes("down shift-f10");
+    let t = tree(cx);
+    let props = named_as(&t, "MenuItem", &t!("menu.properties"));
+    assert_eq!(props["aria"]["keyboard_shortcut"], "Alt+Enter", "{props}");
+    assert_eq!(
+        props["aria"]["access_key"].as_str(),
+        Some(t!("access.props").to_uppercase().as_str()),
+        "{props}"
+    );
+    cx.simulate_keystrokes("escape");
+}
+
+/// The window's status bar, where NVDA's "read status bar" (NVDA+End) looks: one along the
+/// window's bottom edge, from its left edge (left of the sidebar), with the active pane's status
+/// text; none while a page is shown (#795).
+#[gpui::test]
+fn the_window_has_a_status_bar_along_its_bottom(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    let line = ws
+        .update(cx, |ws, cx| ws.active_view().read(cx).status_line(cx))
+        .expect("the pane has a status");
+    let t = tree(cx);
+    let bar = nodes(&t)
+        .find(|n| {
+            n["element_id"]
+                .as_str()
+                .is_some_and(|e| e.contains("\"window-status\""))
+        })
+        .expect("the window's status bar is in the tree");
+    assert_eq!(role(bar), "Status");
+    assert_eq!(label(bar), line);
+
+    let at = cx
+        .debug_bounds("window-status")
+        .expect("the status bar is laid out");
+    let size = cx.update(|window, _| window.viewport_size());
+    assert!(at.left() < gpui::px(0.), "from the left edge: {at:?}");
+    assert!(at.right() > size.width, "to the right edge: {at:?}");
+    assert!(
+        at.top() < size.height && at.bottom() > size.height,
+        "across the bottom edge: {at:?} in {size:?}"
+    );
+
+    // It follows the selection.
+    cx.simulate_keystrokes("down");
+    let selected = ws
+        .update(cx, |ws, cx| ws.active_view().read(cx).status_line(cx))
+        .expect("the pane has a status");
+    assert_ne!(selected, line);
+    let t = tree(cx);
+    assert!(
+        nodes(&t).any(|n| role(n) == "Status" && label(n) == selected),
+        "{selected}"
+    );
+
+    open_home(cx, false);
+    tree(cx);
+    assert!(cx.debug_bounds("window-status").is_none(), "none on Home");
+}
+
+/// Signing in to a share: the dialog has the keyboard from the start, on the user name, and a
+/// screen reader is in it (#795).
+#[gpui::test]
+fn the_sign_in_dialog_has_the_keyboard(cx: &mut TestAppContext) {
+    use crate::net_dialog::NetDialogKind;
+    let (ws, cx) = window(cx);
+    cx.simulate_keystrokes("down");
+    assert_eq!(focused(&tree(cx)).0, "ListBoxOption");
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_net_dialog(
+                NetDialogKind::Login {
+                    share: PathBuf::from(r"\\server\share"),
+                },
+                None,
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    let t = tree(cx);
+    let on = focused(&t);
+    assert_eq!(on.0, "TextInput", "{on:?}");
+    assert!(!on.1.is_empty(), "{on:?}");
+}

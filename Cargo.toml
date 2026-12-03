@@ -228,3 +228,6 @@ incremental = false
 # Test windows build the accessibility tree, so tests can read it (#322).
 gpui-pre = { path = "third_party/gpui-pre" }
 gpui-pre-windows = { path = "third_party/gpui-pre-windows" }
+# AccessKit's Windows adapter, which GPUI's uses: a menu item's key and access key reach UI
+# Automation (#795). Re-apply when GPUI moves to another accesskit_windows.
+accesskit_windows = { path = "third_party/accesskit_windows" }

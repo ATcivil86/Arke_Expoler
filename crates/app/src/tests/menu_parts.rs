@@ -216,6 +216,25 @@ fn shift_right_click_reads_the_extended_windows_menu(cx: &mut TestAppContext) {
     assert_eq!(*shell.menu_extended.lock(), [false, true]);
 }
 
+/// From the keyboard the same: the menu key alone reads the plain menu, and with Shift held the
+/// extended one, as Shift+F10 does (#795).
+#[gpui::test]
+fn shift_and_the_menu_key_read_the_extended_windows_menu(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\t");
+    wait_until(cx, &view, "load", loaded(r"C:\t"));
+
+    cx.simulate_keystrokes("down menu");
+    wait_shell("plain menu", || shell.menu_extended.lock().len() == 1);
+    cx.simulate_keystrokes("escape");
+    cx.simulate_modifiers_change(gpui::Modifiers::shift());
+    cx.simulate_keystrokes("shift-menu");
+    wait_shell("extended menu", || shell.menu_extended.lock().len() == 2);
+    assert_eq!(*shell.menu_extended.lock(), [false, true]);
+}
+
 const TERMINAL: &str = "{9F156763-7844-4DC4-B2B1-901F640F5155}";
 
 /// A registry command (Git Bash) and a packaged app's command (Terminal), both in the whole

@@ -677,6 +677,10 @@ fn menu_a11y_label(menu: &ContextMenu) -> SharedString {
 /// The levels are drawn in popup windows that are never activated, and a screen reader follows
 /// the focus of the active window only; the keys stay in the menu's own window, so its rows are
 /// told from there too (#322).
+///
+/// Each row tells its key (Alt+Enter) and its access key (R) the way a Windows menu item does,
+/// as UI Automation's `AcceleratorKey` and `AccessKey`, and the screen reader decides whether to
+/// read them (#795).
 fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
     let mut items = Vec::new();
     for (ix, entry) in menu.level(menu.open.len()).iter().enumerate() {
@@ -686,6 +690,10 @@ fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
                     div()
                         .id(("menu-a11y-action", ax))
                         .a11y_menu_item(item.label.clone(), item.enabled, false, false)
+                        .when_some(item.shortcut, StatefulInteractiveElement::aria_keyshortcuts)
+                        .when_some(item.access, |d, access| {
+                            d.aria_access_key(access_key_text(access))
+                        })
                         .into_any_element(),
                 );
             }
@@ -700,11 +708,21 @@ fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
                         menu.highlighted == Some(ix),
                     )
                     .when(parts.submenu, |d| d.aria_expanded(false))
+                    .when_some(parts.shortcut, StatefulInteractiveElement::aria_keyshortcuts)
+                    .when_some(parts.access, |d, access| {
+                        d.aria_access_key(access_key_text(access))
+                    })
                     .into_any_element(),
             );
         }
     }
     items
+}
+
+/// An access key as UI Automation's `AccessKey` gives it for a menu item: the letter, as the menu
+/// underlines it ("R" for "Properties (R)").
+fn access_key_text(access: Access) -> String {
+    access.key.to_uppercase().collect()
 }
 
 impl RowParts {

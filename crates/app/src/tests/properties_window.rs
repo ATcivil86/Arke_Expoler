@@ -168,6 +168,24 @@ fn a_file_shows_its_details(cx: &mut TestAppContext) {
     assert!(shell.ops().is_empty());
 }
 
+/// The window has the keyboard from the start, and a screen reader is told where: in the item's
+/// Properties, not in a window with nothing focused (#795).
+#[gpui::test]
+fn a_screen_reader_is_in_the_properties_from_the_start(cx: &mut TestAppContext) {
+    let fs = file_fs();
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
+    ready(cx, &view);
+    super::screen::connect(cx);
+    let screen = super::screen::Screen::read(cx);
+    let on = screen.focused().expect("something has the focus");
+    assert_eq!(on.json()["aria"]["role"], "Dialog");
+    assert_eq!(
+        on.json()["aria"]["label"].as_str(),
+        Some(format!("a.txt - {}", t!("menu.properties")).as_str())
+    );
+}
+
 /// Several items: the total of their sizes, check boxes that say "some" when the items differ, and
 /// a click that sets the attribute on all of them (and only that attribute).
 #[gpui::test]
