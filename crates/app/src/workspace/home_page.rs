@@ -5,6 +5,8 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::Workspace;
@@ -474,6 +476,53 @@ impl Workspace {
             home.set_favorites(favorites);
             home.set_names(&settings.place_names, rename);
         });
+    }
+
+    /// Gives the Home page shown the custom icons of the favorites that have one (#274), at the
+    /// size its cards draw them, asked of the media cache each frame it is drawn (so it keeps
+    /// them) as the sidebar's tiles ask for theirs. None while the favorites are hidden.
+    pub(super) fn home_sync_favorite_images(&self, window: &Window, cx: &mut Context<Self>) {
+        let Some(page) = self.home_here() else {
+            return;
+        };
+        let places = Arc::clone(&self.active_view().read(cx).places);
+        let favorites = sidebar_favorites(&places, cx);
+        let images = self.home_favorite_images(&favorites, window.scale_factor(), cx);
+        page.view
+            .update(cx, |home, cx| home.set_favorite_images(images, cx));
+    }
+
+    fn home_favorite_images(
+        &self,
+        favorites: &[Favorite],
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> HashMap<PathBuf, Arc<gpui::RenderImage>> {
+        use crate::media::MediaKey;
+        if favorites.is_empty()
+            || super::sidebar::section_hidden(crate::settings::SidebarSection::Favorites, cx)
+        {
+            return HashMap::new();
+        }
+        let media = self.active_view().read(cx).media.clone();
+        let px = crate::media::icon_source_px(f32::from(crate::home::card_icon()), scale);
+        let keys: Vec<(PathBuf, MediaKey)> = media.update(cx, |m, _| {
+            favorites
+                .iter()
+                .filter_map(|(path, ..)| {
+                    // Drive roots have no desktop.ini of their own to show.
+                    (path.parent().is_some() && m.media_allowed(path))
+                        .then(|| (path.clone(), MediaKey::favorite_icon(path.clone(), px)))
+                })
+                .collect()
+        });
+        let workspace = cx.entity_id();
+        let wanted: Vec<MediaKey> = keys.iter().map(|(_, key)| key.clone()).collect();
+        media.update(cx, |m, cx| m.want(workspace, wanted, cx));
+        let store = media.read(cx);
+        keys.into_iter()
+            .filter_map(|(path, key)| Some((path, store.get(&key)?)))
+            .collect()
     }
 
     /// Reloads on window activation; recent files may have changed.

@@ -15,6 +15,7 @@
 //! with Home giving way to the results (`page_filter.rs`).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -253,7 +254,7 @@ fn place_h() -> gpui::Pixels {
     crate::theme::scaled_px(72.)
 }
 /// Large icons on the cards.
-fn card_icon() -> gpui::Pixels {
+pub(crate) fn card_icon() -> gpui::Pixels {
     crate::theme::scaled_px(32.)
 }
 /// Drive usage bar thickness.
@@ -433,6 +434,9 @@ pub(crate) struct HomePage {
     places: Arc<[Place]>,
     /// The sidebar's favorites, in its order with its names (edited there, not here).
     favorites: Vec<Favorite>,
+    /// The custom icons of the favorites that have one (#274), as the sidebar's tiles show them;
+    /// the other cards keep their glyph.
+    favorite_images: HashMap<PathBuf, Arc<gpui::RenderImage>>,
     /// Recently opened shares (`\\server\share`)
     shares: Vec<PathBuf>,
     /// Names given to mapped drives and network places (settings).
@@ -609,6 +613,7 @@ impl HomePage {
             show_recent: true,
             places,
             favorites,
+            favorite_images: HashMap::new(),
             shares,
             names: crate::place_names::Names::new(),
             rename: None,
@@ -719,6 +724,25 @@ impl HomePage {
     /// The sidebar's favorites changed (reordered, renamed, added, removed).
     pub(crate) fn set_favorites(&mut self, favorites: Vec<Favorite>) {
         self.favorites = favorites;
+    }
+
+    /// The custom icons the favorites have, by folder: asked of the media cache by the workspace
+    /// as the sidebar's tiles are, so a card shows the icon its tile does.
+    pub(crate) fn set_favorite_images(
+        &mut self,
+        images: HashMap<PathBuf, Arc<gpui::RenderImage>>,
+        cx: &mut Context<Self>,
+    ) {
+        let same = images.len() == self.favorite_images.len()
+            && images.iter().all(|(path, image)| {
+                self.favorite_images
+                    .get(path)
+                    .is_some_and(|old| Arc::ptr_eq(old, image))
+            });
+        if !same {
+            self.favorite_images = images;
+            cx.notify();
+        }
     }
 
     /// The favorite card `path` while a card is dragged: whether its cell is left empty (it is
@@ -1081,11 +1105,15 @@ impl HomePage {
             .border_color(theme::line())
             .cursor_pointer()
             .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
-            .child(crate::assets::tinted(
-                icon,
-                card_icon(),
-                theme::text_muted(),
-            ))
+            .child(match self.favorite_images.get(path) {
+                // The folder's own icon from its desktop.ini, in its own colors.
+                Some(image) => gpui::img(Arc::clone(image))
+                    .size(card_icon())
+                    .flex_none()
+                    .object_fit(gpui::ObjectFit::Contain)
+                    .into_any_element(),
+                None => crate::assets::tinted(icon, card_icon(), theme::text_muted()),
+            })
             .child(
                 div()
                     .max_w_full()

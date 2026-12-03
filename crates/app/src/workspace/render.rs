@@ -57,6 +57,7 @@ impl Render for Workspace {
         self.settings_follow_navigation(cx);
         self.recycle_follow_navigation(cx);
         self.home_follow_navigation(cx);
+        self.home_sync_favorite_images(window, cx);
         self.sync_history_pages(cx);
         self.whats_new_follow_navigation(cx);
         Self::whats_new_on_startup(window, cx);
