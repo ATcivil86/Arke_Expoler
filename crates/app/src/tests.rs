@@ -50,6 +50,7 @@ mod folder_views;
 mod follow_rename;
 mod idle;
 mod integration_api;
+mod keyboard_reach;
 mod lazy_submenus;
 mod list_inset;
 #[cfg(windows)]

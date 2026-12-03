@@ -735,7 +735,10 @@ fn the_bin_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
         }
         cx.simulate_keystrokes("escape");
         let (role, name) = bin_reads(cx);
-        assert_eq!(role, "ListBoxOption", "{keys}: Esc gives the keys back to the list");
+        assert_eq!(
+            role, "ListBoxOption",
+            "{keys}: Esc gives the keys back to the list"
+        );
         assert!(name.starts_with("new.txt"), "{keys}: on the item: {name}");
         assert_eq!(bin_selected(cx), ["new.txt"], "{keys}");
     }
@@ -753,13 +756,13 @@ fn the_bin_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("down");
     assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), restore.clone()));
     cx.simulate_keystrokes("down");
-    assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), origin.clone()));
+    assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), origin));
     cx.simulate_keystrokes("end");
     assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), purge.clone()));
     cx.simulate_keystrokes("down");
-    assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), restore.clone()));
+    assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), restore));
     cx.simulate_keystrokes("up");
-    assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), purge.clone()));
+    assert_eq!(bin_reads(cx), ("MenuItem".to_owned(), purge));
 
     // Enter on Delete permanently asks first, as its click does.
     cx.simulate_keystrokes("enter");
