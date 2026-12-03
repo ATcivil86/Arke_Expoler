@@ -359,66 +359,6 @@ impl Workspace {
 
     // --- Context menu ---
 
-    /// Tests: the entries of the menu a right click on the place's row opens.
-    #[cfg(test)]
-    pub(crate) fn place_menu_labels_for_test(
-        &self,
-        path: &Path,
-        cx: &mut Context<Self>,
-    ) -> Vec<String> {
-        self.tree_menu(path, 0, cx)
-            .into_iter()
-            .map(|(label, _)| label.to_string())
-            .collect()
-    }
-
-    /// Tests: "Rename" picked from the place's menu.
-    #[cfg(test)]
-    pub(crate) fn rename_place_from_menu_for_test(
-        &mut self,
-        path: &Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_sidebar_action(SidebarAction::RenamePlace(path.to_path_buf()), window, cx);
-    }
-
-    /// Tests: `items` as their menu draws them: each label, its key on the right in brackets,
-    /// and `-` for a line between two groups.
-    #[cfg(test)]
-    fn drawn_for_test(&self, items: &[SidebarRow], cx: &App) -> Vec<String> {
-        let mut out = Vec::new();
-        for (ix, (label, action)) in items.iter().enumerate() {
-            if line_before(items, ix) {
-                out.push("-".to_owned());
-            }
-            out.push(match self.menu_shortcut(action, cx) {
-                Some(key) => format!("{label} [{key}]"),
-                None => label.to_string(),
-            });
-        }
-        out
-    }
-
-    /// Tests: the menu of folder `path` as drawn (`drawn_for_test`), opened from the tree at
-    /// `depth` (`Some`), from a favorite in the sidebar (`None`), or from a card on Home (`home`).
-    #[cfg(test)]
-    pub(crate) fn folder_menu_drawn_for_test(
-        &self,
-        path: &Path,
-        depth: Option<usize>,
-        home: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<String> {
-        let at = match (depth, home) {
-            (_, true) => MenuFor::HomeFavorite,
-            (None, false) => MenuFor::Favorite,
-            (Some(depth), false) => MenuFor::Tree { depth },
-        };
-        let items = self.folder_menu(path, at, cx);
-        self.drawn_for_test(&items, cx)
-    }
-
     /// Row `ix` of the open menu, held to be chosen later (`run_menu_row_for_test`): a click
     /// that arrives after the menu closed under it, which a test can't time through the window.
     #[cfg(test)]

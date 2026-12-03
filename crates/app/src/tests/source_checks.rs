@@ -1564,20 +1564,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/settings_panel/search.rs search_target_for_test",
         MOVE_LATER,
     ),
-    ("app/workspace/sidebar/menu.rs drawn_for_test", MOVE_LATER),
-    (
-        "app/workspace/sidebar/menu.rs folder_menu_drawn_for_test",
-        MOVE_LATER,
-    ),
     ("app/workspace/sidebar/menu.rs menu_row_for_test", INSIDE),
-    (
-        "app/workspace/sidebar/menu.rs place_menu_labels_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/menu.rs rename_place_from_menu_for_test",
-        MOVE_LATER,
-    ),
     ("app/workspace/sidebar/tiles.rs tile_lift_for_test", MOTION),
     ("app/workspace/tabdrag.rs tab_lifted_for_test", MOTION),
     ("app/workspace/tabdrag.rs tab_slide_from_for_test", MOTION),
