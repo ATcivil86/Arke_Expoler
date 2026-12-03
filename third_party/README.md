@@ -240,6 +240,17 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   Asking could only fail: during a drag out of Arke it logged a "RefCell already borrowed" error on
   every mouse move. Arke's `crates/app/src/platform/windows/fileops.rs` `drag_out` holds the drag guard; the
   input count is kept by the wrapper `on_input` puts around the callback. (#338, #343)
+- `src/events.rs` `handle_hit_test_msg`, `in_client_area`: a point outside the client area (the
+  resize borders left, right and below a window without the system title bar, or the system's
+  own title bar) is left to `DefWindowProc` without asking the app where the window controls
+  are. The app answers for where it last saw the pointer, so upstream could answer a title bar
+  the pointer had just left over a resize border. The top resize band inside the client area is
+  answered as before. (#658)
+- `src/events.rs` `handle_nc_mouse_down_msg`, `is_resize_border` (also used by
+  `handle_set_cursor`): a left press on a resize border goes straight to `DefWindowProc` and is
+  not dispatched to GPUI, as in zed-industries/zed#67410. Upstream dispatched it first: a
+  listener that stopped it kept the window from resizing, and since the system's resize loop
+  takes the release, the others were left with a press that never ended. (#658)
 - `src/window.rs` `a11y_init`: the accessibility adapter starts out knowing the window is focused
   when it is the active window (`GetActiveWindow`, what `WM_ACTIVATE` reports), not only when it
   is the foreground window. The first `WM_ACTIVATE` comes before the adapter exists, and the
