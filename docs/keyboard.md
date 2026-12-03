@@ -250,6 +250,7 @@ Sections that expand and dropdowns open with Enter, or with the screen reader's 
 | Ctrl+A | Select all the items shown (Recycle Bin) |
 | Enter | Confirm the highlighted choice |
 | Delete | Delete the selected items permanently (Recycle Bin) |
+| Shift+F10 or the Menu key | The menu of the item the keyboard is on (Recycle Bin): Restore, Open original location, Delete permanently |
 | F5 | Reload (Recycle Bin) |
 | Esc | Close the dialog, clear the selection, then the Recycle Bin's filter, then close the page (also the Properties window and the network connection dialog) |
 
