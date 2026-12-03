@@ -69,8 +69,12 @@ fn pending_changesets(manifest: &std::path::Path, channel: &str) {
 /// A delayed load that fails is an exception that ends the process, so what is here must be
 /// there or never called:
 /// - Core DLLs every Windows has (graphics, text, window manager, common controls, crypto,
-///   sockets, devices, shell properties, process and version info, multimedia): Windows can't
-///   run without them.
+///   devices, shell properties, process and version info, multimedia): Windows can't run
+///   without them.
+///
+/// Not `ws2_32.dll`: without LTO (dev and `release-fast` builds) the linker left the sockets
+/// functions only the standard library imports (`select`, `getaddrinfo`, `freeaddrinfo`) out of
+/// the delay-load name table, so their first call crashed (opening a mapped network drive).
 /// - Optional ones that a stripped install can lack: `uiautomationcore.dll` (checked where GPUI
 ///   sets up accessibility, `third_party/gpui-pre-windows`), `winhttp.dll`, `mpr.dll`,
 ///   `netapi32.dll`, `cldapi.dll` and `rstrtmgr.dll`. Their callers ask
@@ -92,7 +96,6 @@ const DELAY_LOADED: &[&str] = &[
     "cldapi.dll",
     "crypt32.dll",
     "secur32.dll",
-    "ws2_32.dll",
     "comctl32.dll",
     "propsys.dll",
     "psapi.dll",
