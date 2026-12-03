@@ -1,6 +1,170 @@
 //! GPUI tests: the Recycle Bin page: restoring, purging and emptying.
 
+use super::screen::{self, Node, Screen};
 use super::*;
+
+/// Sizes the window to show the page and connects a screen reader to it.
+pub(super) fn read_bin(cx: &mut VisualTestContext) {
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    screen::connect(cx);
+}
+
+/// The Recycle Bin page, which a screen reader finds as a list named after it.
+fn bin_list(screen: &Screen) -> Node<'_> {
+    let title = t!("recycle.title");
+    screen
+        .with_role("ListBox")
+        .find(|l| l.label() == title)
+        .expect("the Recycle Bin is shown")
+}
+
+/// The item's name a row is read with, before its details.
+fn row_name(row: &Node<'_>) -> String {
+    row.label()
+        .split(", ")
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The page's nodes with `role`, in order.
+fn bin_nodes(cx: &mut VisualTestContext, role: &str) -> Vec<(String, Option<bool>)> {
+    let screen = Screen::read(cx);
+    bin_list(&screen)
+        .descendants()
+        .iter()
+        .filter(|n| n.role() == role)
+        .map(|n| (n.label().to_owned(), n.selected()))
+        .collect()
+}
+
+/// The names in the rows shown, top to bottom.
+pub(super) fn bin_rows(cx: &mut VisualTestContext) -> Vec<String> {
+    let screen = Screen::read(cx);
+    bin_list(&screen)
+        .descendants()
+        .iter()
+        .filter(|n| n.role() == "ListBoxOption")
+        .map(row_name)
+        .collect()
+}
+
+/// The names of the rows selected, top to bottom.
+pub(super) fn bin_selected(cx: &mut VisualTestContext) -> Vec<String> {
+    let screen = Screen::read(cx);
+    bin_list(&screen)
+        .descendants()
+        .iter()
+        .filter(|n| n.role() == "ListBoxOption" && n.selected() == Some(true))
+        .map(row_name)
+        .collect()
+}
+
+/// How many rows the list has, drawn or not.
+pub(super) fn bin_count(cx: &mut VisualTestContext) -> u64 {
+    let screen = Screen::read(cx);
+    bin_list(&screen).json()["aria"]["size_of_set"]
+        .as_u64()
+        .unwrap_or_default()
+}
+
+/// Whether the list (or a row in it) has the keyboard.
+pub(super) fn bin_focused(cx: &mut VisualTestContext) -> bool {
+    let screen = Screen::read(cx);
+    let list = bin_list(&screen);
+    screen
+        .focused()
+        .is_some_and(|f| f.id() == list.id() || list.descendants().iter().any(|n| n.id() == f.id()))
+}
+
+/// The command bar's status line.
+pub(super) fn bin_status(cx: &mut VisualTestContext) -> String {
+    bin_nodes(cx, "Label")
+        .into_iter()
+        .next()
+        .map_or_default(|(label, _)| label)
+}
+
+/// The message shown in place of the rows (loading, empty, unreadable), if any.
+fn bin_message(cx: &mut VisualTestContext) -> Option<String> {
+    bin_nodes(cx, "Label")
+        .into_iter()
+        .nth(1)
+        .map(|(label, _)| label)
+}
+
+/// The page's error toasts.
+fn bin_alerts(cx: &mut VisualTestContext) -> Vec<String> {
+    bin_nodes(cx, "Alert")
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect()
+}
+
+/// Whether a permanent delete runs: the status says so.
+fn purging(cx: &mut VisualTestContext) -> bool {
+    bin_status(cx) == t!("recycle.purging")
+}
+
+/// Presses the page's control labelled `name`, as a screen reader's "click" does.
+fn press_in_bin(cx: &mut VisualTestContext, role: &str, name: &str) {
+    let id = {
+        let screen = Screen::read(cx);
+        bin_list(&screen)
+            .descendants()
+            .into_iter()
+            .find(|n| n.role() == role && (n.label() == name || row_name(n) == name))
+            .unwrap_or_else(|| panic!("no {role} {name:?} on the page"))
+            .id()
+    };
+    cx.simulate_a11y_action(id, gpui::AccessibleAction::Click);
+    cx.run_until_parked();
+}
+
+/// Presses the command bar button labelled `name`; whether a confirmation opened.
+fn press(cx: &mut VisualTestContext, name: &str) -> bool {
+    press_in_bin(cx, "Button", name);
+    asking(cx)
+}
+
+/// Clicks the row of `name`, which selects it alone.
+fn click_row(cx: &mut VisualTestContext, name: &str) {
+    press_in_bin(cx, "ListBoxOption", name);
+}
+
+/// Whether a confirmation is open.
+fn asking(cx: &mut VisualTestContext) -> bool {
+    Screen::read(cx).with_role("AlertDialog").next().is_some()
+}
+
+/// Answers the open confirmation: its OK button, or Cancel.
+fn answer(cx: &mut VisualTestContext, yes: bool) {
+    let cancel = t!("confirm.cancel");
+    let id = {
+        let screen = Screen::read(cx);
+        let dialog = screen
+            .with_role("AlertDialog")
+            .next()
+            .expect("a confirmation is open");
+        dialog
+            .descendants()
+            .into_iter()
+            .find(|n| n.role() == "Button" && (n.label() == cancel) != yes)
+            .expect("the confirmation's buttons")
+            .id()
+    };
+    cx.simulate_a11y_action(id, gpui::AccessibleAction::Click);
+    cx.run_until_parked();
+}
+
+/// Whether Restore all and Empty are offered: Empty asks (and is cancelled here).
+fn offers_whole_bin(cx: &mut VisualTestContext) -> bool {
+    let asks = press(cx, &t!("recycle.empty_bin"));
+    if asks {
+        answer(cx, false);
+    }
+    asks
+}
 
 /// #285: the Recycle Bin the early path opened is where a File Explorer window on it that comes
 /// anyway shows, while that page is open; a folder window doesn't go there, and once the page
@@ -38,7 +202,8 @@ fn a_late_recycle_bin_window_shows_in_the_page_opened_early(cx: &mut TestAppCont
     assert!(!merge(cx, &Target::Folder(PathBuf::from(r"C:\home"))));
     // Marked again (another launch), then the page closes: the mark goes with it.
     cx.update(|_, cx| ws.update(cx, |ws, cx| ws.mark_early(&Target::RecycleBin, cx)));
-    cx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_recycle_for_test(window, cx)));
+    // The page has a tab of its own and nothing before it: Back closes it.
+    click_drawn(cx, "back");
     cx.run_until_parked();
     assert!(
         !merge(cx, &Target::RecycleBin),
@@ -93,7 +258,6 @@ fn the_newest_early_mark_takes_the_late_window(cx: &mut TestAppContext) {
 /// operations run on the UI thread.
 #[gpui::test]
 fn recycle_bin_page_restores_and_purges(cx: &mut TestAppContext) {
-    use crate::recycle_bin::Job;
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
@@ -113,18 +277,17 @@ fn recycle_bin_page_restores_and_purges(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
-    });
-    let page = ws
-        .update(cx, |ws, _| ws.recycle_for_test())
-        .expect("page should be open");
-    let names = |cx: &mut VisualTestContext| page.update(cx, |p, _| p.items_for_test());
+    read_bin(cx);
+    open_recycle(cx);
+    assert!(
+        ws.update(cx, |ws, _| ws.recycle_for_test()).is_some(),
+        "page should be open"
+    );
     let wait_for = |cx: &mut VisualTestContext, what: &str, want: &[&str]| {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             cx.run_until_parked();
-            let now = names(cx);
+            let now = bin_rows(cx);
             if now == want {
                 return;
             }
@@ -133,24 +296,24 @@ fn recycle_bin_page_restores_and_purges(cx: &mut TestAppContext) {
         }
     };
     wait_for(cx, "items not listed", &["new.txt", "mid.txt", "old.txt"]);
+    let (restore, purge) = (t!("recycle.restore"), t!("recycle.purge"));
 
     // Permanent delete asks first; cancel does nothing.
-    page.update(cx, |p, _| p.select_for_test(&["mid.txt"]));
-    assert!(page.update(cx, |p, cx| p.press_for_test(Job::Purge, false, cx)));
-    page.update(cx, |p, cx| p.answer_for_test(false, cx));
-    cx.run_until_parked();
+    click_row(cx, "mid.txt");
+    assert!(press(cx, &purge));
+    answer(cx, false);
     assert!(shell.purged.lock().is_empty());
-    assert_eq!(names(cx).len(), 3);
+    assert_eq!(bin_rows(cx).len(), 3);
 
     // Confirm: only the selected item is deleted.
-    assert!(page.update(cx, |p, cx| p.press_for_test(Job::Purge, false, cx)));
-    page.update(cx, |p, cx| p.answer_for_test(true, cx));
+    assert!(press(cx, &purge));
+    answer(cx, true);
     wait_for(cx, "item not deleted", &["new.txt", "old.txt"]);
     assert_eq!(*shell.purged.lock(), ["mid.txt"]);
 
     // Restore doesn't ask: back to the original folder.
-    page.update(cx, |p, _| p.select_for_test(&["old.txt"]));
-    assert!(!page.update(cx, |p, cx| p.press_for_test(Job::Restore, false, cx)));
+    click_row(cx, "old.txt");
+    assert!(!press(cx, &restore));
     wait_for(cx, "item not restored", &["new.txt"]);
     assert_eq!(
         *shell.undone.lock(),
@@ -162,14 +325,16 @@ fn recycle_bin_page_restores_and_purges(cx: &mut TestAppContext) {
     );
 
     // Nothing selected: restore and permanent delete do nothing.
-    assert!(!page.update(cx, |p, cx| p.press_for_test(Job::Purge, false, cx)));
-    assert!(!page.update(cx, |p, cx| p.press_for_test(Job::Restore, false, cx)));
+    assert!(bin_selected(cx).is_empty());
+    assert!(!press(cx, &purge));
+    assert!(!press(cx, &restore));
     cx.run_until_parked();
     assert_eq!(shell.purged.lock().len(), 1);
+    assert_eq!(shell.undone.lock().len(), 1);
 
     // Empty: asks first, then deletes everything.
-    assert!(page.update(cx, |p, cx| p.press_for_test(Job::Purge, true, cx)));
-    page.update(cx, |p, cx| p.answer_for_test(true, cx));
+    assert!(press(cx, &t!("recycle.empty_bin")));
+    answer(cx, true);
     wait_for(cx, "bin not emptied", &[]);
     assert_eq!(*shell.purged.lock(), ["mid.txt", "new.txt"]);
 }
@@ -180,16 +345,14 @@ fn recycle_bin_page_restores_and_purges(cx: &mut TestAppContext) {
 #[gpui::test]
 fn emptying_the_bin_shows_progress_and_can_be_cancelled(cx: &mut TestAppContext) {
     use crate::op_center::JobState;
-    use crate::recycle_bin::{Job, RecycleBin};
     let shell = Arc::new(FakeShell::default());
     let (gate_tx, gate) = flume::unbounded();
     *shell.purge_gate.lock() = Some(gate);
-    let (_, page, cx) = open_recycle_page(cx, &shell, &["a.txt", "b.txt", "c.txt"]);
+    let (_, cx) = open_recycle_page(cx, &shell, &["a.txt", "b.txt", "c.txt"]);
 
-    assert!(page.update(cx, |p, cx| p.press_for_test(Job::Purge, true, cx)));
-    page.update(cx, |p, cx| p.answer_for_test(true, cx));
-    cx.run_until_parked();
-    assert!(page.update(cx, |_, cx| RecycleBin::purging_for_test(cx)));
+    assert!(press(cx, &t!("recycle.empty_bin")));
+    answer(cx, true);
+    assert!(purging(cx));
     assert_eq!(
         purge_job(cx).map(|(state, ..)| state),
         Some(JobState::Running)
@@ -215,8 +378,8 @@ fn emptying_the_bin_shows_progress_and_can_be_cancelled(cx: &mut TestAppContext)
     for _ in 0..3 {
         gate_tx.send(()).unwrap();
     }
-    wait_page(cx, &page, "stopped", |p, cx| {
-        !RecycleBin::purging_for_test(cx) && p.items_for_test() == ["b.txt", "c.txt"]
+    wait_screen(cx, "stopped", |cx| {
+        !purging(cx) && bin_rows(cx) == ["b.txt", "c.txt"]
     });
     assert_eq!(*shell.purged.lock(), ["a.txt"]);
     assert_eq!(
@@ -224,8 +387,8 @@ fn emptying_the_bin_shows_progress_and_can_be_cancelled(cx: &mut TestAppContext)
         Some(JobState::Cancelled)
     );
     let cancelled = t!("ops.cancelled", op = t!("op.delete_permanently")).into_owned();
-    assert_eq!(page.update(cx, |p, cx| p.status_for_test(cx)), cancelled);
-    assert!(page.update(cx, |p, _| p.failure_for_test()).is_none());
+    assert_eq!(bin_status(cx), cancelled);
+    assert_eq!(bin_alerts(cx), Vec::<String>::new());
     assert!(
         cx.debug_bounds("toast-ops-action-0").is_none(),
         "toast gone"
@@ -238,7 +401,6 @@ fn emptying_the_bin_shows_progress_and_can_be_cancelled(cx: &mut TestAppContext)
 #[gpui::test]
 fn deleting_from_the_bin_reports_items_that_failed(cx: &mut TestAppContext) {
     use crate::op_center::JobState;
-    use crate::recycle_bin::{Job, RecycleBin};
     let shell = Arc::new(FakeShell::default());
     shell.fail_delete.lock().push((
         PathBuf::from(r"C:\o\held.docx"),
@@ -248,20 +410,19 @@ fn deleting_from_the_bin_reports_items_that_failed(cx: &mut TestAppContext) {
             pid: 4242,
         }],
     ));
-    let (_, page, cx) = open_recycle_page(cx, &shell, &["a.txt", "held.docx", "c.txt"]);
+    let (_, cx) = open_recycle_page(cx, &shell, &["a.txt", "held.docx", "c.txt"]);
 
-    page.update(cx, |p, _| {
-        p.select_for_test(&["a.txt", "held.docx", "c.txt"]);
-    });
-    assert!(page.update(cx, |p, cx| p.press_for_test(Job::Purge, false, cx)));
-    page.update(cx, |p, cx| p.answer_for_test(true, cx));
-    wait_page(cx, &page, "deleted the rest", |p, cx| {
-        !RecycleBin::purging_for_test(cx) && p.items_for_test() == ["held.docx"]
+    // All three, by Ctrl+A in the list.
+    click_row(cx, "a.txt");
+    cx.simulate_keystrokes("ctrl-a");
+    assert_eq!(bin_selected(cx), ["a.txt", "held.docx", "c.txt"]);
+    assert!(press(cx, &t!("recycle.purge")));
+    answer(cx, true);
+    wait_screen(cx, "deleted the rest", |cx| {
+        !purging(cx) && bin_rows(cx) == ["held.docx"]
     });
     assert_eq!(*shell.purged.lock(), ["a.txt", "c.txt"]);
-    let failure = page
-        .update(cx, |p, _| p.failure_for_test())
-        .expect("an error toast");
+    let failure = bin_alerts(cx).into_iter().next().expect("an error toast");
     assert!(
         failure.contains("held.docx") && failure.contains("Microsoft Word"),
         "{failure}"
@@ -273,7 +434,7 @@ fn deleting_from_the_bin_reports_items_that_failed(cx: &mut TestAppContext) {
     );
 
     click_drawn(cx, "recycle-error-action-0");
-    assert!(page.update(cx, |p, _| p.failure_for_test()).is_none());
+    assert_eq!(bin_alerts(cx), Vec::<String>::new());
     assert!(cx.debug_bounds("recycle-error-action-0").is_none());
 }
 
@@ -282,36 +443,25 @@ fn deleting_from_the_bin_reports_items_that_failed(cx: &mut TestAppContext) {
 /// left once it ends.
 #[gpui::test]
 fn reopening_the_bin_while_it_empties_keeps_it_busy(cx: &mut TestAppContext) {
-    use crate::recycle_bin::{Job, RecycleBin};
     let shell = Arc::new(FakeShell::default());
     let (gate_tx, gate) = flume::unbounded();
     *shell.purge_gate.lock() = Some(gate);
-    let (ws, page, cx) = open_recycle_page(cx, &shell, &["a.txt", "b.txt"]);
-    assert!(page.update(cx, |p, cx| p.press_for_test(Job::Purge, true, cx)));
-    page.update(cx, |p, cx| p.answer_for_test(true, cx));
-    cx.run_until_parked();
+    let (ws, cx) = open_recycle_page(cx, &shell, &["a.txt", "b.txt"]);
+    assert!(press(cx, &t!("recycle.empty_bin")));
+    answer(cx, true);
 
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.close_recycle_for_test(window, cx));
-    });
+    // Back leaves the bin for the folder it was opened over, which closes the page.
+    click_drawn(cx, "back");
     cx.run_until_parked();
-    drop(page);
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
-    });
-    let page = ws
-        .update(cx, |ws, _| ws.recycle_for_test())
-        .expect("page should be open again");
-    wait_page(cx, &page, "listed again", |p, _| {
-        p.items_for_test() == ["a.txt", "b.txt"]
-    });
-    assert!(page.update(cx, |_, cx| RecycleBin::purging_for_test(cx)));
+    open_recycle(cx);
     assert!(
-        !page.update(cx, |p, cx| p.press_for_test(Job::Purge, true, cx)),
-        "Empty is not offered while emptying"
+        ws.update(cx, |ws, _| ws.recycle_for_test()).is_some(),
+        "page should be open again"
     );
-    let purging = t!("recycle.purging").into_owned();
-    assert_eq!(page.update(cx, |p, cx| p.status_for_test(cx)), purging);
+    wait_screen(cx, "listed again", |cx| bin_rows(cx) == ["a.txt", "b.txt"]);
+    assert!(purging(cx));
+    assert!(!offers_whole_bin(cx), "Empty is not offered while emptying");
+    assert_eq!(bin_status(cx), t!("recycle.purging"));
     cx.executor().advance_clock(crate::op_center::TOAST_DELAY);
     cx.run_until_parked();
     assert!(cx.debug_bounds("toast-ops-action-0").is_some(), "Cancel");
@@ -319,9 +469,7 @@ fn reopening_the_bin_while_it_empties_keeps_it_busy(cx: &mut TestAppContext) {
     for _ in 0..2 {
         gate_tx.send(()).unwrap();
     }
-    wait_page(cx, &page, "emptied", |p, cx| {
-        !RecycleBin::purging_for_test(cx) && p.items_for_test().is_empty()
-    });
+    wait_screen(cx, "emptied", |cx| !purging(cx) && bin_rows(cx).is_empty());
     assert_eq!(*shell.purged.lock(), ["a.txt", "b.txt"], "each item once");
 }
 
@@ -336,11 +484,9 @@ fn the_recycle_bin_stays_open_when_its_tabs_drive_is_removed(cx: &mut TestAppCon
     let (ws, cx) = setup_workspace(cx, fs, r"E:\photos");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"E:\photos"));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
-    });
+    open_recycle(cx);
     cx.run_until_parked();
-    let shown = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let shown = shown_page;
     let bin = shown(cx);
     assert!(bin.is_some(), "the Recycle Bin shows");
 
@@ -371,19 +517,14 @@ fn the_recycle_bin_tab_keeps_nothing_of_a_removed_drive(cx: &mut TestAppContext)
         view.update(cx, |v, _| v.history.can_go_back()),
         "it has a way back"
     );
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
-    });
+    open_recycle(cx);
     cx.run_until_parked();
 
     cx.cx
         .update(|cx| crate::workspace::leave_drive_everywhere(Path::new(r"E:\"), cx));
     let home_str = home.to_string_lossy().into_owned();
     wait_until(cx, &view, "moved off the drive", loaded(&home_str));
-    assert!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()).is_some(),
-        "the Recycle Bin is still open"
-    );
+    assert!(shown_page(cx).is_some(), "the Recycle Bin is still open");
     view.update(cx, |v, _| {
         assert!(!v.history.can_go_back(), "no way back to the drive");
         assert!(!v.history.can_go_forward());
@@ -403,13 +544,26 @@ fn open_bin_page<'a>(
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(shell), r"C:\o");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.open_recycle_for_test(window, cx));
-    });
+    read_bin(cx);
+    open_recycle(cx);
     let page = ws
         .update(cx, |ws, _| ws.recycle_for_test())
         .expect("page should be open");
     (page, cx)
+}
+
+/// Scrolls the Recycle Bin's list to its end with the wheel.
+fn scroll_bin_to_end(cx: &mut VisualTestContext) {
+    let list = cx
+        .debug_bounds("recycle-list")
+        .expect("the list is drawn")
+        .center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: list,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0., -1_000_000.)),
+        ..gpui::ScrollEvent::default()
+    });
+    cx.run_until_parked();
 }
 
 /// #660: a bin of 20,000 items, big folders among them, read slowly. The first items show as
@@ -445,18 +599,14 @@ fn a_big_bin_shows_its_first_items_while_the_rest_is_read(cx: &mut TestAppContex
     let (page, cx) = open_bin_page(cx, &shell);
 
     // The first batch shows while the rest waits on the slow bin.
-    wait_page(cx, &page, "the first batch", |p, _| {
-        p.items_for_test().len() == CHUNK
-    });
-    page.update(cx, |p, cx| {
-        assert!(!p.loading_for_test(), "the items show, not Loading");
-        assert!(p.listing_for_test(), "the rest is still read");
-        assert!(!p.whole_bin_for_test(cx), "Restore all and Empty wait");
-        assert_eq!(
-            p.status_for_test(cx),
-            tn!("recycle.listing", CHUNK).into_owned()
-        );
-    });
+    wait_screen(cx, "the first batch", |cx| bin_count(cx) == CHUNK as u64);
+    assert_eq!(bin_message(cx), None, "the items show, not Loading");
+    assert_eq!(
+        bin_status(cx),
+        tn!("recycle.listing", CHUNK).into_owned(),
+        "the rest is still read"
+    );
+    assert!(!offers_whole_bin(cx), "Restore all and Empty wait");
 
     // Window activation goes on with the listing running, rather than starting over.
     for _ in 0..3 {
@@ -468,26 +618,26 @@ fn a_big_bin_shows_its_first_items_while_the_rest_is_read(cx: &mut TestAppContex
     for _ in 1..TOTAL / CHUNK {
         gate_tx.send(()).unwrap();
     }
-    wait_page(cx, &page, "the whole bin", |p, _| !p.listing_for_test());
-    page.update(cx, |p, cx| {
-        let names = p.items_for_test();
-        assert_eq!(names.len(), TOTAL);
-        assert_eq!(names[0], "file 19999.txt", "newest first");
-        assert_eq!(names[TOTAL - 1], "folder 0");
-        assert!(!p.loading_for_test());
-        assert!(p.whole_bin_for_test(cx));
-        let folders = (TOTAL / 10) as u64;
-        let size = folders * FOLDER + (TOTAL as u64 - folders);
-        assert_eq!(
-            p.status_for_test(cx),
-            tn!(
-                "recycle.summary",
-                TOTAL,
-                size = arke_core::format::format_size(size)
-            )
-            .into_owned()
-        );
-    });
+    // The listing ends: the status gives the whole bin's count and size.
+    let folders = (TOTAL / 10) as u64;
+    let size = folders * FOLDER + (TOTAL as u64 - folders);
+    let summary = tn!(
+        "recycle.summary",
+        TOTAL,
+        size = arke_core::format::format_size(size)
+    )
+    .into_owned();
+    wait_screen(cx, "the whole bin", |cx| bin_status(cx) == summary);
+    assert_eq!(bin_count(cx), TOTAL as u64);
+    assert_eq!(
+        bin_rows(cx).first().map(String::as_str),
+        Some("file 19999.txt"),
+        "newest first"
+    );
+    scroll_bin_to_end(cx);
+    assert_eq!(bin_rows(cx).last().map(String::as_str), Some("folder 0"));
+    assert_eq!(bin_message(cx), None);
+    assert!(offers_whole_bin(cx));
     assert_eq!(shell.recycle_listings.load(Ordering::Relaxed), 1);
 }
 
@@ -499,10 +649,9 @@ fn a_bin_that_cant_be_listed_says_why_instead_of_loading(cx: &mut TestAppContext
     let shell = Arc::new(FakeShell::default());
     *shell.recycle_error.lock() = Some("The bin can't be read".to_owned());
     let (page, cx) = open_bin_page(cx, &shell);
-    wait_page(cx, &page, "the listing ends", |p, _| !p.listing_for_test());
-    page.update(cx, |p, _| {
-        assert!(!p.loading_for_test(), "no Loading left");
-        assert_eq!(p.error_for_test().as_deref(), Some("The bin can't be read"));
+    // The reason shows in place of the list, not "Loading".
+    wait_screen(cx, "the listing ends", |cx| {
+        bin_message(cx).as_deref() == Some("The bin can't be read")
     });
 
     // Part of it read.
@@ -516,29 +665,21 @@ fn a_bin_that_cant_be_listed_says_why_instead_of_loading(cx: &mut TestAppContext
     };
     *shell.recycled.lock() = vec![item("a.txt", 100), item("b.txt", 200)];
     page.update(cx, crate::recycle_bin::RecycleBin::reload);
-    wait_page(cx, &page, "partly listed", |p, _| !p.listing_for_test());
-    page.update(cx, |p, cx| {
-        assert_eq!(p.items_for_test(), ["b.txt", "a.txt"]);
-        assert!(!p.loading_for_test());
-        assert_eq!(p.error_for_test(), None, "the items show");
-        assert_eq!(
-            p.failure_for_test().as_deref(),
-            Some("The bin can't be read")
-        );
-        assert!(!p.whole_bin_for_test(cx), "only part of the bin is listed");
+    // The listing ends with the reason in a toast.
+    wait_screen(cx, "partly listed", |cx| {
+        bin_alerts(cx) == ["The bin can't be read"]
     });
+    assert_eq!(bin_rows(cx), ["b.txt", "a.txt"]);
+    assert_eq!(
+        bin_message(cx),
+        None,
+        "the items show, not Loading or the reason"
+    );
+    assert!(!offers_whole_bin(cx), "only part of the bin is listed");
 
     // Readable again: the whole bin.
     *shell.recycle_error.lock() = None;
     page.update(cx, crate::recycle_bin::RecycleBin::reload);
-    wait_page(
-        cx,
-        &page,
-        "listed whole",
-        crate::recycle_bin::RecycleBin::whole_bin_for_test,
-    );
-    assert_eq!(
-        page.update(cx, |p, _| p.items_for_test()),
-        ["b.txt", "a.txt"]
-    );
+    wait_screen(cx, "listed whole", offers_whole_bin);
+    assert_eq!(bin_rows(cx), ["b.txt", "a.txt"]);
 }

@@ -207,7 +207,7 @@ fn address_bar_edit_menu_only_while_editing(cx: &mut TestAppContext) {
 
     // Editing: the edit menu, with the typed text to work on.
     cx.simulate_keystrokes("ctrl-l");
-    assert!(view.update(cx, |v, _| v.editing_path_for_test()));
+    assert!(super::path_bar::editing_path(cx));
     cx.simulate_input(r"D:\x");
     cx.run_until_parked();
     let input = path_input(&view, cx);
@@ -215,20 +215,14 @@ fn address_bar_edit_menu_only_while_editing(cx: &mut TestAppContext) {
     assert!(menu_labels(&view, cx).is_none());
     let open = rows(&input, cx).expect("edit menu open");
     assert!(enabled(&open).contains(&E::Undo), "typing can be undone");
-    assert!(
-        view.update(cx, |v, _| v.editing_path_for_test()),
-        "still editing"
-    );
+    assert!(super::path_bar::editing_path(cx), "still editing");
 
     // Select all then copy: the address is on the clipboard and editing goes on.
     click_item(E::SelectAll, cx);
     right_click_at(&input, 2, cx);
     click_item(E::Copy, cx);
     assert_eq!(clipboard(cx).as_deref(), Some(r"D:\x"));
-    assert!(
-        view.update(cx, |v, _| v.editing_path_for_test()),
-        "still editing"
-    );
+    assert!(super::path_bar::editing_path(cx), "still editing");
 
     // Undo takes the typing back.
     right_click_at(&input, 2, cx);
@@ -238,10 +232,7 @@ fn address_bar_edit_menu_only_while_editing(cx: &mut TestAppContext) {
         r"C:\r",
         "back to the address it started with"
     );
-    assert!(
-        view.update(cx, |v, _| v.editing_path_for_test()),
-        "still editing"
-    );
+    assert!(super::path_bar::editing_path(cx), "still editing");
 }
 
 /// A password box can't be cut or copied, and Ctrl+Z undoes typing one step at a time (a word typed
@@ -622,7 +613,7 @@ fn a_tab_completed_path_can_be_undone(cx: &mut TestAppContext) {
     assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), r"C:\p\Docs\");
     cx.simulate_keystrokes("ctrl-z");
     assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), r"C:\p\do");
-    assert!(view.update(cx, |v, _| v.editing_path_for_test()));
+    assert!(super::path_bar::editing_path(cx));
 }
 
 /// Ctrl with the arrows, Backspace and Delete works by word, as in a Windows edit box; in a path
@@ -656,10 +647,7 @@ fn ctrl_moves_selects_and_erases_by_word(cx: &mut TestAppContext) {
     assert_eq!(text(&input, cx), r"xme\");
     cx.simulate_keystrokes("end shift-home backspace");
     assert_eq!(text(&input, cx), "");
-    assert!(
-        view.update(cx, |v, _| v.editing_path_for_test()),
-        "still editing"
-    );
+    assert!(super::path_bar::editing_path(cx), "still editing");
 }
 
 /// Double-click selects the word under the pointer, triple-click the whole text (#284).
@@ -692,16 +680,17 @@ fn double_click_selects_a_word(cx: &mut TestAppContext) {
         }
         cx.run_until_parked();
     };
+    // What is selected, as Ctrl+C copies it.
+    let selected = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("ctrl-c");
+        cx.update(|_, cx| cx.read_from_clipboard())
+            .and_then(|item| item.text())
+            .unwrap_or_default()
+    };
     clicks(2, cx);
-    assert_eq!(
-        input.read_with(cx, |i, _| i.selected_text_for_test()),
-        "docx"
-    );
+    assert_eq!(selected(cx), "docx");
     clicks(3, cx);
-    assert_eq!(
-        input.read_with(cx, |i, _| i.selected_text_for_test()),
-        r"C:\Users\me\report.docx"
-    );
+    assert_eq!(selected(cx), r"C:\Users\me\report.docx");
 }
 
 #[test]
@@ -775,7 +764,7 @@ fn ctrl_shift_v_in_the_file_list_does_not_paste_files(cx: &mut TestAppContext) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("XY".into()));
     cx.simulate_keystrokes("ctrl-shift-v");
     cx.run_until_parked();
-    assert!(view.update(cx, |v, _| !v.editing_path_for_test()
-        && v.renaming.is_none()));
+    assert!(!super::path_bar::editing_path(cx));
+    assert!(view.update(cx, |v, _| v.renaming.is_none()));
     assert_eq!(view.update(cx, |v, _| v.running.count()), 0);
 }

@@ -21,12 +21,7 @@ fn background_menu_new_text_file_and_more_options(cx: &mut TestAppContext) {
     let labels = menu_labels(&view, cx).unwrap();
     // New folder and New text document are in "New", at the top (#190).
     assert_eq!(labels[0], format!("{} ›", t!("menu.new")));
-    view.update(cx, |v, cx| {
-        if let Some(menu) = v.context_menu.open.as_mut() {
-            menu.highlight_for_test(0);
-        }
-        cx.notify();
-    });
+    super::popup_menus::highlight_row(cx, &t!("menu.new"));
     cx.simulate_keystrokes("right");
     assert_eq!(
         view.update(cx, |v, _| v

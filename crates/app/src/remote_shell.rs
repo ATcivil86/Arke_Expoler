@@ -907,7 +907,7 @@ impl RemoteShell {
                 Landing::Renamed(name) => name.clone(),
                 Landing::Duplicate => {
                     let taken = names
-                        .entry(arke_core::path::compare_key(&item.folder))
+                        .entry(arke_core::path::key(&item.folder))
                         .or_insert_with(|| self.names_in(&item.folder));
                     let name = free_name(&own, is_dir, taken);
                     taken.insert(name.to_lowercase());

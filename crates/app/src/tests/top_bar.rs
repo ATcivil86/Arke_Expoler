@@ -21,6 +21,14 @@ fn settle(cx: &mut VisualTestContext) {
     }
 }
 
+/// Presses "⋯" in the pane row where it is drawn, and lets the menu it opens settle.
+fn press_row_more(cx: &mut VisualTestContext) {
+    settle(cx);
+    let more = cx.debug_bounds("row-more").expect("⋯ is drawn");
+    cx.simulate_click(more.center(), Modifiers::none());
+    settle(cx);
+}
+
 fn open_deep(
     cx: &mut TestAppContext,
     width: f32,
@@ -286,8 +294,8 @@ fn a_click_in_the_preview_pane_leaves_the_search_box(cx: &mut TestAppContext) {
 /// the column headers, the title row, the search box.
 #[gpui::test]
 fn a_press_outside_the_path_input_ends_editing(cx: &mut TestAppContext) {
-    let (_ws, view, cx) = open_deep(cx, 1000.);
-    let editing = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.editing_path_for_test());
+    let (_ws, _view, cx) = open_deep(cx, 1000.);
+    let editing = super::path_bar::editing_path;
     for target in ["headers", "title", "search"] {
         cx.dispatch_action(FocusPathBar);
         settle(cx);
@@ -480,7 +488,8 @@ fn the_path_bar_is_a_field_in_each_pane(cx: &mut TestAppContext) {
         v.focus_path_bar(&crate::explorer::FocusPathBar, window, cx);
     });
     settle(cx);
-    assert!(right.update(cx, |v, _| v.editing_path_for_test()));
+    // A bar is edited; the right pane's, as its field drawn below says.
+    assert!(super::path_bar::editing_path(cx));
     let (editing_bar, editing_field) = field(cx, &right);
     assert_eq!(
         editing_field,
@@ -954,8 +963,7 @@ fn the_folded_toggles_take_access_keys(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(f32::from(width)), px(650.)));
     settle(cx);
     let menu = |cx: &mut VisualTestContext| {
-        right.update_in(cx, Explorer::open_more_menu_for_test);
-        settle(cx);
+        press_row_more(cx);
         let sync = t!("compare.sync_tip").into_owned();
         let compare = t!("compare.compare_tip").into_owned();
         right
@@ -1013,8 +1021,7 @@ fn the_dual_pane_toggles_fold_into_the_menu(cx: &mut TestAppContext) {
     let sync = t!("compare.sync_tip").into_owned();
     let compare = t!("compare.compare_tip").into_owned();
     let menu = |cx: &mut VisualTestContext| {
-        right.update_in(cx, Explorer::open_more_menu_for_test);
-        settle(cx);
+        press_row_more(cx);
         right
             .update(cx, |v, _| {
                 v.context_menu
@@ -1031,15 +1038,7 @@ fn the_dual_pane_toggles_fold_into_the_menu(cx: &mut TestAppContext) {
     );
     assert!(!checked.contains(&sync), "off: {checked:?}");
     // Enter on synchronized browsing turns it on, as its button does, and closes the menu.
-    let slot = labels.iter().position(|l| *l == sync).expect("sync row");
-    right.update(cx, |v, cx| {
-        v.context_menu
-            .open
-            .as_mut()
-            .expect("menu")
-            .highlight_for_test(slot);
-        cx.notify();
-    });
+    super::popup_menus::highlight_row(cx, &sync);
     cx.simulate_keystrokes("enter");
     settle(cx);
     assert!(

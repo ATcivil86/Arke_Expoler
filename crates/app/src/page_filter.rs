@@ -175,12 +175,6 @@ impl SearchBox {
         cx.notify();
     }
 
-    /// Tests: the placeholder the box shows.
-    #[cfg(test)]
-    pub(crate) fn placeholder_for_test(&self, cx: &App) -> String {
-        self.input.read(cx).placeholder_for_test()
-    }
-
     fn on_input(
         &mut self,
         _: &Entity<TextInput>,

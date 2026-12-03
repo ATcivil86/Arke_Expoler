@@ -221,7 +221,7 @@ impl Explorer {
         self.search
             .gone
             .iter()
-            .any(|g| arke_core::path::is_same_or_inside(&path, g))
+            .any(|g| arke_core::path::is_within(&path, g))
     }
 
     /// `results` without hits that were deleted or moved away (see `Search::gone`).

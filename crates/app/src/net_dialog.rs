@@ -540,101 +540,11 @@ impl NetDialog {
         .detach();
     }
 
-    #[cfg(test)]
-    pub(crate) fn fill_for_test(
-        &mut self,
-        folder: &str,
-        user: &str,
-        password: &str,
-        cx: &mut Context<Self>,
-    ) {
-        self.folder
-            .update(cx, |i, cx| i.set_text(folder.to_owned(), cx));
-        self.user
-            .update(cx, |i, cx| i.set_text(user.to_owned(), cx));
-        self.password
-            .update(cx, |i, cx| i.set_text(password.to_owned(), cx));
-        self.submit(cx);
-    }
-
-    /// Fills the remote form (switching to `protocol`) and submits.
-    #[cfg(test)]
-    pub(crate) fn fill_remote_for_test(
-        &mut self,
-        protocol: Protocol,
-        host: &str,
-        port: &str,
-        user: &str,
-        password: &str,
-        cx: &mut Context<Self>,
-    ) {
-        self.protocol = protocol;
-        for (input, text) in [
-            (&self.host, host),
-            (&self.port, port),
-            (&self.user, user),
-            (&self.password, password),
-        ] {
-            input.update(cx, |i, cx| i.set_text(text.to_owned(), cx));
-        }
-        self.submit(cx);
-    }
-
-    /// Types into the remote form (switching to `protocol`) without submitting.
-    #[cfg(test)]
-    pub(crate) fn type_remote_for_test(
-        &mut self,
-        protocol: Protocol,
-        fields: [&str; 3],
-        cx: &mut Context<Self>,
-    ) {
-        self.protocol = protocol;
-        for (input, text) in [&self.host, &self.port, &self.path].into_iter().zip(fields) {
-            input.update(cx, |i, cx| i.set_text(text.to_owned(), cx));
-        }
-        cx.notify();
-    }
-
-    /// The port and folder shown dimmed because the Server field holds a URL.
-    #[cfg(test)]
-    pub(crate) fn url_values_for_test(&self, cx: &App) -> Option<(String, String)> {
-        self.url_in_host(cx)
-    }
-
-    /// The location the form describes.
+    /// The location the form describes. Kept for tests: it is only seen once it connects, and
+    /// the tests have no WebDAV server to connect to.
     #[cfg(test)]
     pub(crate) fn remote_url_for_test(&self, cx: &App) -> Result<RemoteUrl, String> {
         self.remote_url(cx)
-    }
-
-    /// What the Port input itself holds (kept while the URL wins).
-    #[cfg(test)]
-    pub(crate) fn port_text_for_test(&self, cx: &App) -> String {
-        self.port.read(cx).text().to_owned()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn submit_for_test(&mut self, cx: &mut Context<Self>) {
-        self.submit(cx);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn error_for_test(&self) -> Option<String> {
-        self.error.as_ref().map(ToString::to_string)
-    }
-
-    /// Whether the plain-http warning is waiting for the user's decision.
-    #[cfg(test)]
-    pub(crate) const fn pending_insecure_for_test(&self) -> bool {
-        self.pending_insecure.is_some()
-    }
-
-    /// Fingerprint waiting for confirmation and whether it changed.
-    #[cfg(test)]
-    pub(crate) fn pending_key_for_test(&self) -> Option<(String, bool)> {
-        self.pending_key
-            .as_ref()
-            .map(|p| (p.key.fingerprint.clone(), p.changed))
     }
 }
 
@@ -662,7 +572,14 @@ fn locked_field(id: &'static str, text: &str) -> gpui::Div {
         .overflow_hidden()
         .text_color(theme::text_disabled())
         .debug_selector(move || id.into())
-        .child(div().truncate().child(text.to_owned()))
+        // Read as "Port, 8080": the value that applies, under the field's label.
+        .child(
+            div()
+                .id(id)
+                .a11y_row_text(text.to_owned().into())
+                .truncate()
+                .child(text.to_owned()),
+        )
 }
 
 /// Label above a field.
@@ -723,6 +640,27 @@ fn warning_title(text: String, danger: bool) -> gpui::Div {
                     .text_color(theme::danger()),
             )
         })
+        .child(text)
+}
+
+/// A warning's title, read out as it appears: the dialog's button changes with it, and a screen
+/// reader user needs to know why before pressing it.
+fn warning(id: &'static str, title: String, danger: bool) -> gpui::Stateful<gpui::Div> {
+    warning_title(title.clone(), danger)
+        .id(id)
+        .a11y_live(gpui::Role::Alert, title)
+}
+
+/// A warning's muted body text, readable by a screen reader.
+fn warning_body(id: &'static str, text: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .a11y_text({
+            let text = text.clone();
+            move || text
+        })
+        .text_size(theme::fs_12())
+        .text_color(theme::text_muted())
         .child(text)
 }
 
@@ -931,13 +869,15 @@ impl NetDialog {
                 .gap(theme::s_4())
                 .rounded(theme::r_8())
                 .bg(theme::danger_surface())
-                .child(warning_title(t!("net.insecure_title").into_owned(), true))
-                .child(
-                    div()
-                        .text_size(theme::fs_12())
-                        .text_color(theme::text_muted())
-                        .child(t!("net.insecure_body").into_owned()),
-                ),
+                .child(warning(
+                    "net-insecure-title",
+                    t!("net.insecure_title").into_owned(),
+                    true,
+                ))
+                .child(warning_body(
+                    "net-insecure-body",
+                    t!("net.insecure_body").into_owned(),
+                )),
         )
     }
 
@@ -955,6 +895,7 @@ impl NetDialog {
                 t!("net.key_new_body").into_owned(),
             )
         };
+        let fingerprint = format!("{} {}", pending.key.algorithm, pending.key.fingerprint);
         Some(
             div()
                 .p(theme::s_12())
@@ -964,17 +905,17 @@ impl NetDialog {
                 .rounded(theme::r_8())
                 .when(pending.changed, |d| d.bg(theme::danger_surface()))
                 .when(!pending.changed, |d| d.bg(theme::wash()))
-                .child(warning_title(title, pending.changed))
+                .child(warning("net-key-title", title, pending.changed))
+                .child(warning_body("net-key-body", body))
                 .child(
-                    div()
-                        .text_size(theme::fs_12())
-                        .text_color(theme::text_muted())
-                        .child(body),
-                )
-                .child(theme::type_mono(div()).child(format!(
-                    "{} {}",
-                    pending.key.algorithm, pending.key.fingerprint
-                ))),
+                    theme::type_mono(div())
+                        .id("net-key-fingerprint")
+                        .a11y_text({
+                            let fingerprint = fingerprint.clone();
+                            move || fingerprint
+                        })
+                        .child(fingerprint),
+                ),
         )
     }
 }
@@ -1053,7 +994,12 @@ impl Render for NetDialog {
             )
             .children(self.render_host_key())
             .children(self.render_insecure())
-            .children(self.error.clone().map(error_line))
+            // Read out as it appears, so a failed connection is heard and not only seen.
+            .children(self.error.clone().map(|error| {
+                error_line(error.clone())
+                    .id("net-error")
+                    .a11y_live(gpui::Role::Alert, error)
+            }))
             .buttons(buttons)
     }
 }

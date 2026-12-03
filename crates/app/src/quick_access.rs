@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use arke_core::path::key;
 use gpui::{App, Global};
 
 use crate::settings::{PinPlace, Settings, SettingsStore};
@@ -17,11 +18,6 @@ use crate::shell::{Place, Shell};
 
 /// Reads are skipped when the last one ended less than this long ago.
 const MIN_GAP: Duration = Duration::from_secs(2);
-
-/// Case-insensitive, separator-normalized form of a path used to compare folders.
-fn key(path: &std::path::Path) -> String {
-    crate::place_names::key(path)
-}
 
 /// Whether the folder is already a favorite (on the tiles or in the list), ignoring case.
 pub(crate) fn is_favorite(settings: &Settings, path: &std::path::Path, places: &[Place]) -> bool {

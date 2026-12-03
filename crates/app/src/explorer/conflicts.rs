@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use arke_core::fs::Fs;
-use arke_core::path::{compare_key, is_same_or_inside};
+use arke_core::path::{is_within, key as path_key};
 use arke_core::{Entry, EntryKind};
 
 use super::AppEvent;
@@ -127,8 +127,8 @@ pub(crate) struct Scan {
     pub(crate) conflicts: Vec<Conflict>,
     /// Some folder merges into a folder of the same name.
     pub(crate) merges: bool,
-    /// The names in each folder items land in (by [`compare_key`]), lowercased: what is there
-    /// and what the operation puts there under the items' own names.
+    /// The names in each folder items land in (by [`arke_core::path::key`]), lowercased: what is
+    /// there and what the operation puts there under the items' own names.
     taken: HashMap<String, HashSet<String>>,
 }
 
@@ -190,14 +190,14 @@ impl Scanner<'_> {
     fn may_enter(&self, source: &Path, target: &Path, existing: &Entry) -> bool {
         existing.kind == EntryKind::Dir
             || self.fs.read_link(target).is_ok_and(|points| {
-                !is_same_or_inside(&points, source) && !is_same_or_inside(source, &points)
+                !is_within(&points, source) && !is_within(source, &points)
             })
     }
 
     /// `name` is put into `folder` under its own name.
     fn take(&mut self, folder: &Path, name: &str) {
         self.taken
-            .entry(compare_key(folder))
+            .entry(path_key(folder))
             .or_default()
             .insert(name.to_lowercase());
     }
@@ -250,7 +250,7 @@ impl Scanner<'_> {
         inside: &[Entry],
     ) -> Option<Vec<Node>> {
         self.taken
-            .entry(compare_key(target))
+            .entry(path_key(target))
             .or_default()
             .extend(there.keys().cloned());
         let mut nodes = Vec::with_capacity(inside.len());
@@ -293,7 +293,7 @@ pub(crate) fn scan(fs: &dyn Fs, op: &FileOp, cancel: &AtomicBool) -> Option<Scan
         });
     };
     let is_copy = matches!(op, FileOp::Copy { .. });
-    let home = compare_key(dest);
+    let home = path_key(dest);
     let there = listing(fs, dest).unwrap_or_default();
     let mut scanner = Scanner {
         fs,
@@ -312,7 +312,7 @@ pub(crate) fn scan(fs: &dyn Fs, op: &FileOp, cancel: &AtomicBool) -> Option<Scan
         let Some(name) = source.file_name().map(|n| n.to_string_lossy().into_owned()) else {
             continue;
         };
-        let own = source.parent().is_some_and(|p| compare_key(p) == home);
+        let own = source.parent().is_some_and(|p| path_key(p) == home);
         if own {
             // Into its own folder: a copy keeps both, a move has nothing to do.
             if is_copy {
@@ -393,7 +393,7 @@ pub(crate) fn settle(scan: &Scan, choices: &[Choice]) -> Option<SettledOp> {
     let mut kept: HashSet<String> = HashSet::new();
     for node in &scan.nodes {
         if let Some(source) = settling.place(node) {
-            kept.insert(compare_key(source));
+            kept.insert(path_key(source));
         }
     }
     if settling.items.is_empty() {
@@ -401,7 +401,7 @@ pub(crate) fn settle(scan: &Scan, choices: &[Choice]) -> Option<SettledOp> {
     }
     let sources: Vec<PathBuf> = sources
         .iter()
-        .filter(|s| kept.contains(&compare_key(s)))
+        .filter(|s| kept.contains(&path_key(s)))
         .cloned()
         .collect();
     let dest = dest.clone();
@@ -461,7 +461,7 @@ impl<'a> Settling<'a> {
                 match choice {
                     Choice::Skip => return None,
                     Choice::KeepBoth => {
-                        let names = self.taken.entry(compare_key(folder)).or_default();
+                        let names = self.taken.entry(path_key(folder)).or_default();
                         let free =
                             crate::remote_shell::free_name(&name, conflict.incoming.is_dir, names);
                         names.insert(free.to_lowercase());

@@ -358,13 +358,15 @@ fn drive_id(ids: &[&'static str; 26], root: &std::path::Path) -> Option<&'static
 
 /// Search scope: a switch per local disk, plus excluded folders (added via the context menu) that can be restored.
 fn search_scope_rows(s: &crate::settings::Settings, drives: Vec<PathBuf>) -> Vec<AnyElement> {
-    use crate::global_search::same_path;
     let mut rows: Vec<AnyElement> = Vec::new();
     for root in drives {
         let Some(id) = drive_id(&DRIVE_SWITCH_IDS, &root) else {
             continue;
         };
-        let on = !s.search_skipped_drives.iter().any(|d| same_path(d, &root));
+        let on = !s
+            .search_skipped_drives
+            .iter()
+            .any(|d| arke_core::path::same(d, &root));
         let target = root.clone();
         rows.push(row(
             Icon::Drive,
@@ -372,7 +374,8 @@ fn search_scope_rows(s: &crate::settings::Settings, drives: Vec<PathBuf>) -> Vec
             None,
             switch(id, on, move |st| {
                 let before = st.search_skipped_drives.len();
-                st.search_skipped_drives.retain(|d| !same_path(d, &target));
+                st.search_skipped_drives
+                    .retain(|d| !arke_core::path::same(d, &target));
                 if st.search_skipped_drives.len() == before {
                     st.search_skipped_drives.push(target.clone());
                 }
@@ -388,7 +391,10 @@ fn search_scope_rows(s: &crate::settings::Settings, drives: Vec<PathBuf>) -> Vec
             Some(t!("settings.search_network_excluded").into_owned()),
             true,
             t!("settings.search_network_readd").into_owned(),
-            move |st| st.search_excluded.retain(|p| !same_path(p, &target)),
+            move |st| {
+                st.search_excluded
+                    .retain(|p| !arke_core::path::same(p, &target));
+            },
         ));
     }
     rows

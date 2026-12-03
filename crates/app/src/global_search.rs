@@ -498,12 +498,11 @@ impl GlobalSearch {
         let Some(global) = Self::global(cx) else {
             return;
         };
-        let lower = path.to_string_lossy().to_lowercase();
         let sleeping: Vec<PathBuf> = global
             .read(cx)
             .net
             .iter()
-            .filter(|n| !n.awake && lower.starts_with(&n.root.to_string_lossy().to_lowercase()))
+            .filter(|n| !n.awake && arke_core::path::is_within(path, &n.root))
             .map(|n| n.root.clone())
             .collect();
         if sleeping.is_empty() {
@@ -801,7 +800,7 @@ pub(crate) fn local_index_options(
 pub(crate) fn without_skipped(roots: Vec<PathBuf>, skipped: &[PathBuf]) -> Vec<PathBuf> {
     roots
         .into_iter()
-        .filter(|r| !skipped.iter().any(|s| same_path(s, r)))
+        .filter(|r| !skipped.iter().any(|s| arke_core::path::same(s, r)))
         .collect()
 }
 
@@ -833,7 +832,7 @@ fn reachable(root: &std::path::Path) -> bool {
 /// points to (`target`), so remapping the letter to another share starts a new index instead of
 /// using the old share's; a `\\server\share` location keeps the name it always had.
 fn net_cache_name(root: &std::path::Path, target: Option<&std::path::Path>) -> String {
-    let hash = match target.filter(|t| !same_path(t, root)) {
+    let hash = match target.filter(|t| !arke_core::path::same(t, root)) {
         Some(target) => fnv(&PathBuf::from(format!(
             "{}|{}",
             root.display(),
@@ -859,21 +858,16 @@ fn one_walk_per_share(
 ) -> Vec<PathBuf> {
     let keys: Vec<String> = roots
         .iter()
-        .map(|root| {
-            unc(root)
-                .unwrap_or_else(|| root.clone())
-                .to_string_lossy()
-                .trim_end_matches(['\\', '/'])
-                .to_lowercase()
-        })
+        .map(|root| arke_core::path::key(&unc(root).unwrap_or_else(|| root.clone())))
         .collect();
     let covered = |i: usize| {
         keys.iter().enumerate().any(|(j, other)| {
             j != i
-                && ((other == &keys[i] && j < i)
-                    || keys[i]
-                        .strip_prefix(other.as_str())
-                        .is_some_and(|rest| rest.starts_with('\\')))
+                && if other == &keys[i] {
+                    j < i
+                } else {
+                    arke_core::path::key_within(&keys[i], other)
+                }
         })
     };
     roots
@@ -893,16 +887,6 @@ fn one_walk_per_share(
         .collect()
 }
 
-/// Same path, ignoring case and trailing `\`
-pub(crate) fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
-    let key = |p: &std::path::Path| {
-        p.to_string_lossy()
-            .trim_end_matches(['\\', '/'])
-            .to_lowercase()
-    };
-    key(a) == key(b)
-}
-
 /// Whether a local folder is in global search scope: `Some(true)` searched, `Some(false)` excluded
 /// itself. `None` when not applicable (network, global search off, or a parent or whole drive
 /// excluded; change it there or in settings). Reads settings only.
@@ -913,18 +897,12 @@ pub(crate) fn local_search_state(
     if !st.global_search || is_network_path(path) {
         return None;
     }
-    let within = |root: &std::path::Path| {
-        let (p, r) = (
-            path.to_string_lossy().to_lowercase(),
-            root.to_string_lossy()
-                .trim_end_matches(['\\', '/'])
-                .to_lowercase(),
-        );
-        p == r
-            || p.strip_prefix(&r)
-                .is_some_and(|rest| rest.starts_with('\\'))
-    };
-    if st.search_excluded.iter().any(|e| same_path(e, path)) {
+    let within = |root: &std::path::Path| arke_core::path::is_within(path, root);
+    if st
+        .search_excluded
+        .iter()
+        .any(|e| arke_core::path::same(e, path))
+    {
         return Some(false);
     }
     let skipped = st.search_skipped_drives.iter().any(|d| within(d))
@@ -939,7 +917,8 @@ pub(crate) fn toggle_local_exclusion(path: PathBuf, cx: &mut App) {
         s.update(
             |st| {
                 let before = st.search_excluded.len();
-                st.search_excluded.retain(|e| !same_path(e, &path));
+                st.search_excluded
+                    .retain(|e| !arke_core::path::same(e, &path));
                 if st.search_excluded.len() == before {
                     st.search_excluded.push(path);
                 }
@@ -1031,7 +1010,8 @@ pub(crate) fn distinct_volumes(
             Some(DriveTarget::Folder(folder)) => {
                 let real = resolve(folder);
                 let covered = roots.iter().zip(&targets).find(|(r, t)| {
-                    !matches!(t, Some(DriveTarget::Folder(_))) && is_within(&real, r.as_path())
+                    !matches!(t, Some(DriveTarget::Folder(_)))
+                        && arke_core::path::is_within(&real, r.as_path())
                 });
                 if let Some((other, _)) = covered {
                     log::info!(
@@ -1058,18 +1038,6 @@ pub(crate) fn distinct_volumes(
         kept.push(root.clone());
     }
     kept
-}
-
-/// Whether `path` is `root` or inside it (any letter case).
-fn is_within(path: &std::path::Path, root: &std::path::Path) -> bool {
-    let p = path.to_string_lossy().to_lowercase();
-    let r = root
-        .to_string_lossy()
-        .trim_end_matches(['\\', '/'])
-        .to_lowercase();
-    p == r
-        || p.strip_prefix(&r)
-            .is_some_and(|rest| rest.starts_with('\\'))
 }
 
 /// `%LOCALAPPDATA%\Arke\index.bin` (string handling only).
@@ -1203,7 +1171,10 @@ mod tests {
         );
         st.global_search = false;
         assert_eq!(local_search_state(&st, Path::new(r"C:\Work")), None);
-        assert!(same_path(Path::new(r"C:\Games\"), Path::new(r"c:\GAMES")));
+        assert!(arke_core::path::same(
+            Path::new(r"C:\Games\"),
+            Path::new(r"c:\GAMES")
+        ));
     }
 
     /// A `subst` drive is a folder of another drive, and a volume can have more than one letter:

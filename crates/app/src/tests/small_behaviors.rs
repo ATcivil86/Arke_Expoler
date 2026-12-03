@@ -49,16 +49,16 @@ fn closing_the_last_tab_can_open_home(cx: &mut TestAppContext) {
     });
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx)).len(), 1);
+    assert_eq!(tab_names(cx).len(), 1);
     assert_eq!(
-        ws.update(cx, |ws, _| ws.shown_page_for_test()),
+        shown_page(cx),
         Some(rust_i18n::t!("home.title").into_owned()),
         "the tab shows Home"
     );
     // Closing it again while Home shows leaves it be.
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
-    assert_eq!(ws.update(cx, |ws, cx| ws.tab_titles_for_test(cx)).len(), 1);
+    assert_eq!(tab_names(cx).len(), 1);
 }
 
 /// Single-click mode: resting the pointer on an item selects only it and moves the cursor there;
@@ -134,9 +134,7 @@ fn home_hides_recent_files_when_windows_does(cx: &mut TestAppContext) {
         .recent_off
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\t");
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         cx.run_until_parked();
@@ -183,11 +181,10 @@ fn ctrl_f_opens_the_search_box_in_the_default_scope(cx: &mut TestAppContext) {
                 s.update(|st| st.search_default = wanted, cx);
             });
         });
-        // Out of the box (back to the list), then Ctrl+F.
-        view.update_in(cx, |v, window, cx| {
-            v.set_scope(Scope::Here, cx);
-            v.focus_list_for_test(window, cx);
-        });
+        // Out of the box (a click on the list's empty space), then Ctrl+F.
+        view.update(cx, |v, cx| v.set_scope(Scope::Here, cx));
+        let list = view.update(cx, |v, _| v.list_bounds_for_test());
+        cx.simulate_click(list.center(), Modifiers::none());
         cx.dispatch_action(FocusFilter);
         cx.run_until_parked();
         assert_eq!(scope(cx), wanted);

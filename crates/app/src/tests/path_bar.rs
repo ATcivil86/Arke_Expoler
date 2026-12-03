@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// Whether a path is being typed: the address bar holds a text field in place of the folder's
+/// levels, as a screen reader finds it.
+pub(super) fn editing_path(cx: &mut VisualTestContext) -> bool {
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    let address = t!("a11y.address");
+    screen
+        .with_role("Toolbar")
+        .filter(|bar| bar.label() == address)
+        .any(|bar| bar.descendants().iter().any(|n| n.role() == "TextInput"))
+}
+
 #[gpui::test]
 fn path_bar_expands_environment_variables(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -37,7 +49,7 @@ fn path_bar_suggests_folders(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
     cx.simulate_keystrokes("ctrl-l");
-    assert!(view.update(cx, |v, _| v.editing_path_for_test()));
+    assert!(super::path_bar::editing_path(cx));
     cx.simulate_input(r"C:\p\do");
     wait_until(cx, &view, "suggestions", |v| {
         v.suggestion_names() == ["Docs", "Downloads"]
@@ -46,7 +58,7 @@ fn path_bar_suggests_folders(cx: &mut TestAppContext) {
     assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), r"C:\p\Docs\");
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "go", loaded(r"C:\p\Docs"));
-    assert!(view.update(cx, |v, _| !v.editing_path_for_test()));
+    assert!(!super::path_bar::editing_path(cx));
 }
 
 /// Ctrl+Shift+C copies selected paths quoted, one per line, or the current folder if nothing is
@@ -131,7 +143,7 @@ fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
     });
     open_menu(cx);
     run_command(&view, cx, MenuCommand::EditAddress);
-    assert!(view.update(cx, |v, _| v.editing_path_for_test()));
+    assert!(super::path_bar::editing_path(cx));
 }
 
 /// Commands like cmd, powershell or `code .` typed in the path bar run in the current folder (like
@@ -151,7 +163,7 @@ fn typing_a_command_in_the_path_bar_runs_it_here(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     wait_shell("run cmd", || !ran(&shell).is_empty());
     assert_eq!(ran(&shell), [("cmd".to_string(), PathBuf::from(r"C:\p"))]);
-    assert!(!view.update(cx, |v, _| v.editing_path_for_test()));
+    assert!(!super::path_bar::editing_path(cx));
 
     cx.dispatch_action(FocusPathBar);
     cx.simulate_input("code .");
@@ -185,15 +197,13 @@ fn home_has_the_path_bar(cx: &mut TestAppContext) {
             cx.run_until_parked();
         }
     };
-    let page = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.shown_page_for_test());
+    let page = shown_page;
     let stop =
         |cx: &mut VisualTestContext| cx.update(|window, cx| ws.read(cx).stop_for_test(window, cx));
-    let editing = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.editing_path_for_test());
+    let editing = editing_path;
     let home = Some(t!("home.title").into_owned());
 
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     refresh(cx);
     assert_eq!(page(cx), home);
     assert!(

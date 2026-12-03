@@ -153,7 +153,7 @@ fn quit_as(cx: &mut VisualTestContext, reason: Option<QuitReason>) {
 fn a_found_update_downloads_quietly_and_the_badge_restarts(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     let host = fake_host(cx);
 
     check_finds(cx, "99.0.0");
@@ -177,10 +177,8 @@ fn a_found_update_downloads_quietly_and_the_badge_restarts(cx: &mut TestAppConte
         "the badge offers the restart"
     );
 
-    let settings_open = |cx: &mut VisualTestContext| {
-        ws.update(cx, |ws, _| ws.shown_page_for_test())
-            .is_some_and(|p| p == t!("settings.title"))
-    };
+    let settings_open =
+        |cx: &mut VisualTestContext| shown_page(cx).is_some_and(|p| p == t!("settings.title"));
     let bounds = cx.debug_bounds("update-badge-restart").unwrap();
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();

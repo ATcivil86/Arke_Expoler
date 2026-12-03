@@ -520,11 +520,6 @@ impl Workspace {
         })
         .tooltip_below(t!("workspaces.title").into_owned())
     }
-
-    #[cfg(test)]
-    pub(crate) fn workspaces_panel_for_test(&self) -> Option<Entity<WorkspacesPanel>> {
-        self.saved.panel()
-    }
 }
 
 /// The name of the saved workspace a window shows (`name`), small and muted, after the Tabs
@@ -712,33 +707,6 @@ impl WorkspacesPanel {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn type_name_for_test(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.name
-            .update(cx, |input, cx| input.set_text(name.to_owned(), cx));
-        self.save(cx);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn rename_for_test(
-        &mut self,
-        from: &str,
-        to: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_rename(from.to_owned(), window, cx);
-        if let Some((_, input, _)) = &self.renaming {
-            input.update(cx, |input, cx| input.set_text(to.to_owned(), cx));
-        }
-        self.finish_rename(window, cx);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn error_for_test(&self) -> Option<String> {
-        self.error.as_ref().map(ToString::to_string)
-    }
-
     fn render_row(
         &self,
         ix: usize,
@@ -773,6 +741,7 @@ impl WorkspacesPanel {
         let spoken = (saved.name.clone(), detail.clone());
         div()
             .id(("ws-row", ix))
+            .debug_selector(move || format!("ws-row-{ix}"))
             .a11y_lazy(gpui::Role::ListItem, move || {
                 crate::a11y::item_label(&spoken.0, &[&spoken.1])
             })
@@ -900,7 +869,13 @@ impl Render for WorkspacesPanel {
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save(cx))),
                     ),
             )
-            .children(self.error.clone().map(crate::components::error_line))
+            // Read out as it appears: a screen reader hears why the name was refused.
+            .children(self.error.clone().map(|error| {
+                div()
+                    .id("workspaces-error")
+                    .a11y_live(gpui::Role::Alert, error.clone())
+                    .child(crate::components::error_line(error))
+            }))
             .child(
                 theme::type_panel_label(div().pt(theme::s_4()))
                     .child(t!("workspaces.saved").into_owned()),
@@ -937,34 +912,7 @@ impl Focusable for WorkspacesPanel {
 
 #[cfg(test)]
 impl Workspace {
-    /// Pinned flag of each tab, in order.
-    pub(crate) fn pinned_for_test(&self) -> Vec<bool> {
-        self.tabs.iter().map(|t| t.pinned).collect()
-    }
-
-    /// Synchronized browsing flag of each tab, in order.
-    pub(crate) fn synced_for_test(&self) -> Vec<bool> {
-        self.tabs.iter().map(|t| t.synced).collect()
-    }
-
-    /// Folders of every pane of every tab.
-    pub(crate) fn all_paths_for_test(&self, cx: &App) -> Vec<Vec<PathBuf>> {
-        self.tabs.iter().map(|t| tab_paths(t, cx)).collect()
-    }
-
     pub(crate) fn move_tab_for_test(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         self.move_tab(from, to, cx);
-    }
-
-    /// The saved workspace's name shown beside the tabs.
-    pub(crate) fn shown_workspace_for_test(&self, cx: &mut App) -> Option<String> {
-        self.shown_workspace_name(cx)
-    }
-
-    /// The Workspaces panel's Delete on the row of `name`, while the panel is open.
-    pub(crate) fn delete_saved_workspace_for_test(&self, name: &str, cx: &mut Context<Self>) {
-        if let Some(panel) = self.saved.panel() {
-            panel.update(cx, |_, cx| WorkspacesPanel::delete(name, cx));
-        }
     }
 }

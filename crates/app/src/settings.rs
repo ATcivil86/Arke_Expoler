@@ -1282,7 +1282,7 @@ impl Settings {
             return;
         }
         self.net_places
-            .retain(|p| !p.as_os_str().eq_ignore_ascii_case(share.as_os_str()));
+            .retain(|p| !arke_core::path::same(p, &share));
         self.net_places.insert(0, share);
         self.net_places.truncate(NET_PLACES_MAX);
     }
@@ -1809,11 +1809,12 @@ fn parse_settings(bytes: &[u8], path: &Path) -> Option<Settings> {
 /// Schema version of the settings file, written in it as `version`. A file without one is version
 /// 0: written by 0.11.0 or earlier, or by any version that doesn't know the key and so drops it.
 /// Raising it means adding the step to [`MIGRATIONS`].
-const SETTINGS_VERSION: u32 = 1;
+const SETTINGS_VERSION: u32 = 2;
 
 /// The migrations, in order: `MIGRATIONS[n]` brings a version-n file to version n + 1. Each gets
 /// the file's bytes (without a BOM) for keys that are no longer fields.
-const MIGRATIONS: [fn(&mut Settings, &[u8]); SETTINGS_VERSION as usize] = [Settings::migrate_to_1];
+const MIGRATIONS: [fn(&mut Settings, &[u8]); SETTINGS_VERSION as usize] =
+    [Settings::migrate_to_1, Settings::migrate_to_2];
 
 /// Reads a settings file's contents (without a BOM): the fields, leniently, then the migrations
 /// from the file's version up to this one. Shared by the settings file and imported backups.
@@ -1850,6 +1851,33 @@ const OLD_TAB_SWITCH: &str = "open_external_in_tab";
 /// This PC collapsed, before 0.8 (see [`Settings::migrate_this_pc_collapsed`]).
 const OLD_THIS_PC_COLLAPSED: &str = "this_pc_collapsed";
 
+/// Keys a map of custom names saved by settings version 1 or earlier again, in the form
+/// [`crate::place_names::key`] saves (see [`Settings::migrate_to_2`]).
+fn rekey_paths<V>(names: &mut std::collections::BTreeMap<String, V>) {
+    // New keys whose entry came from an old key without `\\?\`.
+    let mut plain = std::collections::HashSet::new();
+    for (old, value) in std::mem::take(names) {
+        // An old drive root `z:` stays `z:`, which is also the saved form.
+        let new = crate::place_names::key(Path::new(&old));
+        let is_plain = !old.starts_with(r"\\?\");
+        if names.contains_key(&new) && (!is_plain || plain.contains(&new)) {
+            continue;
+        }
+        if is_plain {
+            plain.insert(new.clone());
+        }
+        names.insert(new, value);
+    }
+}
+
+/// `D:\` for a drive written bare (`D:`, any letter case), which older versions took as the
+/// drive's root. Windows only: elsewhere `D:` is a name like any other.
+fn bare_drive_root(text: &str) -> Option<PathBuf> {
+    let bytes = text.as_bytes();
+    (cfg!(windows) && bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+        .then(|| PathBuf::from(format!(r"{text}\")))
+}
+
 impl Settings {
     /// Version 0 to 1: the conversions every file got when files had no version (0.11.0 and
     /// earlier), unchanged, so such a file loads as before.
@@ -1864,6 +1892,34 @@ impl Settings {
         // The TeraCopy and QuickLook switches of 0.9, which ran only on Windows.
         #[cfg(windows)]
         crate::legacy_tools::migrate(self, bytes);
+    }
+
+    /// Version 1 to 2: paths compare by one rule, [`arke_core::path::key`], where each feature
+    /// had its own. The custom names are keyed again in the form they are now saved under
+    /// ([`crate::place_names::key`]): the old key kept a `\\?\` prefix, and a hand-edited file
+    /// may hold `/` or capitals. A drive root stays `z:`, the form older versions read, so a
+    /// downgrade still finds the name. Two old keys of one place keep the entry of the one
+    /// without `\\?\` (what a lookup found before), else the first.
+    ///
+    /// Lists of folders keep their paths as written, except a drive written bare (`D:`): the old
+    /// rules took it as the drive's root, the new one as the current folder on the drive, so it
+    /// becomes `D:\`.
+    fn migrate_to_2(&mut self, _bytes: &[u8]) {
+        rekey_paths(&mut self.place_names);
+        rekey_paths(&mut self.favorite_names);
+        let lists = [
+            &mut self.pinned,
+            &mut self.search_skipped_drives,
+            &mut self.search_excluded,
+        ]
+        .into_iter()
+        .chain(self.favorites.as_mut())
+        .chain(self.quick_access_seen.as_mut());
+        for path in lists.flatten() {
+            if let Some(root) = path.to_str().and_then(bare_drive_root) {
+                *path = root;
+            }
+        }
     }
 
     /// Settings from before 0.7 kept one window's tabs (`session`) and the last placement: they
@@ -3542,7 +3598,7 @@ mod tests {
         assert_eq!(old.menu_pin_owners["x"], "");
         assert_eq!(old.version, SETTINGS_VERSION, "migrated to this version");
         let current = read(
-            br#"{"version": 1, "open_external_in_tab": false, "menu_pin_owners": {"x": "-"}}"#,
+            br#"{"version": 2, "open_external_in_tab": false, "menu_pin_owners": {"x": "-"}}"#,
         );
         assert!(current.single_window);
         assert_eq!(current.menu_pin_owners["x"], "-");
@@ -3554,6 +3610,73 @@ mod tests {
             "new settings"
         );
         assert_eq!(MIGRATIONS.len(), SETTINGS_VERSION as usize);
+    }
+
+    /// Names saved under the path keys of version 1 (a drive root as `z:`, a `\\?\` path, letter
+    /// case) are found after loading, and a drive root stays `z:` so older versions still find it;
+    /// a file already at version 2 is read as it is.
+    #[cfg(windows)]
+    #[test]
+    fn path_keyed_maps_are_keyed_again() {
+        let read =
+            |json: &str| parse_settings(json.as_bytes(), Path::new("settings.json")).unwrap();
+        let old = read(
+            r#"{
+                "version": 1,
+                "place_names": {
+                    "z:": "Media",
+                    "\\\\?\\z:": "Media (verbatim)",
+                    "\\\\?\\c:\\users\\me\\nas": "Verbatim",
+                    "\\\\?\\unc\\nas\\docs": "Docs (verbatim)",
+                    "\\\\nas\\docs": "Docs",
+                    "sftp://nas/Home": "Home"
+                },
+                "favorite_names": {"C:\\Work": "Work"},
+                "pinned": ["D:", "C:\\Work"],
+                "search_excluded": ["e:"]
+            }"#,
+        );
+        assert_eq!(old.version, SETTINGS_VERSION);
+        assert_eq!(old.place_name(Path::new(r"Z:\")), Some("Media"));
+        assert_eq!(
+            old.place_names["z:"], "Media",
+            "a renamed drive keeps the key older versions look up"
+        );
+        assert!(!old.place_names.contains_key(r"z:\"));
+        assert_eq!(
+            old.place_name(Path::new(r"C:\Users\Me\NAS")),
+            Some("Verbatim")
+        );
+        assert_eq!(
+            old.place_name(Path::new(r"\\NAS\Docs\")),
+            Some("Docs"),
+            "the key a lookup found before wins"
+        );
+        assert_eq!(old.place_name(Path::new("sftp://nas/Home")), Some("Home"));
+        assert_eq!(old.place_name(Path::new("sftp://nas/home")), None);
+        assert_eq!(old.place_names.len(), 4);
+        assert_eq!(old.favorite_name(Path::new(r"c:\work\")), Some("Work"));
+        assert_eq!(
+            old.pinned,
+            [PathBuf::from(r"D:\"), PathBuf::from(r"C:\Work")]
+        );
+        assert_eq!(old.search_excluded, [PathBuf::from(r"e:\")]);
+
+        let current = read(
+            r#"{"version": 2, "place_names": {"z:": "Media", "Y:/": "Mixed"}, "pinned": ["D:"]}"#,
+        );
+        assert_eq!(
+            current.place_names["z:"], "Media",
+            "a version 2 file keeps a drive root under `z:`, the old key"
+        );
+        assert_eq!(current.place_name(Path::new(r"Z:\")), Some("Media"));
+        assert_eq!(current.place_names["Y:/"], "Mixed", "not migrated again");
+        assert_eq!(current.pinned, [PathBuf::from("D:")]);
+
+        // Renaming a drive now writes the old key too.
+        let mut renamed = Settings::default();
+        renamed.rename_place(Path::new(r"X:\"), "Backup", "");
+        assert_eq!(renamed.place_names["x:"], "Backup");
     }
 
     /// A backup exported from a later version's settings keeps its unknown keys and version

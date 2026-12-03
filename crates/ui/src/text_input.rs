@@ -387,19 +387,15 @@ impl TextInput {
         cx.notify();
     }
 
-    /// Tests: the selected text.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn selected_text_for_test(&self) -> String {
-        self.content[self.selected_range.clone()].to_string()
-    }
-
-    /// Tests: where the text was last drawn.
+    /// Tests: where the text was last drawn, to click in it. Kept: a screen reader isn't given
+    /// where things are, and every field draws the same element id.
     #[cfg(any(test, feature = "test-support"))]
     pub const fn bounds_for_test(&self) -> Option<Bounds<Pixels>> {
         self.last_bounds
     }
 
-    /// Tests: the text shown while the input is empty.
+    /// Tests: the text shown while the input is empty. Still read by the search box tests in
+    /// `top_bar.rs`, through the explorer's own hook to its box.
     #[cfg(any(test, feature = "test-support"))]
     pub fn placeholder_for_test(&self) -> String {
         self.placeholder.to_string()

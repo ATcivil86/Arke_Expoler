@@ -1,6 +1,62 @@
 //! GPUI tests: network drives, servers and remote locations.
 
+use super::screen::{Node, Screen};
 use super::*;
+
+/// The control labelled `name` in the open dialog.
+fn in_dialog<'a>(screen: &'a Screen, name: &str) -> Option<Node<'a>> {
+    screen
+        .with_role("Dialog")
+        .flat_map(|dialog| dialog.descendants())
+        .find(|n| n.label() == name)
+}
+
+/// Puts the keyboard in the dialog's field labelled `name` and types `text` over what it holds,
+/// as the user does.
+pub(super) fn type_in(cx: &mut VisualTestContext, name: &str, text: &str) {
+    let id = in_dialog(&Screen::read(cx), name)
+        .unwrap_or_else(|| panic!("no field {name:?} in the dialog"))
+        .id();
+    cx.simulate_a11y_action(id, gpui::AccessibleAction::Focus);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-a backspace");
+    if !text.is_empty() {
+        cx.simulate_input(text);
+    }
+}
+
+/// Presses the dialog's control labelled `name`, as a screen reader's "click" does.
+pub(super) fn press(cx: &mut VisualTestContext, name: &str) {
+    let id = in_dialog(&Screen::read(cx), name)
+        .unwrap_or_else(|| panic!("no control {name:?} in the dialog"))
+        .id();
+    cx.simulate_a11y_action(id, gpui::AccessibleAction::Click);
+    cx.run_until_parked();
+}
+
+/// What the dialog's field labelled `name` holds, as a screen reader reads it; `None` when no
+/// such field can be typed in.
+pub(super) fn field_text(cx: &mut VisualTestContext, name: &str) -> Option<String> {
+    let screen = Screen::read(cx);
+    let field = in_dialog(&screen, name).filter(|n| n.role() == "TextInput")?;
+    Some(
+        field
+            .children()
+            .first()
+            .map_or_default(|run| run.value().to_owned()),
+    )
+}
+
+/// What the open dialog reads out as alerts: its warning and its error.
+pub(super) fn alerts(cx: &mut VisualTestContext) -> Vec<String> {
+    let screen = Screen::read(cx);
+    screen
+        .with_role("Dialog")
+        .flat_map(|dialog| dialog.descendants())
+        .filter(|n| n.role() == "Alert")
+        .map(|n| n.label().to_owned())
+        .collect()
+}
 
 /// Map network drive: Arke's dialog collects folder, letter and credentials and connects in the
 /// background. Failures show in the dialog for editing; it closes only on success. The password
@@ -14,6 +70,8 @@ fn network_drive_dialog_connects_in_the_background(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\o"));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    super::screen::connect(cx);
     cx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
             ws.open_net_dialog(
@@ -27,9 +85,16 @@ fn network_drive_dialog_connects_in_the_background(cx: &mut TestAppContext) {
         });
     });
     cx.run_until_parked();
-    let dialog = ws
-        .update(cx, |ws, _| ws.net_dialog_for_test())
-        .expect("dialog should be open");
+    assert!(
+        ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_some(),
+        "dialog should be open"
+    );
+    let fill = |cx: &mut VisualTestContext, folder: &str, user: &str, password: &str| {
+        type_in(cx, &t!("net.folder"), folder);
+        type_in(cx, &t!("net.user_optional"), user);
+        type_in(cx, &t!("net.password"), password);
+        cx.simulate_keystrokes("enter");
+    };
     let wait_for =
         |cx: &mut VisualTestContext, what: &str, done: &dyn Fn(&mut VisualTestContext) -> bool| {
             let deadline = Instant::now() + Duration::from_secs(20);
@@ -41,7 +106,7 @@ fn network_drive_dialog_connects_in_the_background(cx: &mut TestAppContext) {
                 assert!(
                     Instant::now() < deadline,
                     "{what}: error {:?}, requests {:?}",
-                    dialog.update(cx, |d, _| d.error_for_test()),
+                    alerts(cx),
                     shell.net_connects.lock()
                 );
                 std::thread::sleep(Duration::from_millis(5));
@@ -49,24 +114,19 @@ fn network_drive_dialog_connects_in_the_background(cx: &mut TestAppContext) {
         };
 
     // Invalid folder: not submitted, error shown directly.
-    dialog.update(cx, |d, cx| d.fill_for_test("nas", "bob", "secret", cx));
-    cx.run_until_parked();
-    assert!(dialog.update(cx, |d, _| d.error_for_test()).is_some());
+    fill(cx, "nas", "bob", "secret");
+    assert_eq!(alerts(cx), [t!("net.need_folder")]);
     assert!(shell.net_connects.lock().is_empty());
 
     // Wrong password: reason shown in the dialog, which stays open.
-    dialog.update(cx, |d, cx| {
-        d.fill_for_test(r"\\nas\media", "bob", "wrong", cx);
-    });
+    fill(cx, r"\\nas\media", "bob", "wrong");
     wait_for(cx, "failure not reported", &|cx| {
-        dialog.update(cx, |d, _| d.error_for_test()).as_deref() == Some(&*t!("net.bad_login"))
+        alerts(cx) == [t!("net.bad_login")]
     });
     assert!(ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_some());
 
     // Correct: connects and the dialog closes.
-    dialog.update(cx, |d, cx| {
-        d.fill_for_test(r"\\nas\media", "bob", "secret", cx);
-    });
+    fill(cx, r"\\nas\media", "bob", "secret");
     wait_for(cx, "dialog did not close", &|cx| {
         ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_none()
     });

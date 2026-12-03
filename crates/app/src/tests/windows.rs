@@ -71,6 +71,12 @@ fn tabs_of(window: gpui::WindowHandle<Workspace>, cx: &mut TestAppContext) -> Ve
     })
 }
 
+/// The page the shown tab of `window` shows, read from its tabs as a screen reader does.
+fn page_of(window: gpui::WindowHandle<Workspace>, cx: &mut TestAppContext) -> Option<String> {
+    let mut window = VisualTestContext::from_window(window.into(), cx);
+    shown_page(&mut window)
+}
+
 fn request(path: Option<&str>, new_window: bool) -> OpenRequest {
     OpenRequest {
         path: path.map(p),
@@ -199,10 +205,7 @@ fn single_window_mode_opens_what_comes_from_outside_as_tabs(cx: &mut TestAppCont
     cx.run_until_parked();
     assert_eq!(workspaces(cx).len(), 1, "still one window");
     assert_eq!(tabs_of(window, cx).len(), 3);
-    assert_eq!(
-        cx.update(|cx| window.read(cx).unwrap().shown_page_for_test()),
-        Some(t!("home.title").into_owned())
-    );
+    assert_eq!(page_of(window, cx), Some(t!("home.title").into_owned()));
 
     // "Open in new window" is a window all the same.
     let handled = cx.update(|cx| {
@@ -725,10 +728,7 @@ fn win_e_with_no_window_open_brings_back_the_last_session(cx: &mut TestAppContex
     assert_eq!(workspaces(cx).len(), 2);
     let front = window_on(cx, r"C:\a");
     assert_eq!(tabs_of(front, cx), [Some(p(r"C:\a")), Some(p(r"C:\b"))]);
-    assert_eq!(
-        cx.update(|cx| front.read(cx).unwrap().shown_page_for_test()),
-        None
-    );
+    assert_eq!(page_of(front, cx), None);
     assert_eq!(saved_firsts(cx), [p(r"C:\a"), p(r"C:\c")]);
 }
 
@@ -936,7 +936,7 @@ fn pinned_tabs_come_back_when_last_tabs_is_off(cx: &mut TestAppContext) {
     assert!(!tabs.contains(&Some(p(r"C:\b"))));
     cx.update(|cx| {
         let ws = window.read(cx).unwrap();
-        assert_eq!(ws.pinned_for_test(), [true, true, false]);
+        assert_eq!(pinned_tabs(ws, cx), [true, true, false]);
         assert_eq!(ws.active, 2, "the start tab is the active one");
     });
 }
@@ -971,7 +971,7 @@ fn pinned_tabs_come_back_around_a_folder_asked_for(cx: &mut TestAppContext) {
     );
     cx.update(|cx| {
         let ws = window.read(cx).unwrap();
-        assert_eq!(ws.pinned_for_test(), [true, true, false]);
+        assert_eq!(pinned_tabs(ws, cx), [true, true, false]);
         assert_eq!(ws.active, 2, "the folder asked for is the active tab");
     });
 }

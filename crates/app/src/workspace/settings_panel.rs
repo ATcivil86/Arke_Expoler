@@ -589,29 +589,6 @@ impl Workspace {
     pub(crate) fn settings_panel_for_test(&self) -> Option<Entity<SettingsPanel>> {
         self.pages.settings.as_ref().map(|p| p.panel.clone())
     }
-
-    /// Shows a category by its title.
-    pub(crate) fn settings_category_for_test(&mut self, title: &str, cx: &mut Context<Self>) {
-        if let Some(page) = &self.pages.settings {
-            page.panel
-                .update(cx, |panel, cx| panel.show_category_for_test(title, cx));
-        }
-    }
-
-    /// Presses Browse on the background image card (`image`) or the Open-with card.
-    pub(crate) fn browse_for_test(
-        &mut self,
-        image: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let what = if image {
-            Browse::BackgroundImage
-        } else {
-            Browse::OpenWithProgram
-        };
-        self.browse(what, window, cx);
-    }
 }
 
 impl SettingsPanel {
@@ -1246,22 +1223,6 @@ impl Render for SettingsPanel {
 /// What tests read of the Settings view.
 #[cfg(test)]
 impl SettingsPanel {
-    /// Shows a category by its title.
-    pub(crate) fn show_category_for_test(&mut self, title: &str, cx: &mut Context<Self>) {
-        let ix = PAGES
-            .iter()
-            .position(|def| t!(def.title) == title)
-            .expect("no such settings category");
-        self.category = ix;
-        cx.notify();
-    }
-
-    /// Opens a card that expands, by its id.
-    pub(crate) fn expand_card_for_test(&mut self, id: &'static str, cx: &mut Context<Self>) {
-        self.expanded.insert(id);
-        cx.notify();
-    }
-
     pub(crate) fn accent_input_for_test(&self) -> Entity<TextInput> {
         self.accent_input.clone()
     }

@@ -61,16 +61,11 @@ pub(crate) fn icon_file(dir: &Path, spec_file: &str, expand: impl Fn(&str) -> St
 /// Those keep Arke's own icons; an icon the user picked, even from a Windows library (a positive
 /// index, as the Change Icon dialog writes it), is shown.
 pub(crate) fn is_windows_default(file: &Path, index: i32, windows: &Path) -> bool {
-    let windows = windows
-        .to_string_lossy()
-        .trim_end_matches('\\')
-        .to_lowercase();
-    if index >= 0 || windows.is_empty() {
+    if index >= 0 {
         return false;
     }
-    let file = file.to_string_lossy().to_lowercase();
-    file.strip_prefix(&windows)
-        .is_some_and(|rest| rest.starts_with('\\'))
+    let (file, windows) = (arke_core::path::key(file), arke_core::path::key(windows));
+    file != windows && arke_core::path::key_within(&file, &windows)
 }
 
 /// The icon named in the `[.ShellClassInfo]` section: `IconResource=file,index`, else the older

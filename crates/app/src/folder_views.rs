@@ -50,15 +50,15 @@ pub(crate) struct FolderView {
 
 /// The key a folder is remembered under. Windows paths are case-insensitive and the same folder
 /// can be typed with a trailing separator, forward slashes, `.` / `..` or the `\\?\` prefix, so all
-/// of those have to land on one entry. String work only; the file system is never asked.
+/// of those have to land on one entry: [`arke_core::path::key`] with `.` and `..` resolved. The
+/// key comes first so `normalize` sees a plain path (no `\\?\`, whose components are read
+/// differently), and again after, for the separator `normalize` leaves at the end of a root.
+/// String work only; the file system is never asked.
+///
+/// The file saves each folder's path, not this key, so a change to the key is picked up on load.
 pub(crate) fn folder_key(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('/', "\\");
-    let text = arke_core::path::strip_verbatim_text(&text);
-    let normal = arke_core::path::normalize(Path::new(&*text));
-    normal
-        .to_string_lossy()
-        .trim_end_matches('\\')
-        .to_lowercase()
+    let key = arke_core::path::key(path);
+    arke_core::path::key(&arke_core::path::normalize(Path::new(&key)))
 }
 
 /// Errors reading or writing the folder views file. They are logged, never shown: losing the

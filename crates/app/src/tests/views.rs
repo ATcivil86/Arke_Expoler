@@ -221,6 +221,18 @@ fn setup_tree(
     (view, cx)
 }
 
+/// Clicks the chevron of the folder row `name`, where it is drawn.
+fn click_chevron(cx: &mut VisualTestContext, name: &str) {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let id: &'static str = Box::leak(format!("tree-chevron {name}").into_boxed_str());
+    let chevron = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{name}'s chevron should be drawn"));
+    cx.simulate_click(chevron.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
 /// → expands the cursor folder (listed off the UI thread), → again steps into it, ← goes back to
 /// the folder and collapses it. Nested rows carry their path relative to the folder shown.
 #[gpui::test]
@@ -270,7 +282,7 @@ fn tree_expands_and_collapses_with_arrows(cx: &mut TestAppContext) {
     );
     // Collapsing alpha with a child selected moves the selection to alpha.
     cx.simulate_keystrokes("down");
-    view.update(cx, |v, cx| v.collapse_for_test("alpha", cx));
+    click_chevron(cx, "alpha");
     assert_eq!(view.update(cx, |v, _| selected_names(v)), ["alpha"]);
     assert_eq!(
         view.update(cx, |v, _| view_names(v)),
@@ -523,8 +535,9 @@ fn tree_keeps_rows_in_place_while_expanding_and_collapsing(cx: &mut TestAppConte
     // Cursor on the last item, at the very bottom.
     cx.simulate_keystrokes("end");
     paint(cx);
-    for f in ["f0", "f1", "f2"] {
-        view.update(cx, |v, cx| v.click_chevron_for_test(f, cx));
+    // Bottom up, so the rows above the one clicked stay on screen for the next click.
+    for f in ["f2", "f1", "f0"] {
+        click_chevron(cx, f);
         wait_until(cx, &view, "listed", |v| {
             view_names(v).contains(&sep(&[f, "item59.txt"]))
         });
@@ -548,7 +561,7 @@ fn tree_keeps_rows_in_place_while_expanding_and_collapsing(cx: &mut TestAppConte
     assert_eq!(before, row_h * 3.);
 
     // Collapsing f1 by its chevron: f1 stays put, the list doesn't jump to the cursor at the end.
-    view.update(cx, |v, cx| v.click_chevron_for_test("f1", cx));
+    click_chevron(cx, "f1");
     paint(cx);
     assert_eq!(
         screen_y(&view, cx, "f1"),
@@ -556,7 +569,7 @@ fn tree_keeps_rows_in_place_while_expanding_and_collapsing(cx: &mut TestAppConte
         "collapsed row stays in place"
     );
     // Expanding it again: same.
-    view.update(cx, |v, cx| v.click_chevron_for_test("f1", cx));
+    click_chevron(cx, "f1");
     wait_until(cx, &view, "f1 again", |v| {
         view_names(v).contains(&sep(&["f1", "item59.txt"]))
     });
@@ -945,7 +958,7 @@ fn expanding_a_folder_keeps_the_sections(cx: &mut TestAppContext) {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.group_rows = true, cx));
     });
     cx.run_until_parked();
-    view.update(cx, |v, cx| v.click_chevron_for_test("docs", cx));
+    click_chevron(cx, "docs");
     wait_until(cx, &view, "listed", |v| {
         view_names(v).contains(&sep(&["docs", "zeta.txt"]))
     });

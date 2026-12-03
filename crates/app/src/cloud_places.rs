@@ -9,7 +9,9 @@
 //! - a provider that pinned nothing keeps all its roots (Explorer would show none, but they're
 //!   still worth a click).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+use arke_core::path::{key, key_within};
 
 /// A Cloud Files sync root.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,23 +29,6 @@ pub(crate) struct Pinned {
     pub(crate) path: PathBuf,
 }
 
-/// Lowercase, no trailing separator: Windows paths compare case-insensitively.
-fn key(path: &Path) -> String {
-    let mut s = path.to_string_lossy().to_lowercase().replace('/', "\\");
-    while s.len() > 3 && s.ends_with('\\') {
-        s.pop();
-    }
-    s
-}
-
-/// `inner` is `outer` or inside it.
-fn within(inner: &str, outer: &str) -> bool {
-    inner == outer
-        || (inner.len() > outer.len()
-            && inner.starts_with(outer)
-            && (outer.ends_with('\\') || inner.as_bytes()[outer.len()] == b'\\'))
-}
-
 /// The cloud folders to list, as (label, path), in the order of the sync roots.
 pub(crate) fn pick(roots: &[SyncRoot], pinned: &[Pinned]) -> Vec<(String, PathBuf)> {
     let pinned_keys: Vec<String> = pinned.iter().map(|p| key(&p.path)).collect();
@@ -52,7 +37,7 @@ pub(crate) fn pick(roots: &[SyncRoot], pinned: &[Pinned]) -> Vec<(String, PathBu
         .iter()
         .map(|r| {
             let k = key(&r.path);
-            pinned_keys.iter().position(|p| within(&k, p))
+            pinned_keys.iter().position(|p| key_within(&k, p))
         })
         .collect();
     let pinning: Vec<&str> = roots
@@ -159,6 +144,6 @@ mod tests {
         ];
         let pinned = [pin("Docs", r"C:\Docs")];
         assert_eq!(labels(&pick(&roots, &pinned)), ["Docs"]);
-        assert!(!within(r"c:\docs2", r"c:\docs"));
+        assert!(!key_within(r"c:\docs2", r"c:\docs"));
     }
 }

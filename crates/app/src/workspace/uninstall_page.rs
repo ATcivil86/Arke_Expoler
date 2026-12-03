@@ -119,18 +119,6 @@ impl SettingsPanel {
         }
     }
 
-    /// Opens the confirmation as the About page's button does (tests).
-    #[cfg(test)]
-    pub(crate) fn open_uninstall_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask_uninstall(window, cx);
-    }
-
-    /// Whether the confirmation is open, and with "Keep my settings" ticked (tests).
-    #[cfg(test)]
-    pub(crate) fn uninstall_ask_for_test(&self) -> Option<bool> {
-        self.uninstall.as_ref().map(|a| a.keep_settings)
-    }
-
     /// The confirmation over the settings page (or one cancelled, fading out), or `None` when
     /// closed.
     pub(super) fn render_uninstall_dialog(

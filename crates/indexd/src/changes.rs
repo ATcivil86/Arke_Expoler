@@ -82,14 +82,26 @@ pub(crate) struct Privacy {
 }
 
 impl Privacy {
+    /// Compared by [`arke_core::path::key`], not by `Path::strip_prefix`: that one is
+    /// case-sensitive and takes `C:/Users` and `\\?\C:\Users` for other folders, so a change
+    /// reported under another spelling of a profile would get through.
     pub(crate) fn allows(&self, path: &Path) -> bool {
+        use arke_core::path::{key, key_within};
+        use std::path::MAIN_SEPARATOR;
         let Some(profiles) = &self.profiles else {
             return true;
         };
-        let Ok(rest) = path.strip_prefix(profiles) else {
+        let (path, profiles_key) = (key(path), key(profiles));
+        if !key_within(&path, &profiles_key) {
+            return true;
+        }
+        let Some(rest) = path.strip_prefix(profiles_key.as_str()) else {
             return true;
         };
-        let mut parts = rest.components();
+        let mut parts = rest
+            .trim_start_matches(MAIN_SEPARATOR)
+            .split(MAIN_SEPARATOR)
+            .filter(|part| !part.is_empty());
         let Some(owner) = parts.next() else {
             return true;
         };
@@ -97,16 +109,11 @@ impl Privacy {
         if parts.next().is_none() {
             return true;
         }
-        let owner = owner.as_os_str().to_string_lossy().to_lowercase();
-        if owner == "public" {
+        if owner.eq_ignore_ascii_case("public") {
             return true;
         }
         self.mine.as_ref().is_some_and(|mine| {
-            mine.file_name()
-                .is_some_and(|m| m.to_string_lossy().to_lowercase() == owner)
-                && mine
-                    .parent()
-                    .is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(profiles.as_os_str()))
+            key_within(&path, &key(mine)) && mine.parent().is_some_and(|p| key(p) == profiles_key)
         })
     }
 }
@@ -314,5 +321,35 @@ mod tests {
             !nobody.allows(Path::new(r"C:\Users\Me\a.txt")),
             "unknown user sees no profiles"
         );
+    }
+
+    /// Another spelling of a profile (letter case, `/`, `\\?\`) is still that profile, and a
+    /// folder that only shares the start of its name is not.
+    #[cfg(windows)]
+    #[test]
+    fn hides_other_profiles_however_they_are_spelled() {
+        let p = Privacy {
+            profiles: Some(PathBuf::from(r"C:\Users")),
+            mine: Some(PathBuf::from(r"C:\Users\a")),
+        };
+        for (path, allowed) in [
+            (r"C:\Users\a\Desktop\x.txt", true),
+            (r"c:\USERS\A\x.txt", true),
+            ("C:/Users/a/x.txt", true),
+            (r"\\?\C:\Users\a\x.txt", true),
+            (r"C:\Users\Bob\diary.txt", false),
+            (r"c:\users\BOB\diary.txt", false),
+            ("C:/Users/Bob/diary.txt", false),
+            (r"\\?\C:\Users\Bob\diary.txt", false),
+            (r"\\?\c:\USERS\bob\diary.txt", false),
+            (r"C:\Users\ab\diary.txt", false),
+            ("C:/Users/ab/diary.txt", false),
+            (r"C:\Users\Bob\", true),
+            (r"C:\Users\PUBLIC\x.mp3", true),
+            (r"C:\Users2\Bob\x.txt", true),
+            (r"C:\Users", true),
+        ] {
+            assert_eq!(p.allows(Path::new(path)), allowed, "{path}");
+        }
     }
 }

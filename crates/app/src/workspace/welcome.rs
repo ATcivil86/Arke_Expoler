@@ -1512,11 +1512,3 @@ impl SettingsStore {
         self.loaded = true;
     }
 }
-
-#[cfg(test)]
-impl Workspace {
-    /// The guide's step (0 to 3) while it shows, `None` when closed.
-    pub(crate) fn guide_step_for_test(cx: &App) -> Option<usize> {
-        welcome_due(cx).then(|| cx.try_global::<Guide>().map_or(0, |g| g.step.index()))
-    }
-}

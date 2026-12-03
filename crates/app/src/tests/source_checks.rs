@@ -1368,3 +1368,361 @@ fn mutable_statics(source: &str) -> Vec<(usize, String)> {
     }
     found
 }
+
+/// Why a test hook stays: what a test needs that the window doesn't show.
+const DRAWN: &str =
+    "where or how something is drawn (bounds, scroll, color); the a11y tree has none";
+const MOTION: &str = "an animation or timer the user sees only as movement";
+const INSIDE: &str = "work the user doesn't see directly: a background step, a cache or a flag";
+const OUTSIDE: &str =
+    "stands in for something outside the window: a drag from Windows, a background job, the API";
+const SETS_UP: &str = "sets up the test's world (fake data, a host, a build), not a view's surface";
+const REACHES: &str = "hands the test a view or input to drive through its own surface";
+/// Reads or drives what the user sees: its tests should move to `tests/screen.rs`. This group may
+/// only shrink (see [`MOVE_LATER_AT_MOST`]).
+const MOVE_LATER: &str = "shown to the user; move its tests to tests/screen.rs";
+const MOVE_LATER_AT_MOST: usize = 62;
+
+/// Every `*_for_test` function outside test files, keyed `crate/path name`, with why the test
+/// can't use the window instead.
+const TEST_HOOKS: &[(&str, &str)] = &[
+    ("app/archive_password.rs appears_for_test", MOVE_LATER),
+    (
+        "app/explorer/columns.rs current_name_tips_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/explorer/confirm.rs confirm_pressed_for_test",
+        MOVE_LATER,
+    ),
+    ("app/explorer/details.rs header_columns_for_test", DRAWN),
+    ("app/explorer/details.rs header_for_test", MOVE_LATER),
+    ("app/explorer/details.rs link_target_for_test", MOVE_LATER),
+    ("app/explorer/details.rs row_width_for_test", DRAWN),
+    ("app/explorer/dnd.rs decide_for_test", OUTSIDE),
+    ("app/explorer/dnd.rs drop_for_test", OUTSIDE),
+    ("app/explorer/dnd.rs drop_hover_for_test", INSIDE),
+    ("app/explorer/dnd.rs on_row_mouse_down_for_test", OUTSIDE),
+    ("app/explorer/filters.rs panel_geometry_for_test", DRAWN),
+    ("app/explorer/marquee.rs header_offset_for_test", DRAWN),
+    ("app/explorer/marquee.rs list_bounds_for_test", DRAWN),
+    ("app/explorer/marquee.rs list_scroll_for_test", DRAWN),
+    ("app/explorer/marquee.rs list_scroll_max_for_test", DRAWN),
+    ("app/explorer/marquee.rs marquee_started_for_test", INSIDE),
+    ("app/explorer/marquee.rs set_list_scroll_for_test", DRAWN),
+    ("app/explorer/menu.rs cues_shown_for_test", MOVE_LATER),
+    ("app/explorer/menu.rs highlighted_for_test", MOVE_LATER),
+    ("app/explorer/menu.rs icon_row_for_test", MOVE_LATER),
+    ("app/explorer/menu.rs opened_at_for_test", SETS_UP),
+    ("app/explorer/menu.rs opens_left_for_test", DRAWN),
+    ("app/explorer/menu.rs panel_for_test", DRAWN),
+    ("app/explorer/menu.rs popup_for_test", REACHES),
+    ("app/explorer/menu.rs row_drawn_for_test", DRAWN),
+    ("app/explorer/menu.rs rows_for_test", DRAWN),
+    ("app/explorer/menu.rs rows_scroll_for_test", DRAWN),
+    ("app/explorer/menu.rs shell_items_for_test", MOVE_LATER),
+    ("app/explorer/menu.rs shell_submenu_for_test", MOVE_LATER),
+    ("app/explorer/menu.rs submenu_row_for_test", DRAWN),
+    (
+        "app/explorer/menu/archive.rs compress_done_for_test",
+        OUTSIDE,
+    ),
+    ("app/explorer/path_bar.rs crumb_labels_for_test", MOVE_LATER),
+    ("app/explorer/path_bar.rs filter_input_for_test", REACHES),
+    ("app/explorer/path_bar.rs path_bar_bounds_for_test", DRAWN),
+    ("app/explorer/path_bar.rs path_field_for_test", DRAWN),
+    ("app/explorer/path_bar.rs path_input_for_test", REACHES),
+    ("app/explorer/path_bar.rs path_popup_for_test", REACHES),
+    (
+        "app/explorer/path_bar.rs path_popup_rows_for_test",
+        MOVE_LATER,
+    ),
+    ("app/explorer/path_bar.rs path_popup_scroll_for_test", DRAWN),
+    ("app/explorer/preview.rs divider_drag_for_test", INSIDE),
+    ("app/explorer/preview.rs preview_landed_for_test", OUTSIDE),
+    (
+        "app/explorer/preview/load.rs preview_info_for_test",
+        MOVE_LATER,
+    ),
+    ("app/explorer/preview/load.rs show_loading_for_test", INSIDE),
+    (
+        "app/explorer/preview/pdf_pane.rs pane_pdf_pages_for_test",
+        DRAWN,
+    ),
+    ("app/explorer/preview/text.rs indexed_for_test", INSIDE),
+    ("app/explorer/preview/text.rs line_for_test", MOVE_LATER),
+    (
+        "app/explorer/preview/text.rs take_built_rows_for_test",
+        INSIDE,
+    ),
+    (
+        "app/explorer/preview/video.rs video_controls_shown_for_test",
+        MOTION,
+    ),
+    ("app/explorer/preview/video.rs video_frame_for_test", INSIDE),
+    (
+        "app/explorer/preview/video.rs video_position_for_test",
+        INSIDE,
+    ),
+    ("app/explorer/preview/video.rs video_shown_for_test", INSIDE),
+    (
+        "app/explorer/refresh_flash.rs refresh_flash_for_test",
+        MOTION,
+    ),
+    ("app/explorer/scope.rs filter_menu_keys_for_test", INSIDE),
+    ("app/explorer/scope.rs panel_dismissed_for_test", MOVE_LATER),
+    ("app/explorer/scope.rs panel_state_for_test", MOVE_LATER),
+    ("app/explorer/scope.rs search_in_for_test", MOVE_LATER),
+    ("app/explorer/scope.rs search_walk_for_test", OUTSIDE),
+    (
+        "app/explorer/search_tokens.rs filter_terms_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/explorer/sort_filter.rs filter_focused_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/explorer/status_chip.rs status_chip_text_for_test",
+        MOVE_LATER,
+    ),
+    ("app/explorer/toolbar.rs toolbar_at_for_test", MOVE_LATER),
+    ("app/explorer/top_bar.rs search_summary_for_test", DRAWN),
+    ("app/explorer/tree.rs drop_dir_for_test", INSIDE),
+    ("app/explorer/view.rs fit_for_test", DRAWN),
+    ("app/explorer/view.rs preview_room_for_test", DRAWN),
+    ("app/explorer/view.rs widths_for_test", DRAWN),
+    (
+        "app/explorer/view/context_bar.rs path_bar_share_for_test",
+        DRAWN,
+    ),
+    ("app/explorer/view/context_bar.rs row_debug_for_test", DRAWN),
+    (
+        "app/explorer/viewopts.rs slide_icon_size_for_test",
+        MOVE_LATER,
+    ),
+    ("app/home.rs card_drag_for_test", MOTION),
+    ("app/home.rs cursor_for_test", MOVE_LATER),
+    ("app/home.rs favorites_for_test", MOVE_LATER),
+    ("app/home.rs recent_for_test", MOVE_LATER),
+    ("app/home.rs recent_shown_for_test", MOVE_LATER),
+    ("app/net_dialog.rs remote_url_for_test", INSIDE),
+    ("app/properties.rs app_for_test", MOVE_LATER),
+    ("app/properties.rs blocked_for_test", MOVE_LATER),
+    ("app/properties.rs cancel_for_test", INSIDE),
+    ("app/properties.rs columns_for_test", DRAWN),
+    ("app/properties.rs drive_for_test", MOVE_LATER),
+    ("app/properties.rs errors_for_test", MOVE_LATER),
+    ("app/properties.rs hash_for_test", MOVE_LATER),
+    ("app/properties.rs height_for_test", DRAWN),
+    ("app/properties.rs is_counting_for_test", INSIDE),
+    ("app/properties.rs is_loaded_for_test", INSIDE),
+    ("app/properties.rs is_stopped_for_test", INSIDE),
+    ("app/properties.rs name_input_for_test", REACHES),
+    ("app/properties.rs path_for_test", MOVE_LATER),
+    ("app/properties.rs picture_for_test", MOVE_LATER),
+    ("app/properties.rs target_for_test", MOVE_LATER),
+    ("app/properties/facts.rs info_for_test", MOVE_LATER),
+    ("app/properties/facts.rs summary_for_test", MOVE_LATER),
+    ("app/properties/facts.rs usage_for_test", MOVE_LATER),
+    ("app/update.rs set_for_test", SETS_UP),
+    ("app/update_quiet.rs set_host_for_test", SETS_UP),
+    ("app/whats_new.rs set_localized_changelog_for_test", SETS_UP),
+    ("app/workspace.rs shared_preview_for_test", INSIDE),
+    (
+        "app/workspace/dialogs.rs archive_password_for_test",
+        REACHES,
+    ),
+    ("app/workspace/dialogs.rs net_dialog_for_test", REACHES),
+    ("app/workspace/home_page.rs home_card_drag_for_test", MOTION),
+    (
+        "app/workspace/home_page.rs home_cursor_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/workspace/home_page.rs home_favorites_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/workspace/home_page.rs home_recent_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/workspace/home_page.rs home_recent_shown_for_test",
+        MOVE_LATER,
+    ),
+    ("app/workspace/nav.rs menu_row_for_test", MOVE_LATER),
+    (
+        "app/workspace/nav.rs open_history_menu_for_test",
+        MOVE_LATER,
+    ),
+    ("app/workspace/nav.rs run_menu_row_for_test", MOVE_LATER),
+    ("app/workspace/pages.rs close_home_for_test", MOVE_LATER),
+    ("app/workspace/recycle_page.rs recycle_for_test", REACHES),
+    (
+        "app/workspace/report_page.rs set_report_text_for_test",
+        SETS_UP,
+    ),
+    ("app/workspace/requests.rs api_publish_for_test", OUTSIDE),
+    ("app/workspace/requests.rs api_state_for_test", OUTSIDE),
+    ("app/workspace/saved.rs move_tab_for_test", MOVE_LATER),
+    (
+        "app/workspace/settings_panel.rs accent_input_for_test",
+        REACHES,
+    ),
+    (
+        "app/workspace/settings_panel.rs dropdown_cursor_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/workspace/settings_panel.rs dropdown_drawn_for_test",
+        DRAWN,
+    ),
+    (
+        "app/workspace/settings_panel.rs dropdown_placed_for_test",
+        DRAWN,
+    ),
+    ("app/workspace/settings_panel.rs scroll_for_test", DRAWN),
+    (
+        "app/workspace/settings_panel.rs settings_panel_for_test",
+        REACHES,
+    ),
+    (
+        "app/workspace/settings_panel/search.rs search_target_for_test",
+        MOVE_LATER,
+    ),
+    ("app/workspace/sidebar.rs sidebar_open_for_test", MOVE_LATER),
+    ("app/workspace/sidebar/menu.rs drawn_for_test", MOVE_LATER),
+    (
+        "app/workspace/sidebar/menu.rs folder_menu_drawn_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/workspace/sidebar/menu.rs place_menu_labels_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/workspace/sidebar/menu.rs rename_place_from_menu_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/workspace/sidebar/menu.rs sidebar_menu_action_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/workspace/sidebar/menu.rs sidebar_open_in_new_tab_for_test",
+        MOVE_LATER,
+    ),
+    ("app/workspace/sidebar/tiles.rs tile_lift_for_test", MOTION),
+    (
+        "app/workspace/sidebar/tree.rs sidebar_here_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/workspace/sidebar/tree.rs toggle_expand_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/workspace/sidebar/tree.rs toggle_favorite_expand_for_test",
+        MOVE_LATER,
+    ),
+    ("app/workspace/sidebar_keys.rs region_for_test", MOVE_LATER),
+    ("app/workspace/sidebar_keys.rs stop_for_test", MOVE_LATER),
+    ("app/workspace/tabdrag.rs tab_lifted_for_test", MOTION),
+    ("app/workspace/tabdrag.rs tab_slide_from_for_test", MOTION),
+    ("app/workspace/tabghost.rs tab_ghost_shown_for_test", DRAWN),
+    ("app/workspace/tabs.rs tab_flash_for_test", MOTION),
+    ("app/workspace/tabstrip.rs strip_edges_for_test", DRAWN),
+    ("app/workspace/tabstrip.rs strip_max_offset_for_test", DRAWN),
+    ("app/workspace/tabstrip.rs strip_offset_for_test", DRAWN),
+    ("app/workspace/update_page.rs opened_urls_for_test", OUTSIDE),
+    ("app/workspace/welcome.rs set_first_run_for_test", SETS_UP),
+    (
+        "app/workspace/whats_new_page.rs first_notes_for_test",
+        MOVE_LATER,
+    ),
+    (
+        "app/workspace/whats_new_page.rs pretend_build_for_test",
+        SETS_UP,
+    ),
+    (
+        "app/workspace/whats_new_page.rs whats_new_for_test",
+        REACHES,
+    ),
+    ("ui/motion.rs force_for_test", SETS_UP),
+    ("ui/motion.rs set_playing_for_test", MOTION),
+    ("ui/splitter.rs hover_color_for_test", DRAWN),
+    ("ui/splitter.rs painted_for_test", DRAWN),
+    ("ui/text_input.rs bounds_for_test", DRAWN),
+    ("ui/text_input.rs placeholder_for_test", MOVE_LATER),
+];
+
+/// Tests check what the user is shown and does, through the window (`tests/screen.rs`, real
+/// input, real state), not through `*_for_test` hooks on a view. Every hook left outside test
+/// files is listed in [`TEST_HOOKS`] with why; a new one fails here until it is listed, and so
+/// does a listed one that is gone (take it off the list).
+#[test]
+fn test_hooks_are_listed() {
+    let mut problems = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (name, path) in workspace_sources() {
+        if name.ends_with("/tests.rs") || name.contains("/tests/") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        for (line, hook) in test_hooks(&source) {
+            let entry = format!("{name} {hook}");
+            if TEST_HOOKS.iter().any(|(listed, _)| *listed == entry) {
+                seen.insert(entry);
+            } else {
+                problems.push(format!(
+                    "{name}:{line} fn {hook} is a test hook. Check what the user sees instead: \
+                     read the window with tests/screen.rs, press its controls, send keys, or read \
+                     the real state the action changed. If a test can't see it there, list \
+                     \"{entry}\" in TEST_HOOKS with the reason"
+                ));
+            }
+        }
+    }
+    for (entry, _) in TEST_HOOKS {
+        if !seen.contains(*entry) {
+            problems.push(format!(
+                "{entry}: listed in TEST_HOOKS, but there is no such function: take it off the list"
+            ));
+        }
+    }
+    let move_later = TEST_HOOKS
+        .iter()
+        .filter(|(_, why)| *why == MOVE_LATER)
+        .count();
+    if move_later > MOVE_LATER_AT_MOST {
+        problems.push(format!(
+            "{move_later} hooks are listed as MOVE_LATER, more than {MOVE_LATER_AT_MOST}: test \
+             the new one through the window instead"
+        ));
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+/// (line, name) of each `fn *_for_test` in `source`.
+fn test_hooks(source: &str) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    for (no, line) in source.lines().enumerate() {
+        let mut rest = line;
+        while let Some(at) = rest.find("fn ") {
+            let before = rest[..at].chars().next_back();
+            rest = &rest[at + 3..];
+            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if name.ends_with("_for_test") {
+                found.push((no + 1, name));
+            }
+        }
+    }
+    found
+}

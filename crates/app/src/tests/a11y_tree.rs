@@ -403,7 +403,7 @@ fn a_screen_reader_can_press_and_open(cx: &mut TestAppContext) {
         gpui::AccessibleAction::Click,
     );
     assert_eq!(
-        ws.update(cx, |ws, cx| ws.all_paths_for_test(cx))[0].len(),
+        ws.update(cx, |ws, cx| all_pane_paths(ws, cx))[0].len(),
         2,
         "split by Click"
     );
@@ -422,15 +422,16 @@ fn a_screen_reader_can_press_and_open(cx: &mut TestAppContext) {
 /// header buttons (there even while nothing has finished) and a running job's Cancel.
 #[gpui::test]
 fn the_ops_list_is_named(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     let _running = cx.update(|_, cx| {
         crate::op_center::OpCenter::begin(cx, "op.copy", Some(("a.txt".to_owned(), 4))).1
     });
-    let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    view.update(cx, |v, cx| {
-        v.ops_list.open_for_test();
-        cx.notify();
-    });
+    // Its button pressed where it is drawn.
+    tree(cx);
+    let button = cx
+        .debug_bounds("op-center")
+        .expect("the operation center's button");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
     let t = tree(cx);
     assert_eq!(unnamed(&t), Vec::<String>::new(), "operation center open");
     assert_eq!(role(named(&t, &t!("ops.center_title"))), "List");
@@ -1182,15 +1183,13 @@ fn the_settings_search_is_named(cx: &mut TestAppContext) {
 /// keyboard's ring is what a screen reader reads as focused as the arrow keys move it.
 #[gpui::test]
 fn home_cards_are_named_and_read_as_the_keyboard_moves(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(|st| st.favorites = Some(vec![PathBuf::from(r"C:\w")]), cx);
         });
     });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     let home = tree(cx);
     assert_eq!(unnamed(&home), Vec::<String>::new(), "Home");
     let link = |t: &Value, name: &str| nodes(t).any(|n| role(n) == "Button" && label(n) == name);
@@ -1221,9 +1220,7 @@ fn tab_from_the_first_home_card_walks_on(cx: &mut TestAppContext) {
             s.update(|st| st.favorites = Some(vec![PathBuf::from(r"C:\w")]), cx);
         });
     });
-    ws.update_in(cx, |ws, window, cx| {
-        ws.open_home_for_test(false, window, cx);
-    });
+    open_home(cx, false);
     let start = focused(&tree(cx));
     assert_eq!(start.0, "Button", "{start:?}");
     let mut went = vec![start.clone()];
@@ -1397,7 +1394,7 @@ fn the_setup_guide_takes_the_focus_and_gives_it_back(cx: &mut TestAppContext) {
     );
     press(cx, "enter");
     assert_eq!(
-        cx.update(|_, cx| Workspace::guide_step_for_test(cx)),
+        super::tests_onboarding::step(cx),
         Some(0),
         "the guide opens"
     );
@@ -1429,11 +1426,7 @@ fn the_setup_guide_takes_the_focus_and_gives_it_back(cx: &mut TestAppContext) {
         "Tab moves between its controls: {went:?}"
     );
     cx.simulate_keystrokes("escape");
-    assert_eq!(
-        cx.update(|_, cx| Workspace::guide_step_for_test(cx)),
-        None,
-        "Esc closes it"
-    );
+    assert_eq!(super::tests_onboarding::step(cx), None, "Esc closes it");
     assert_eq!(
         focus_desc(&tree(cx)).as_deref(),
         Some(opener.as_str()),

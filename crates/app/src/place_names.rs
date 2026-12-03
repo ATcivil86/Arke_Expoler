@@ -21,15 +21,30 @@ const NAME_MAX: usize = 64;
 /// Custom names by [`key`].
 pub(crate) type Names = BTreeMap<String, String>;
 
-/// Settings key of a place: drive roots and shares compare ignoring case and trailing
-/// separators, remote URLs in their canonical form.
+/// The key custom names are saved under, in both `Settings::place_names` and
+/// `Settings::favorite_names`; every lookup and write into those maps goes through it.
+///
+/// [`arke_core::path::key`], except that a drive root drops its separator: `z:`, not `z:\`. That
+/// is the form versions before settings version 2 write and look up, so a renamed drive keeps its
+/// name when Arke is downgraded (from a nightly or RC back to stable). Within these maps `z:`
+/// always means the root: a place is never "the current folder on a drive". Older keys in other
+/// spellings (`\\?\`, mixed case) are brought to this form by `Settings::migrate_to_2`.
 pub(crate) fn key(path: &Path) -> String {
-    if arke_core::remote::is_remote(path) {
-        return arke_core::remote::canonical(path.to_path_buf())
-            .to_string_lossy()
-            .into_owned();
+    let mut key = arke_core::path::key(path);
+    if is_drive_root_key(&key) {
+        key.pop();
     }
-    arke_core::path::compare_key(path)
+    key
+}
+
+/// Whether `key` (from [`arke_core::path::key`]) is a drive root, `z:\`. Windows only.
+fn is_drive_root_key(key: &str) -> bool {
+    let bytes = key.as_bytes();
+    cfg!(windows)
+        && bytes.len() == 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && bytes[2] == b'\\'
 }
 
 /// The letter of a drive root (`Z:\`), `None` for anything else.
@@ -196,8 +211,13 @@ mod tests {
 
     #[test]
     fn keys_ignore_case_and_trailing_separators() {
+        // A drive root is saved as older versions read it.
         assert_eq!(key(Path::new(r"Z:\")), "z:");
+        assert_eq!(key(Path::new("Z:/")), "z:");
+        assert_eq!(key(Path::new(r"\\?\Z:\")), "z:");
         assert_eq!(key(Path::new(r"\\NAS\Docs\")), r"\\nas\docs");
+        assert_eq!(key(Path::new(r"\\?\UNC\nas\Docs")), r"\\nas\docs");
+        assert_eq!(key(Path::new(r"Z:\Media\")), r"z:\media");
         assert_eq!(key(Path::new(r"\\nas\docs")), key(Path::new(r"\\NAS\DOCS")));
     }
 

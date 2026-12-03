@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use crate::path::is_same_or_inside;
+use crate::path::is_within;
 
 /// The kind of failure, from the user's point of view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -149,11 +149,11 @@ pub fn from_io(e: &std::io::Error) -> FailReason {
 pub fn retry_targets(selected: &[PathBuf], failed: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = selected
         .iter()
-        .filter(|s| failed.iter().any(|f| is_same_or_inside(f, s)))
+        .filter(|s| failed.iter().any(|f| is_within(f, s)))
         .cloned()
         .collect();
     for f in failed {
-        if !selected.iter().any(|s| is_same_or_inside(f, s)) && !out.contains(f) {
+        if !selected.iter().any(|s| is_within(f, s)) && !out.contains(f) {
             out.push(f.clone());
         }
     }

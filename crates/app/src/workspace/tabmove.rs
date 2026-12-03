@@ -462,15 +462,6 @@ impl Workspace {
 }
 
 #[cfg(test)]
-impl Workspace {
-    /// Where tab `ix` was drawn in the last frame.
-    pub(crate) fn tab_slot_for_test(&self, ix: usize) -> Option<Bounds<Pixels>> {
-        let id = self.tabs.get(ix)?.id;
-        self.tab_layout.borrow().slots.get(&id).copied()
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::{insert_index, torn_window_origin};
     use gpui::{Bounds, point, px, size};

@@ -220,9 +220,7 @@ fn is_lnk(path: &Path) -> bool {
 /// spelled (case, `/`, `\\?\`). An empty target (a shortcut to something that isn't a file) never
 /// is.
 pub fn starts_exe(target: &Path, exe: &Path) -> bool {
-    use arke_core::path::{compare_key, unverbatim};
-    !target.as_os_str().is_empty()
-        && compare_key(&unverbatim(target)) == compare_key(&unverbatim(exe))
+    !target.as_os_str().is_empty() && arke_core::path::same(target, exe)
 }
 
 /// What [`update_shortcuts`] did.
