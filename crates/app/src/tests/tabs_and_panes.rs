@@ -166,11 +166,17 @@ fn split_panes_copy_to_the_other_side_and_switch_with_tab(cx: &mut TestAppContex
         other => panic!("expected a copy, got {other:?}"),
     }
 
-    // Unsplit: the other side becomes its own tab instead of being lost.
+    // Unsplit: the other side closes, as a closed tab would (#796) ...
     left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(ws.pane_views().len(), 1);
+        assert_eq!(tab_paths(ws, cx), [Some(PathBuf::from(r"C:\t\one"))]);
+    });
+    // ... and Ctrl+Shift+T brings it back as a tab of its own, after the one it was in.
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
         assert_eq!(
             tab_paths(ws, cx),
             [

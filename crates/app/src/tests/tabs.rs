@@ -910,8 +910,9 @@ fn item_menu_copies_to_the_other_pane_only_when_split(cx: &mut TestAppContext) {
     );
 }
 
-/// Closing a split from the right side keeps the two folders in their on-screen order: the left
-/// one becomes the tab before.
+/// Unsplitting from the right side keeps the right side and closes the left one; splitting and
+/// unsplitting again and again leaves one tab (#796). Ctrl+Shift+T brings the closed side back
+/// as the tab before, in its on-screen order.
 #[gpui::test]
 fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -925,8 +926,33 @@ fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext)
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(ws.pane_views().len(), 1);
-        assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\l")), Some(p(r"C:\r"))]);
-        assert_eq!(ws.active, 1, "the side that was clicked stays in front");
+        assert_eq!(
+            tab_paths(ws, cx),
+            [Some(p(r"C:\r"))],
+            "the clicked side stays"
+        );
+    });
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            tab_paths(ws, cx),
+            [Some(p(r"C:\l")), Some(p(r"C:\r"))],
+            "the left side comes back before"
+        );
+    });
+    // Split and unsplit over and over, from either side: the tabs stay as they are.
+    for _ in 0..3 {
+        let view = ws.update(cx, |ws, _| ws.active_view().clone());
+        view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+        cx.run_until_parked();
+        let view = ws.update(cx, |ws, _| ws.active_view().clone());
+        view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+        cx.run_until_parked();
+    }
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.pane_views().len(), 1);
+        assert_eq!(tab_paths(ws, cx).len(), 2, "no tabs pile up");
     });
 }
 

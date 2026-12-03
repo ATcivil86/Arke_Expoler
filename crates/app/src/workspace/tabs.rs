@@ -546,6 +546,22 @@ impl Workspace {
             return;
         }
         let side = tab.active_pane.min(1);
+        self.close_pane(tab_ix, side, window, cx);
+    }
+
+    /// Closes side `side` of split tab `tab_ix`, remembered for Ctrl+Shift+T, which brings it
+    /// back as a tab of its own. The other side is left as the tab's only pane.
+    pub(super) fn close_pane(
+        &mut self,
+        tab_ix: usize,
+        side: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.get(tab_ix).filter(|t| t.is_split()) else {
+            return;
+        };
+        let side = side.min(1);
         if let Some(path) = tab.panes[side]
             .view
             .read(cx)
