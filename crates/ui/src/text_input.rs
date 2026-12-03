@@ -1253,6 +1253,36 @@ fn glyph_edges(line: &ShapedLine) -> impl Iterator<Item = (Pixels, usize)> + Clo
         .map(|glyph| (glyph.position.x, glyph.index))
 }
 
+/// The text runs of a line drawn with `run`: an IME composition in `marked` is underlined.
+fn text_runs(run: TextRun, marked: Option<&Range<usize>>) -> Vec<TextRun> {
+    let Some(marked) = marked else {
+        return vec![run];
+    };
+    let len = run.len;
+    [
+        TextRun {
+            len: marked.start,
+            ..run.clone()
+        },
+        TextRun {
+            len: marked.end - marked.start,
+            underline: Some(UnderlineStyle {
+                color: Some(run.color),
+                thickness: px(1.0),
+                wavy: false,
+            }),
+            ..run.clone()
+        },
+        TextRun {
+            len: len - marked.end,
+            ..run
+        },
+    ]
+    .into_iter()
+    .filter(|run| run.len > 0)
+    .collect()
+}
+
 struct TextElement {
     input: Entity<TextInput>,
 }
@@ -1332,32 +1362,7 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = marked_range.as_ref() {
-            vec![
-                TextRun {
-                    len: marked_range.start,
-                    ..run.clone()
-                },
-                TextRun {
-                    len: marked_range.end - marked_range.start,
-                    underline: Some(UnderlineStyle {
-                        color: Some(run.color),
-                        thickness: px(1.0),
-                        wavy: false,
-                    }),
-                    ..run.clone()
-                },
-                TextRun {
-                    len: display_text.len() - marked_range.end,
-                    ..run
-                },
-            ]
-            .into_iter()
-            .filter(|run| run.len > 0)
-            .collect()
-        } else {
-            vec![run]
-        };
+        let runs = text_runs(run, marked_range.as_ref());
 
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line = window
@@ -1394,7 +1399,11 @@ impl Element for TextElement {
                 )
             };
             let (first, rest) = selection_spans(glyph_edges(&line), line.width(), &selected_range);
-            (first.map(&quad), rest.into_iter().map(&quad).collect(), None)
+            (
+                first.map(&quad),
+                rest.into_iter().map(&quad).collect(),
+                None,
+            )
         };
         PrepaintState {
             line: Some(line),

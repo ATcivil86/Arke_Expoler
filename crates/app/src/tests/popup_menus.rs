@@ -1517,7 +1517,10 @@ fn six_rows(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestContex
         left,
         end: left + width,
     };
-    assert!(rows.end - rows.left > px(300.), "rows too narrow: {width:?}");
+    assert!(
+        rows.end - rows.left > px(300.),
+        "rows too narrow: {width:?}"
+    );
     (view, cx, rows)
 }
 
@@ -1536,9 +1539,8 @@ fn selected(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Vec<String> 
 /// The names of the rows, in the order they are shown.
 fn shown(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Vec<String> {
     view.update(cx, |v, _| {
-        v.view().map_or_default(|view| {
-            view.iter().map(|e| e.name.to_string()).collect()
-        })
+        v.view()
+            .map_or_default(|view| view.iter().map(|e| e.name.to_string()).collect())
     })
 }
 
@@ -1561,11 +1563,11 @@ fn assert_menu_at(
     );
     let placed = level_popup(view, cx, 0).map(|(_, placed)| placed);
     let placed = placed.unwrap_or_else(|| panic!("{what}: no menu window"));
-    let pointer = cx.update(|window, _| crate::popup::to_screen(window, at));
-    assert_eq!(
-        (placed.left, placed.top),
-        pointer,
-        "{what}: opens at the pointer"
+    let (x, y) = cx.update(|window, _| crate::popup::to_screen(window, at));
+    // A menu that doesn't fit beside the pointer opens on its other side: a corner is at it.
+    assert!(
+        (placed.left == x || placed.right == x) && (placed.top == y || placed.bottom == y),
+        "{what}: opens at the pointer ({x}, {y}): {placed:?}"
     );
 }
 
@@ -1616,14 +1618,24 @@ fn press_on_shadow(
                 .and_then(|m| m.panel_for_test(0).0)
         })
         .expect("the menu is drawn");
-    assert!(down < panel.size.height, "{down:?} is beside the panel");
-    let in_popup = point(panel.left() - px(10.), panel.top() + down);
-    // Under it in the main window (the test monitor is at 100%).
-    let zero = point(px(0.), px(0.));
-    let origin = cx.update(|window, _| crate::popup::to_screen(window, zero));
-    let below = point(
-        px((placed.left - 10 - origin.0) as f32),
-        px((placed.top - origin.1) as f32) + down,
+    // `down` below the menu's corner and a little left of it in the main window, then the same
+    // point in the popup (the test monitor is at 100%, the test window isn't).
+    let (below, (x, y)) = cx.update(|window, _| {
+        let origin = window.bounds().origin;
+        let scale = window.scale_factor();
+        let below = point(
+            px(placed.left as f32 / scale) - origin.x - px(5.),
+            px(placed.top as f32 / scale) - origin.y + down,
+        );
+        (below, crate::popup::to_screen(window, below))
+    });
+    let in_popup = point(
+        panel.left() + px((x - placed.left) as f32),
+        panel.top() + px((y - placed.top) as f32),
+    );
+    assert!(
+        in_popup.x > px(0.) && in_popup.y < panel.bottom(),
+        "{down:?} is beside the panel: {in_popup:?}"
     );
     let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
     popup_cx.simulate_mouse_down(in_popup, button, Modifiers::none());

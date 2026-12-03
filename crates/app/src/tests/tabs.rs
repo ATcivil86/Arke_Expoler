@@ -3933,13 +3933,25 @@ fn ctrl_middle_click_opens_pages_in_front_tabs(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     ctrl_middle(cx, "open-home");
-    assert_eq!(active(&ws, cx), 1, "Ctrl+middle click on Home switches to its tab");
+    assert_eq!(
+        active(&ws, cx),
+        1,
+        "Ctrl+middle click on Home switches to its tab"
+    );
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
     ctrl_middle(cx, "open-recycle");
-    assert_eq!(active(&ws, cx), 2, "Ctrl+middle click on the Recycle Bin switches to it");
+    assert_eq!(
+        active(&ws, cx),
+        2,
+        "Ctrl+middle click on the Recycle Bin switches to it"
+    );
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
     ctrl_middle(cx, "open-settings");
-    assert_eq!(active(&ws, cx), 3, "Ctrl+middle click on Settings switches to it");
+    assert_eq!(
+        active(&ws, cx),
+        3,
+        "Ctrl+middle click on Settings switches to it"
+    );
     // Settings is open and shown: Ctrl+click on its button doesn't close it.
     click_drawn_with(cx, "open-settings", Modifiers::control());
     assert_eq!(
