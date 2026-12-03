@@ -45,12 +45,30 @@ fn key(cx: &mut VisualTestContext, keys: &str) {
     refresh(cx);
 }
 
-fn stop(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
-    cx.update(|window, cx| ws.read(cx).stop_for_test(window, cx))
+fn stop(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    super::sidebar_keys::keyboard_stop(cx)
 }
 
-fn cursor(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
-    ws.update(cx, |ws, cx| ws.home_cursor_for_test(cx))
+/// The card or recent file a screen reader reports as focused while Home has the keyboard: its
+/// name, without the details after it (a drive's space, a file's folder).
+fn cursor(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    let screen = screen::Screen::read(cx);
+    if !screen.focus_holder()?.made_as("home-scroll") {
+        return None;
+    }
+    let label = screen.focused()?.label();
+    Some(label.split(", ").next().unwrap_or(label).to_owned())
+}
+
+/// The recent files Home lists, by name.
+fn recent_rows(cx: &mut VisualTestContext) -> Vec<String> {
+    let screen = screen::Screen::read(cx);
+    screen
+        .in_order()
+        .into_iter()
+        .filter(|n| n.role() == "Button" && n.element().contains("\"home-recent\""))
+        .map(|n| n.label().split(", ").next().unwrap_or_default().to_owned())
+        .collect()
 }
 
 fn bounds(cx: &mut VisualTestContext, selector: &str) -> gpui::Bounds<gpui::Pixels> {
@@ -105,21 +123,20 @@ fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, Arc<FakeShell>, &mut V
             );
         });
     });
+    screen::connect(cx);
     open_home(cx, false);
-    settle(cx, "the recent files", |cx| {
-        ws.update(cx, |ws, cx| ws.home_recent_for_test(cx))
-            .is_some_and(|r| r.len() == 2)
-    });
+    settle(cx, "the recent files", |cx| recent_rows(cx).len() == 2);
     (ws, shell, cx)
 }
 
-const MUSIC: &str = r"home-quick-C:\music";
-const WORK: &str = r"home-quick-C:\work";
-const GAMES: &str = r"home-quick-D:\games";
-const DRIVE_C: &str = "home-drive-0";
-const DRIVE_D: &str = "home-drive-1";
-const RECENT_A: &str = r"C:\work\a.txt";
-const RECENT_B: &str = r"C:\work\b.txt";
+// The cards and recent files as a screen reader names them.
+const MUSIC: &str = "music";
+const WORK: &str = "work";
+const GAMES: &str = "games";
+const DRIVE_C: &str = "Local Disk (C:)";
+const DRIVE_D: &str = "Local Disk (D:)";
+const RECENT_A: &str = "a.txt";
+const RECENT_B: &str = "b.txt";
 
 /// Tab brings the keyboard to Home with a ring on the first card; the arrows walk the grid of
 /// cards (Left and Right inside a section, Up and Down to the nearest card above or below, into
@@ -208,7 +225,10 @@ fn enter_opens_the_home_card(cx: &mut TestAppContext) {
     assert_eq!(cursor(&ws, cx).as_deref(), Some(RECENT_B));
     key(cx, "enter");
     settle(cx, "the file opens", |_| {
-        shell.opened.lock().contains(&PathBuf::from(RECENT_B))
+        shell
+            .opened
+            .lock()
+            .contains(&PathBuf::from(r"C:\work\b.txt"))
     });
     assert!(cursor(&ws, cx).is_some(), "Home stays");
 

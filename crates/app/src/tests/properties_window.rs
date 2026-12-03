@@ -1,8 +1,10 @@
 //! GPUI tests for the Properties window (`properties.rs`): what it shows for one item, several
 //! items, folders and drives, and that every change applies at once and reports failures.
 
+use arke_core::format::format_size;
 use gpui::Modifiers;
 
+use super::screen::Screen;
 use super::*;
 use crate::properties::{Properties, Tri};
 use crate::shell::{ATTR_HIDDEN, ATTR_READONLY};
@@ -77,27 +79,61 @@ pub(super) fn click(cx: &mut VisualTestContext, id: &'static str) {
     cx.run_until_parked();
 }
 
-pub(super) fn info(
-    cx: &mut VisualTestContext,
-    view: &Entity<Properties>,
-    id: &str,
-) -> Option<String> {
-    view.update(cx, |v, _| {
-        v.info_for_test()
-            .into_iter()
-            .find(|(i, _, _)| *i == id)
-            .map(|(_, _, value)| value)
-    })
+/// The window as a screen reader reads it.
+pub(super) fn read(cx: &mut VisualTestContext) -> Screen {
+    screen::connect(cx);
+    Screen::read(cx)
 }
 
-pub(super) fn errors(cx: &mut VisualTestContext, view: &Entity<Properties>) -> Vec<String> {
-    view.update(cx, |v, _| {
-        v.errors_for_test()
-            .into_iter()
-            .flatten()
-            .map(str::to_owned)
-            .collect()
-    })
+/// What the row labelled `label` says, as a screen reader reads it ("Size, 4.9 KB" is "4.9 KB"):
+/// its text, else the link or button it holds (Location, Target, Unblock).
+pub(super) fn info(cx: &mut VisualTestContext, label: &str) -> Option<String> {
+    let screen = read(cx);
+    let prefix = format!("{label}, ");
+    let value = |role: &str| {
+        screen
+            .with_role(role)
+            .find_map(|n| n.label().strip_prefix(prefix.as_str()).map(str::to_owned))
+    };
+    value("Label").or_else(|| value("Button"))
+}
+
+/// The errors the window reads out: each one is an alert.
+pub(super) fn errors(cx: &mut VisualTestContext) -> Vec<String> {
+    read(cx)
+        .with_role("Alert")
+        .map(|n| n.label().to_owned())
+        .collect()
+}
+
+/// The texts a screen reader reads in the window (a row's is "Size, 4.9 KB"; the lines under the
+/// name are read as they are).
+pub(super) fn texts(cx: &mut VisualTestContext) -> Vec<String> {
+    read(cx).labels("Label")
+}
+
+/// The window's title, as a screen reader names the window.
+fn title(cx: &mut VisualTestContext) -> String {
+    read(cx)
+        .with_role("Window")
+        .next()
+        .map_or_default(|n| n.label().to_owned())
+}
+
+/// The size counted so far, once there is one ("Calculating…" before).
+fn counted(cx: &mut VisualTestContext) -> Option<String> {
+    info(cx, "Size").filter(|size| *size != t!("props.calculating"))
+}
+
+/// What a Properties window opened from the main window shows the item as, read by a screen
+/// reader: the window's title and the folder the item is in.
+fn shown_item(window: gpui::WindowHandle<Properties>, cx: &VisualTestContext) -> (String, String) {
+    let mut cx = VisualTestContext::from_window(window.into(), &cx.cx);
+    let cx = &mut cx;
+    wait_screen(cx, "the Properties window to load", |cx| {
+        info(cx, "Location").is_some()
+    });
+    (title(cx), info(cx, "Location").unwrap_or_default())
 }
 
 pub(super) fn file_fs() -> Arc<FakeFs> {
@@ -131,30 +167,24 @@ fn a_file_shows_its_details(cx: &mut TestAppContext) {
     ready(cx, &view);
 
     assert_eq!(
-        info(cx, &view, "props-location").as_deref(),
+        info(cx, "Location").as_deref(),
         Some(r"C:\p"),
         "the folder it is in"
     );
+    assert_eq!(info(cx, "Size").as_deref(), Some("4.9 KB (5,000 bytes)"));
     assert_eq!(
-        info(cx, &view, "props-size").as_deref(),
-        Some("4.9 KB (5,000 bytes)")
-    );
-    assert_eq!(
-        info(cx, &view, "props-ondisk").as_deref(),
+        info(cx, "Size on disk").as_deref(),
         Some("8.0 KB (8,192 bytes)"),
         "Windows' own number for the space it takes"
     );
-    for id in ["props-created", "props-modified", "props-accessed"] {
+    for label in ["Date created", "Date modified", "Date accessed"] {
         assert_eq!(
-            info(cx, &view, id).as_deref(),
+            info(cx, label).as_deref(),
             Some("2026-01-01 00:00"),
-            "{id}"
+            "{label}"
         );
     }
-    assert_eq!(
-        view.update(cx, |v, _| v.app_for_test()).as_deref(),
-        Some("Notepad")
-    );
+    assert_eq!(info(cx, "Opens with").as_deref(), Some("Notepad"));
     let name = view.update(cx, |v, cx| {
         v.name_input_for_test().read(cx).text().to_owned()
     });
@@ -205,11 +235,8 @@ fn several_items_share_attributes(cx: &mut TestAppContext) {
     ready(cx, &view);
     wait_for(cx, &view, "the total", |v| !v.is_counting_for_test());
 
-    assert_eq!(
-        info(cx, &view, "props-size").as_deref(),
-        Some("5.2 KB (5,300 bytes)")
-    );
-    assert_eq!(info(cx, &view, "props-location").as_deref(), Some(r"C:\p"));
+    assert_eq!(info(cx, "Size").as_deref(), Some("5.2 KB (5,300 bytes)"));
+    assert_eq!(info(cx, "Location").as_deref(), Some(r"C:\p"));
     assert!(
         cx.debug_bounds("props-name").is_none(),
         "several items have no name to edit"
@@ -254,7 +281,7 @@ fn several_items_share_attributes(cx: &mut TestAppContext) {
         shell.attribute_calls.lock().last().map(|c| (c.1, c.2)),
         Some((ATTR_READONLY, 0))
     );
-    assert!(errors(cx, &view).is_empty());
+    assert!(errors(cx).is_empty());
 }
 
 /// A refused change puts the check box back and says why under it.
@@ -267,9 +294,9 @@ fn a_refused_attribute_shows_the_error(cx: &mut TestAppContext) {
     ready(cx, &view);
 
     click(cx, "props-readonly");
-    wait_for(cx, &view, "the error", |v| v.errors_for_test()[1].is_some());
+    wait_screen(cx, "the error", |cx| !errors(cx).is_empty());
     assert_eq!(view.update(cx, |v, _| v.attribute(ATTR_READONLY)), Tri::Off);
-    let shown = errors(cx, &view);
+    let shown = errors(cx);
     assert_eq!(shown.len(), 1);
     assert!(shown[0].contains("access denied"), "{shown:?}");
     assert!(
@@ -297,19 +324,13 @@ fn a_folder_is_counted_in_the_background(cx: &mut TestAppContext) {
     ready(cx, &view);
     wait_for(cx, &view, "the count", |v| !v.is_counting_for_test());
 
-    assert_eq!(
-        info(cx, &view, "props-size").as_deref(),
-        Some("13 KB (13,107 bytes)")
-    );
+    assert_eq!(info(cx, "Size").as_deref(), Some("13 KB (13,107 bytes)"));
     // 4097 -> 8192, a cloud file that is not here -> 0, 10 -> 4096 (4 KB clusters)
     assert_eq!(
-        info(cx, &view, "props-ondisk").as_deref(),
+        info(cx, "Size on disk").as_deref(),
         Some("12 KB (12,288 bytes)")
     );
-    assert_eq!(
-        info(cx, &view, "props-contains").as_deref(),
-        Some("3 files, 1 folder")
-    );
+    assert_eq!(info(cx, "Contains").as_deref(), Some("3 files, 1 folder"));
     assert!(
         cx.debug_bounds("props-stop").is_none(),
         "nothing left to stop"
@@ -326,29 +347,23 @@ fn counting_can_be_stopped(cx: &mut TestAppContext) {
     fs.hang(r"C:\big\slow");
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\big", true)]);
-    wait_for(cx, &view, "the first count", |v| {
-        v.usage_for_test().is_some()
-    });
+    wait_screen(cx, "the first count", |cx| counted(cx).is_some());
 
     assert!(view.update(cx, |v, _| v.is_counting_for_test()));
     assert_eq!(
-        view.update(cx, |v, _| v.usage_for_test().map(|u| u.bytes)),
-        Some(1000),
+        counted(cx).as_deref(),
+        Some("1000 bytes …"),
         "what is counted so far shows while the rest is walked"
     );
-    let size = info(cx, &view, "props-size").unwrap();
-    assert!(size.ends_with('…'), "{size}");
     click(cx, "props-stop");
     assert!(view.update(cx, |v, _| v.is_stopped_for_test()));
+    let stopped = counted(cx).unwrap();
+    assert!(stopped.starts_with("1000 bytes"), "{stopped}");
 
     fs.release(Path::new(r"C:\big\slow"));
     std::thread::sleep(Duration::from_millis(100));
     cx.run_until_parked();
-    assert_eq!(
-        view.update(cx, |v, _| v.usage_for_test().map(|u| u.bytes)),
-        Some(1000),
-        "the walk ended"
-    );
+    assert_eq!(counted(cx), Some(stopped), "the walk ended");
     assert!(view.update(cx, |v, _| v.is_stopped_for_test()));
     assert!(cx.debug_bounds("props-stop").is_none());
 }
@@ -403,12 +418,12 @@ fn a_cloud_placeholder_is_never_opened(cx: &mut TestAppContext) {
         "an .exe placeholder gets no icon read from it"
     );
     assert_eq!(
-        info(cx, &view, "props-ondisk").as_deref(),
+        info(cx, "Size on disk").as_deref(),
         Some("0 bytes"),
         "even if the shell offered a number"
     );
     assert_eq!(
-        info(cx, &view, "props-size").as_deref(),
+        info(cx, "Size").as_deref(),
         Some("6.7 MB (7,000,000 bytes)")
     );
 }
@@ -429,18 +444,20 @@ fn the_name_is_edited_in_place(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(shell.ops().is_empty(), "a name with a slash is not used");
-    assert_eq!(errors(cx, &view).len(), 1);
+    assert_eq!(errors(cx).len(), 1);
     assert!(cx.debug_bounds("props-name-error").is_some());
 
     // Esc puts the old name back and the message goes.
     cx.simulate_keystrokes("escape");
     assert_eq!(input.read_with(cx, |i, _| i.text().to_owned()), "a.txt");
-    assert!(errors(cx, &view).is_empty());
+    assert!(errors(cx).is_empty());
+    assert_eq!(title(cx), "a.txt - Properties");
 
     input.update(cx, |i, cx| i.set_text("renamed.txt", cx));
     cx.simulate_keystrokes("enter");
-    wait_for(cx, &view, "the new name", |v| {
-        v.path_for_test() == Some(PathBuf::from(r"C:\p\renamed.txt"))
+    // The window now stands for the renamed file: it is named after it.
+    wait_screen(cx, "the new name", |cx| {
+        title(cx) == "renamed.txt - Properties"
     });
     assert_eq!(
         shell.ops(),
@@ -449,7 +466,7 @@ fn the_name_is_edited_in_place(cx: &mut TestAppContext) {
             new_name: "renamed.txt".into()
         }]
     );
-    assert!(errors(cx, &view).is_empty());
+    assert!(errors(cx).is_empty());
 }
 
 /// The same name is no change: nothing runs.
@@ -499,13 +516,10 @@ fn the_program_can_be_changed(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
     ready(cx, &view);
-    assert_eq!(
-        view.update(cx, |v, _| v.app_for_test()).as_deref(),
-        Some("Notepad")
-    );
+    assert_eq!(info(cx, "Opens with").as_deref(), Some("Notepad"));
     click(cx, "props-change-app");
-    wait_for(cx, &view, "the new program", |v| {
-        v.app_for_test().as_deref() == Some("Paint")
+    wait_screen(cx, "the new program", |cx| {
+        info(cx, "Opens with").as_deref() == Some("Paint")
     });
     assert_eq!(*shell.chose_app.lock(), vec![PathBuf::from(r"C:\p\a.txt")]);
     assert!(shell.native_properties.lock().is_empty());
@@ -525,8 +539,9 @@ fn a_shortcut_shows_its_target(cx: &mut TestAppContext) {
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\go.lnk", false)]);
     ready(cx, &view);
     assert_eq!(
-        view.update(cx, |v, _| v.target_for_test()),
-        Some(PathBuf::from(r"D:\tools\app.exe"))
+        info(cx, "Target").as_deref(),
+        Some(r"D:\tools\app.exe"),
+        "a link to where it points"
     );
     assert!(cx.debug_bounds("props-target").is_some());
 }
@@ -543,13 +558,23 @@ fn a_drive_shows_its_capacity(cx: &mut TestAppContext) {
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\", true)]);
     ready(cx, &view);
     assert_eq!(
-        view.update(cx, |v, _| v.drive_for_test()),
-        Some((
-            "Data".into(),
-            "NTFS".into(),
-            250_000_000_000,
-            1_000_000_000_000
-        ))
+        read(cx).labels("Heading"),
+        [r"Data (C:\)"],
+        "named by its label"
+    );
+    let size = |bytes: u64, count: &str| format!("{} ({count} bytes)", format_size(bytes));
+    assert_eq!(info(cx, "File system").as_deref(), Some("NTFS"));
+    assert_eq!(
+        info(cx, "Used"),
+        Some(size(750_000_000_000, "750,000,000,000"))
+    );
+    assert_eq!(
+        info(cx, "Free"),
+        Some(size(250_000_000_000, "250,000,000,000"))
+    );
+    assert_eq!(
+        info(cx, "Capacity"),
+        Some(size(1_000_000_000_000, "1,000,000,000,000"))
     );
     assert!(cx.debug_bounds("props-capacity").is_some());
     let used = cx.debug_bounds("props-capacity-used").unwrap();
@@ -600,9 +625,7 @@ fn closing_the_window_stops_the_count(cx: &mut TestAppContext) {
     fs.hang(r"C:\big\slow");
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\big", true)]);
-    wait_for(cx, &view, "the first count", |v| {
-        v.usage_for_test().is_some()
-    });
+    wait_screen(cx, "the first count", |cx| counted(cx).is_some());
     let cancel = view.update(cx, |v, _| v.cancel_for_test());
     assert!(!cancel.load(Ordering::Relaxed));
     cx.simulate_keystrokes("escape");
@@ -635,8 +658,10 @@ fn alt_enter_opens_the_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let first = windows(cx);
     assert_eq!(first.len(), 1, "a window of its own");
-    let shown = first[0].read_with(cx, |p, _| p.path_for_test()).unwrap();
-    assert_eq!(shown, Some(PathBuf::from(r"C:\p\a.txt")));
+    assert_eq!(
+        shown_item(first[0], cx),
+        ("a.txt - Properties".to_owned(), r"C:\p".to_owned())
+    );
 
     // The list still has the focus; a second request opens a second window.
     cx.simulate_keystrokes("alt-enter");
@@ -681,8 +706,10 @@ fn alt_double_click_opens_the_window(cx: &mut TestAppContext) {
         .filter_map(|w| w.downcast::<Properties>())
         .collect();
     assert_eq!(windows.len(), 1, "the Properties window");
-    let shown = windows[0].read_with(cx, |p, _| p.path_for_test()).unwrap();
-    assert_eq!(shown, Some(PathBuf::from(r"C:\p\a.txt")));
+    assert_eq!(
+        shown_item(windows[0], cx),
+        ("a.txt - Properties".to_owned(), r"C:\p".to_owned())
+    );
     assert!(shell.opened.lock().is_empty(), "not opened");
 }
 
@@ -750,8 +777,10 @@ fn alt_click_opens_the_window_in_single_click_mode(cx: &mut TestAppContext) {
     let windows = properties_windows(cx);
     set_single_click(false, cx);
     assert_eq!(windows.len(), 1, "the Properties window");
-    let shown = windows[0].read_with(cx, |p, _| p.path_for_test()).unwrap();
-    assert_eq!(shown, Some(PathBuf::from(r"C:\p\a.txt")));
+    assert_eq!(
+        shown_item(windows[0], cx),
+        ("a.txt - Properties".to_owned(), r"C:\p".to_owned())
+    );
     assert!(shell.opened.lock().is_empty(), "not opened");
     assert!(view.update(cx, |v, _| loaded(r"C:\p")(v)), "not navigated");
 }
@@ -822,6 +851,8 @@ fn the_background_menu_opens_the_folders_window(cx: &mut TestAppContext) {
         .filter_map(|w| w.downcast::<Properties>())
         .collect();
     assert_eq!(windows.len(), 1);
-    let shown = windows[0].read_with(cx, |p, _| p.path_for_test()).unwrap();
-    assert_eq!(shown, Some(PathBuf::from(r"C:\p")));
+    assert_eq!(
+        shown_item(windows[0], cx),
+        ("p - Properties".to_owned(), r"C:\".to_owned())
+    );
 }

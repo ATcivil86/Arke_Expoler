@@ -128,16 +128,6 @@ impl Explorer {
         self.status_texts(cx)
             .map(|(info, selection)| join(&info, selection.as_deref(), ", "))
     }
-
-    /// Tests: the row's text as drawn, or `None` where none is drawn.
-    #[cfg(test)]
-    pub(crate) fn status_chip_text_for_test(&self, cx: &App) -> Option<String> {
-        if !self.display.status_chip {
-            return None;
-        }
-        let (info, selection) = self.status_texts(cx)?;
-        Some(join(&info, selection.as_deref(), " · "))
-    }
 }
 
 /// The info and the selection's text on one line, `sep` between them.

@@ -155,12 +155,16 @@ fn the_sort_flyout_works_in_icons_view(cx: &mut TestAppContext) {
             cx,
         );
     });
-    let size = view
-        .update(cx, |v, _| v.header_for_test())
-        .into_iter()
-        .find(|(col, _)| *col == crate::prefs::Col::Size)
-        .and_then(|(_, key)| key);
-    assert_eq!(size, Some((0, false)), "the Size header shows the sort");
+    let size = crate::prefs::Col::Size;
+    assert!(
+        super::tests_columns::header_read(cx).contains(&size.label().into_owned()),
+        "the Size header is shown"
+    );
+    assert_eq!(
+        view.update(cx, |v, _| v.sort.key_of(arke_core::SortColumn::Size)),
+        Some((0, false)),
+        "the Size header shows the sort"
+    );
 }
 
 /// The empty-area menu has "Sort by" after "View", with the same choices and checks; picking one

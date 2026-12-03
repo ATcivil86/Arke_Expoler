@@ -763,19 +763,14 @@ fn narrow_window_scrolls_columns_and_squeezes_the_preview(cx: &mut TestAppContex
     let at = |cx: &mut VisualTestContext, width: f32| {
         cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
         cx.run_until_parked();
-        let columns: Vec<_> = view
-            .update(cx, |v, _| v.header_for_test())
-            .into_iter()
-            .map(|(c, _)| c)
-            .collect();
         assert_eq!(
-            columns,
-            [
+            super::tests_columns::header_read(cx),
+            super::tests_columns::header_names(&[
                 crate::prefs::Col::Name,
                 crate::prefs::Col::Modified,
                 crate::prefs::Col::Type,
                 crate::prefs::Col::Size
-            ],
+            ]),
             "every column stays at {width}"
         );
         view.update(cx, |v, _| v.fit_for_test())

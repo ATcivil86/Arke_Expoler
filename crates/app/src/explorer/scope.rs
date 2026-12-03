@@ -404,12 +404,6 @@ impl Explorer {
         ))
     }
 
-    /// Tests: search the folders below `dir`, so the chip names it.
-    #[cfg(test)]
-    pub(crate) fn search_in_for_test(&mut self, dir: PathBuf) {
-        self.search.within = Some(dir);
-    }
-
     /// Keep focus in the box after a scope change (without selecting all, so typing doesn't
     /// overwrite).
     pub(crate) fn keep_filter_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1256,25 +1250,9 @@ impl Explorer {
         )
     }
 
-    /// Whether the panel has focus, the keyboard position, and the open menu with its cursor.
-    pub(crate) fn panel_state_for_test(
-        &self,
-        window: &Window,
-    ) -> (bool, PanelItem, Option<(Facet, usize)>) {
-        (
-            self.panel.focus.is_focused(window),
-            self.panel.cursor,
-            self.panel.menu.map(|f| (f, self.panel.menu_cursor)),
-        )
-    }
-
     /// Whether the open filter menu's keyboard row is lit.
     pub(crate) const fn filter_menu_keys_for_test(&self) -> bool {
         self.panel.menu_keys
-    }
-
-    pub(crate) const fn panel_dismissed_for_test(&self) -> bool {
-        self.panel.dismissed
     }
 }
 

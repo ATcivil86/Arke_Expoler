@@ -1386,24 +1386,15 @@ const REACHES: &str = "hands the test a view or input to drive through its own s
 /// Reads or drives what the user sees: its tests should move to `tests/screen.rs`. This group may
 /// only shrink (see [`MOVE_LATER_AT_MOST`]).
 const MOVE_LATER: &str = "shown to the user; move its tests to tests/screen.rs";
-const MOVE_LATER_AT_MOST: usize = 62;
+const MOVE_LATER_AT_MOST: usize = 0;
 
 /// Every `*_for_test` function outside test files, keyed `crate/path name`, with why the test
 /// can't use the window instead.
 const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/elevate.rs run_elevated_for_test", INSIDE),
-    ("app/archive_password.rs appears_for_test", MOVE_LATER),
-    (
-        "app/explorer/columns.rs current_name_tips_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/explorer/confirm.rs confirm_pressed_for_test",
-        MOVE_LATER,
-    ),
+    ("app/archive_password.rs appears_for_test", MOTION),
+    ("app/explorer/confirm.rs confirm_pressed_for_test", DRAWN),
     ("app/explorer/details.rs header_columns_for_test", DRAWN),
-    ("app/explorer/details.rs header_for_test", MOVE_LATER),
-    ("app/explorer/details.rs link_target_for_test", MOVE_LATER),
     ("app/explorer/details.rs row_width_for_test", DRAWN),
     ("app/explorer/dnd.rs decide_for_test", OUTSIDE),
     ("app/explorer/dnd.rs drop_for_test", OUTSIDE),
@@ -1416,9 +1407,8 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/marquee.rs list_scroll_max_for_test", DRAWN),
     ("app/explorer/marquee.rs marquee_started_for_test", INSIDE),
     ("app/explorer/marquee.rs set_list_scroll_for_test", DRAWN),
-    ("app/explorer/menu.rs cues_shown_for_test", MOVE_LATER),
-    ("app/explorer/menu.rs highlighted_for_test", MOVE_LATER),
-    ("app/explorer/menu.rs icon_row_for_test", MOVE_LATER),
+    ("app/explorer/menu.rs cues_shown_for_test", DRAWN),
+    ("app/explorer/menu.rs icon_row_for_test", DRAWN),
     ("app/explorer/menu.rs opened_at_for_test", SETS_UP),
     ("app/explorer/menu.rs opens_left_for_test", DRAWN),
     ("app/explorer/menu.rs panel_for_test", DRAWN),
@@ -1426,37 +1416,28 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/menu.rs row_drawn_for_test", DRAWN),
     ("app/explorer/menu.rs rows_for_test", DRAWN),
     ("app/explorer/menu.rs rows_scroll_for_test", DRAWN),
-    ("app/explorer/menu.rs shell_items_for_test", MOVE_LATER),
-    ("app/explorer/menu.rs shell_submenu_for_test", MOVE_LATER),
+    ("app/explorer/menu.rs shell_submenu_for_test", INSIDE),
     ("app/explorer/menu.rs submenu_row_for_test", DRAWN),
     (
         "app/explorer/menu/archive.rs compress_done_for_test",
         OUTSIDE,
     ),
-    ("app/explorer/path_bar.rs crumb_labels_for_test", MOVE_LATER),
     ("app/explorer/path_bar.rs filter_input_for_test", REACHES),
     ("app/explorer/path_bar.rs path_bar_bounds_for_test", DRAWN),
     ("app/explorer/path_bar.rs path_field_for_test", DRAWN),
     ("app/explorer/path_bar.rs path_input_for_test", REACHES),
     ("app/explorer/path_bar.rs path_popup_for_test", REACHES),
-    (
-        "app/explorer/path_bar.rs path_popup_rows_for_test",
-        MOVE_LATER,
-    ),
+    ("app/explorer/path_bar.rs path_popup_rows_for_test", DRAWN),
     ("app/explorer/path_bar.rs path_popup_scroll_for_test", DRAWN),
     ("app/explorer/preview.rs divider_drag_for_test", INSIDE),
     ("app/explorer/preview.rs preview_landed_for_test", OUTSIDE),
-    (
-        "app/explorer/preview/load.rs preview_info_for_test",
-        MOVE_LATER,
-    ),
     ("app/explorer/preview/load.rs show_loading_for_test", INSIDE),
     (
         "app/explorer/preview/pdf_pane.rs pane_pdf_pages_for_test",
         DRAWN,
     ),
     ("app/explorer/preview/text.rs indexed_for_test", INSIDE),
-    ("app/explorer/preview/text.rs line_for_test", MOVE_LATER),
+    ("app/explorer/preview/text.rs line_for_test", DRAWN),
     (
         "app/explorer/preview/text.rs take_built_rows_for_test",
         INSIDE,
@@ -1476,23 +1457,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         MOTION,
     ),
     ("app/explorer/scope.rs filter_menu_keys_for_test", INSIDE),
-    ("app/explorer/scope.rs panel_dismissed_for_test", MOVE_LATER),
-    ("app/explorer/scope.rs panel_state_for_test", MOVE_LATER),
-    ("app/explorer/scope.rs search_in_for_test", MOVE_LATER),
     ("app/explorer/scope.rs search_walk_for_test", OUTSIDE),
-    (
-        "app/explorer/search_tokens.rs filter_terms_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/explorer/sort_filter.rs filter_focused_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/explorer/status_chip.rs status_chip_text_for_test",
-        MOVE_LATER,
-    ),
-    ("app/explorer/toolbar.rs toolbar_at_for_test", MOVE_LATER),
     ("app/explorer/top_bar.rs search_summary_for_test", DRAWN),
     ("app/explorer/tree.rs drop_dir_for_test", INSIDE),
     ("app/explorer/view.rs fit_for_test", DRAWN),
@@ -1503,34 +1468,15 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         DRAWN,
     ),
     ("app/explorer/view/context_bar.rs row_debug_for_test", DRAWN),
-    (
-        "app/explorer/viewopts.rs slide_icon_size_for_test",
-        MOVE_LATER,
-    ),
     ("app/home.rs card_drag_for_test", MOTION),
-    ("app/home.rs cursor_for_test", MOVE_LATER),
-    ("app/home.rs favorites_for_test", MOVE_LATER),
-    ("app/home.rs recent_for_test", MOVE_LATER),
-    ("app/home.rs recent_shown_for_test", MOVE_LATER),
     ("app/net_dialog.rs remote_url_for_test", INSIDE),
-    ("app/properties.rs app_for_test", MOVE_LATER),
-    ("app/properties.rs blocked_for_test", MOVE_LATER),
     ("app/properties.rs cancel_for_test", INSIDE),
     ("app/properties.rs columns_for_test", DRAWN),
-    ("app/properties.rs drive_for_test", MOVE_LATER),
-    ("app/properties.rs errors_for_test", MOVE_LATER),
-    ("app/properties.rs hash_for_test", MOVE_LATER),
     ("app/properties.rs height_for_test", DRAWN),
     ("app/properties.rs is_counting_for_test", INSIDE),
     ("app/properties.rs is_loaded_for_test", INSIDE),
     ("app/properties.rs is_stopped_for_test", INSIDE),
     ("app/properties.rs name_input_for_test", REACHES),
-    ("app/properties.rs path_for_test", MOVE_LATER),
-    ("app/properties.rs picture_for_test", MOVE_LATER),
-    ("app/properties.rs target_for_test", MOVE_LATER),
-    ("app/properties/facts.rs info_for_test", MOVE_LATER),
-    ("app/properties/facts.rs summary_for_test", MOVE_LATER),
-    ("app/properties/facts.rs usage_for_test", MOVE_LATER),
     ("app/update.rs set_for_test", SETS_UP),
     ("app/update_quiet.rs set_host_for_test", SETS_UP),
     ("app/whats_new.rs set_localized_changelog_for_test", SETS_UP),
@@ -1543,29 +1489,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     // Asks as an extraction does, without a real encrypted archive to extract.
     ("app/workspace/dialogs.rs ask_password_for_test", REACHES),
     ("app/workspace/home_page.rs home_card_drag_for_test", MOTION),
-    (
-        "app/workspace/home_page.rs home_cursor_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/home_page.rs home_favorites_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/home_page.rs home_recent_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/home_page.rs home_recent_shown_for_test",
-        MOVE_LATER,
-    ),
-    ("app/workspace/nav.rs menu_row_for_test", MOVE_LATER),
-    (
-        "app/workspace/nav.rs open_history_menu_for_test",
-        MOVE_LATER,
-    ),
-    ("app/workspace/nav.rs run_menu_row_for_test", MOVE_LATER),
-    ("app/workspace/pages.rs close_home_for_test", MOVE_LATER),
+    ("app/workspace/nav.rs run_menu_row_for_test", INSIDE),
     ("app/workspace/recycle_page.rs recycle_for_test", REACHES),
     (
         "app/workspace/report_page.rs set_report_text_for_test",
@@ -1573,14 +1497,13 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     ("app/workspace/requests.rs api_publish_for_test", OUTSIDE),
     ("app/workspace/requests.rs api_state_for_test", OUTSIDE),
-    ("app/workspace/saved.rs move_tab_for_test", MOVE_LATER),
     (
         "app/workspace/settings_panel.rs accent_input_for_test",
         REACHES,
     ),
     (
         "app/workspace/settings_panel.rs dropdown_cursor_for_test",
-        MOVE_LATER,
+        DRAWN,
     ),
     (
         "app/workspace/settings_panel.rs dropdown_drawn_for_test",
@@ -1597,45 +1520,10 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     (
         "app/workspace/settings_panel/search.rs search_target_for_test",
-        MOVE_LATER,
+        DRAWN,
     ),
-    ("app/workspace/sidebar.rs sidebar_open_for_test", MOVE_LATER),
-    ("app/workspace/sidebar/menu.rs drawn_for_test", MOVE_LATER),
-    (
-        "app/workspace/sidebar/menu.rs folder_menu_drawn_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/menu.rs place_menu_labels_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/menu.rs rename_place_from_menu_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/menu.rs sidebar_menu_action_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/menu.rs sidebar_open_in_new_tab_for_test",
-        MOVE_LATER,
-    ),
+    ("app/workspace/sidebar/menu.rs menu_row_for_test", INSIDE),
     ("app/workspace/sidebar/tiles.rs tile_lift_for_test", MOTION),
-    (
-        "app/workspace/sidebar/tree.rs sidebar_here_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/tree.rs toggle_expand_for_test",
-        MOVE_LATER,
-    ),
-    (
-        "app/workspace/sidebar/tree.rs toggle_favorite_expand_for_test",
-        MOVE_LATER,
-    ),
-    ("app/workspace/sidebar_keys.rs region_for_test", MOVE_LATER),
-    ("app/workspace/sidebar_keys.rs stop_for_test", MOVE_LATER),
     ("app/workspace/tabdrag.rs tab_lifted_for_test", MOTION),
     ("app/workspace/tabdrag.rs tab_slide_from_for_test", MOTION),
     ("app/workspace/tabghost.rs tab_ghost_shown_for_test", DRAWN),
@@ -1645,10 +1533,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/workspace/tabstrip.rs strip_offset_for_test", DRAWN),
     ("app/workspace/update_page.rs opened_urls_for_test", OUTSIDE),
     ("app/workspace/welcome.rs set_first_run_for_test", SETS_UP),
-    (
-        "app/workspace/whats_new_page.rs first_notes_for_test",
-        MOVE_LATER,
-    ),
     (
         "app/workspace/whats_new_page.rs pretend_build_for_test",
         SETS_UP,
@@ -1662,7 +1546,6 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("ui/splitter.rs hover_color_for_test", DRAWN),
     ("ui/splitter.rs painted_for_test", DRAWN),
     ("ui/text_input.rs bounds_for_test", DRAWN),
-    ("ui/text_input.rs placeholder_for_test", MOVE_LATER),
 ];
 
 /// Tests check what the user is shown and does, through the window (`tests/screen.rs`, real

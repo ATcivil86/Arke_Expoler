@@ -276,7 +276,7 @@ fn the_sidebar_is_usable_from_the_keyboard_when_the_tree_does_not_follow(cx: &mu
 /// Escape goes back to the list (#322).
 #[gpui::test]
 fn the_pane_row_works_from_the_keyboard(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     // The list, the sidebar, the path bar, then the row.
     for _ in 0..3 {
         cx.simulate_keystrokes("f6");
@@ -334,7 +334,7 @@ fn the_pane_row_works_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(focused(&tree(cx)), first, "Home goes to the first");
 
     cx.simulate_keystrokes("escape");
-    let region = cx.update(|window, cx| ws.read(cx).region_for_test(window, cx));
+    let region = super::sidebar_keys::keyboard_region(cx);
     assert_eq!(region, "list", "Escape goes back to the list");
 }
 
@@ -346,27 +346,28 @@ fn the_pane_row_works_from_the_keyboard(cx: &mut TestAppContext) {
 fn the_search_panel_and_the_pane_row_are_one_tab_stop_each(cx: &mut TestAppContext) {
     use crate::explorer::scope::{PanelItem, Scope};
     use arke_core::index_query::Facet;
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     let stop = |cx: &mut VisualTestContext| {
         tree(cx);
-        cx.update(|window, cx| ws.read(cx).stop_for_test(window, cx))
+        super::sidebar_keys::keyboard_stop(cx)
     };
-    let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    let panel = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| view.update(cx, |v, _| v.panel_state_for_test(window)))
-    };
+    let panel = super::search::panel_read;
+    let on = super::search::panel_name;
 
     cx.simulate_keystrokes("ctrl-f");
     assert_eq!(stop(cx), "search");
     assert!(!panel(cx).0, "the box has the keyboard");
     cx.simulate_keystrokes("tab");
     assert_eq!(stop(cx), "search");
-    assert_eq!(panel(cx), (true, PanelItem::Scope(Scope::Here), None));
+    assert_eq!(
+        panel(cx),
+        (true, Some(on(PanelItem::Scope(Scope::Here))), None)
+    );
     // Every control of the panel is reached with the arrows, not with more Tabs.
     cx.simulate_keystrokes("down");
-    assert_eq!(panel(cx).1, PanelItem::Filter(Facet::Type));
+    assert_eq!(panel(cx).1, Some(on(PanelItem::Filter(Facet::Type))));
     cx.simulate_keystrokes("down");
-    assert_eq!(panel(cx).1, PanelItem::Contents);
+    assert_eq!(panel(cx).1, Some(on(PanelItem::Contents)));
     cx.simulate_keystrokes("tab");
     assert_eq!(stop(cx), "list0", "the second Tab leaves the panel");
 
@@ -1214,7 +1215,7 @@ fn home_cards_are_named_and_read_as_the_keyboard_moves(cx: &mut TestAppContext) 
 /// between two elements (#322).
 #[gpui::test]
 fn tab_from_the_first_home_card_walks_on(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(|st| st.favorites = Some(vec![PathBuf::from(r"C:\w")]), cx);
@@ -1228,7 +1229,7 @@ fn tab_from_the_first_home_card_walks_on(cx: &mut TestAppContext) {
     for _ in 0..8 {
         cx.simulate_keystrokes("tab");
         went.push(focused(&tree(cx)));
-        sidebar |= cx.update(|window, cx| ws.read(cx).stop_for_test(window, cx)) == "sidebar";
+        sidebar |= super::sidebar_keys::keyboard_stop(cx) == "sidebar";
     }
     let mut distinct = went.clone();
     distinct.sort();
@@ -1607,7 +1608,7 @@ fn the_view_options_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
         "Dialog",
         "a click doesn't take the keyboard"
     );
-    let region = cx.update(|window, cx| ws.read(cx).region_for_test(window, cx));
+    let region = super::sidebar_keys::keyboard_region(cx);
     assert_eq!(region, "list", "it stays in the list");
 }
 

@@ -381,13 +381,18 @@ impl Explorer {
                     .px(theme::s_8())
                     .child(glyph(theme::icon_sm()))
                     .child(
-                        crate::slider::slider(
-                            self.icons.size.fraction(),
-                            Rc::clone(&self.view_options.slider_drag),
-                            on_slide,
-                        )
-                        .flex_1()
-                        .min_w_0(),
+                        div()
+                            .debug_selector(|| "vo-icon-slider".to_owned())
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                crate::slider::slider(
+                                    self.icons.size.fraction(),
+                                    Rc::clone(&self.view_options.slider_drag),
+                                    on_slide,
+                                )
+                                .w_full(),
+                            ),
                     )
                     .child(glyph(theme::icon())),
             )
@@ -578,14 +583,6 @@ fn toggle_row(switch: ViewSwitch, settings: &Settings, (claim, ring): Mark) -> A
         )))
         .when(a11y, |d| d.child(crate::a11y::end_label_scope()))
         .into_any_element()
-}
-
-#[cfg(test)]
-impl Explorer {
-    /// Moves the icon size slider to `fraction`, as a press or drag on it does.
-    pub(crate) fn slide_icon_size_for_test(&mut self, fraction: f32, cx: &mut Context<Self>) {
-        self.pick_icon_size(IconSize::from_fraction(fraction), cx);
-    }
 }
 
 fn set(cx: &mut App, f: impl FnOnce(&mut Settings)) {

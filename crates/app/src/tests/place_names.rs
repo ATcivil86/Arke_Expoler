@@ -10,6 +10,9 @@ use crate::shell::{Place, PlaceKind};
 
 const DRIVE: &str = r"Z:\";
 const SHARE: &str = r"\\nas\docs";
+/// The names the sidebar gives their rows by default.
+const DRIVE_ROW: &str = r"docs (\\nas) (Z:)";
+const SHARE_ROW: &str = "docs (nas)";
 
 fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings::Settings) + 'static) {
     cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
@@ -79,11 +82,47 @@ fn sidebar_shows(cx: &mut VisualTestContext, label: &str) -> bool {
     cx.debug_bounds(id).is_some()
 }
 
-/// Starts renaming from the place's menu, types `name` and presses Enter.
-fn rename(ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str, name: &str) {
-    ws.update_in(cx, |ws, window, cx| {
-        ws.rename_place_from_menu_for_test(Path::new(path), window, cx);
-    });
+/// Opens the menu of what is drawn as `selector` with a right click on it.
+fn open_menu(cx: &mut VisualTestContext, selector: &str) {
+    side_menus::right_click(cx, selector);
+    // A menu still open from before may take the press to close.
+    if side_menus::labels(cx).is_none() {
+        side_menus::right_click(cx, selector);
+    }
+}
+
+/// The labels of the menu of the sidebar row named `row`.
+fn row_menu(cx: &mut VisualTestContext, row: &str) -> Vec<String> {
+    open_menu(cx, &format!("sidebar {row}"));
+    side_menus::labels(cx).expect("the row's menu opens")
+}
+
+/// The menu of the sidebar row named `row`, as drawn ([`side_menus::drawn`]).
+fn row_menu_drawn(cx: &mut VisualTestContext, row: &str) -> Vec<String> {
+    open_menu(cx, &format!("sidebar {row}"));
+    side_menus::drawn(cx).expect("the row's menu opens")
+}
+
+/// Picks "Rename" in the menu of the sidebar row named `row`.
+fn rename_from_menu(cx: &mut VisualTestContext, row: &str) {
+    open_menu(cx, &format!("sidebar {row}"));
+    side_menus::pick(cx, &t!("menu.rename"));
+}
+
+/// Opens This PC's drive `C:` with its chevron, so its folders have rows.
+fn open_drive_c(cx: &mut VisualTestContext) {
+    click_drawn(cx, r"chev-0-C:\");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !sidebar_shows(cx, "a") {
+        assert!(Instant::now() < deadline, "C: never listed its folders");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Starts renaming the place at `path` from the menu of its sidebar row (named `row`), types
+/// `name` and presses Enter.
+fn rename(ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str, row: &str, name: &str) {
+    rename_from_menu(cx, row);
     let input = ws
         .update(cx, |ws, cx| {
             ws.sidebar().read(cx).place_rename_input(Path::new(path))
@@ -97,17 +136,15 @@ fn rename(ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str, name: 
 /// Mapped drives and network places have "Rename" in their menu; local drives and folders don't.
 #[gpui::test]
 fn only_mapped_drives_and_network_places_can_be_renamed(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     let rename = t!("menu.rename").to_string();
-    let has = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str| {
-        let path = PathBuf::from(path);
-        ws.update(cx, |ws, cx| ws.place_menu_labels_for_test(&path, cx))
-            .contains(&rename)
-    };
-    assert!(has(&ws, cx, DRIVE), "mapped drive");
-    assert!(has(&ws, cx, SHARE), "recent network place");
-    assert!(!has(&ws, cx, r"C:\"), "local drive");
-    assert!(!has(&ws, cx, r"C:\a"), "folder");
+    let has = |cx: &mut VisualTestContext, row: &str| row_menu(cx, row).contains(&rename);
+    // Before any menu is open, which would take the click.
+    open_drive_c(cx);
+    assert!(has(cx, DRIVE_ROW), "mapped drive");
+    assert!(has(cx, SHARE_ROW), "recent network place");
+    assert!(!has(cx, "Local Disk (C:)"), "local drive");
+    assert!(!has(cx, "a"), "folder");
 }
 
 /// The box starts with the drive's own name (without its letter); the new name shows in the
@@ -116,9 +153,7 @@ fn only_mapped_drives_and_network_places_can_be_renamed(cx: &mut TestAppContext)
 fn a_mapped_drive_is_renamed_in_the_sidebar(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     assert!(sidebar_shows(cx, r"docs (\\nas) (Z:)"));
-    ws.update_in(cx, |ws, window, cx| {
-        ws.rename_place_from_menu_for_test(Path::new(DRIVE), window, cx);
-    });
+    rename_from_menu(cx, DRIVE_ROW);
     refresh(cx);
     let input = ws
         .update(cx, |ws, cx| {
@@ -155,12 +190,10 @@ fn a_mapped_drive_is_renamed_in_the_sidebar(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_empty_name_restores_the_default(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
-    rename(&ws, cx, DRIVE, "Backup");
+    rename(&ws, cx, DRIVE, DRIVE_ROW, "Backup");
     assert!(sidebar_shows(cx, "Backup (Z:)"));
     // The box starts with the custom name.
-    ws.update_in(cx, |ws, window, cx| {
-        ws.rename_place_from_menu_for_test(Path::new(DRIVE), window, cx);
-    });
+    rename_from_menu(cx, "Backup (Z:)");
     let input = ws
         .update(cx, |ws, cx| {
             ws.sidebar().read(cx).place_rename_input(Path::new(DRIVE))
@@ -174,9 +207,9 @@ fn an_empty_name_restores_the_default(cx: &mut TestAppContext) {
     assert!(sidebar_shows(cx, r"docs (\\nas) (Z:)"));
     assert!(!sidebar_shows(cx, "Backup (Z:)"));
 
-    rename(&ws, cx, SHARE, "Team");
+    rename(&ws, cx, SHARE, SHARE_ROW, "Team");
     assert_eq!(names(cx).len(), 1);
-    rename(&ws, cx, SHARE, "docs (nas)");
+    rename(&ws, cx, SHARE, "Team", "docs (nas)");
     assert!(names(cx).is_empty(), "typing the default name restores it");
 }
 
@@ -184,9 +217,7 @@ fn an_empty_name_restores_the_default(cx: &mut TestAppContext) {
 #[gpui::test]
 fn escape_keeps_the_old_name(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
-    ws.update_in(cx, |ws, window, cx| {
-        ws.rename_place_from_menu_for_test(Path::new(DRIVE), window, cx);
-    });
+    rename_from_menu(cx, DRIVE_ROW);
     let input = ws
         .update(cx, |ws, cx| {
             ws.sidebar().read(cx).place_rename_input(Path::new(DRIVE))
@@ -210,7 +241,7 @@ fn escape_keeps_the_old_name(cx: &mut TestAppContext) {
 fn a_network_place_is_renamed_and_forgotten_with_its_name(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     assert!(sidebar_shows(cx, "docs (nas)"));
-    rename(&ws, cx, SHARE, "Team files");
+    rename(&ws, cx, SHARE, SHARE_ROW, "Team files");
     assert_eq!(
         names(cx),
         vec![(r"\\nas\docs".to_owned(), "Team files".to_owned())]
@@ -226,7 +257,20 @@ fn a_network_place_is_renamed_and_forgotten_with_its_name(cx: &mut TestAppContex
 fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    rename(&ws, cx, DRIVE, "Backup");
+    rename(&ws, cx, DRIVE, DRIVE_ROW, "Backup");
+    // "Search in this folder" on the drive, from C:\a: the search box names the drive. Wide
+    // enough for the box to show its whole placeholder, which a screen reader reads as its name.
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+    let search_in_drive = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| {
+            v.search_in_folder(PathBuf::from(DRIVE), window, cx);
+        });
+        super::search::search_box_name(cx)
+    };
+    assert_eq!(
+        search_in_drive(cx),
+        t!("filter.search_in_placeholder", name = "Backup (Z:)")
+    );
     view.update(cx, |v, cx| {
         v.navigate(PathBuf::from(DRIVE), NavKind::New, cx);
     });
@@ -237,27 +281,26 @@ fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
         "Backup (Z:)"
     );
     assert_eq!(cx.window_title().as_deref(), Some("Backup (Z:) - Arke"));
-    let crumbs = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window));
+    let crumbs = super::path_bar::crumbs(cx);
     assert_eq!(crumbs, ["Backup (Z:)"]);
-    view.update(cx, |v, _| v.search_in_for_test(PathBuf::from(DRIVE)));
-    assert_eq!(
-        view.read_with(cx, |v, _| v.search_in_name()).as_deref(),
-        Some("Backup (Z:)")
-    );
 
     // Back to the default everywhere.
-    rename(&ws, cx, DRIVE, "");
+    rename(&ws, cx, DRIVE, "Backup (Z:)", "");
     assert_eq!(view.read_with(cx, |v, _| v.tab_title().to_string()), r"Z:\");
     assert_eq!(cx.window_title().as_deref(), Some(r"Z:\ - Arke"));
-    let crumbs = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window));
+    let crumbs = super::path_bar::crumbs(cx);
     assert_eq!(crumbs, ["Z:"]);
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\a"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "back", loaded(r"C:\a"));
     assert_eq!(
-        view.read_with(cx, |v, _| v.search_in_name()).as_deref(),
-        Some(r"Z:\")
+        search_in_drive(cx),
+        t!("filter.search_in_placeholder", name = r"Z:\")
     );
 
     // A network place: its share name becomes the name, folders below it keep theirs.
-    rename(&ws, cx, SHARE, "Team files");
+    rename(&ws, cx, SHARE, SHARE_ROW, "Team files");
     view.update(cx, |v, cx| {
         v.navigate(PathBuf::from(SHARE), NavKind::New, cx);
     });
@@ -266,7 +309,7 @@ fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
         view.read_with(cx, |v, _| v.tab_title().to_string()),
         "Team files"
     );
-    let crumbs = view.update_in(cx, |v, window, _| v.crumb_labels_for_test(window));
+    let crumbs = super::path_bar::crumbs(cx);
     assert_eq!(crumbs, ["nas", "Team files"]);
 }
 
@@ -311,9 +354,9 @@ fn a_mapped_drive_is_renamed_on_home(cx: &mut TestAppContext) {
     open_home(cx, false);
     refresh(cx);
     assert!(cx.debug_bounds(r"home-card docs (\\nas) (Z:)").is_some());
-    ws.update_in(cx, |ws, window, cx| {
-        ws.rename_place_from_menu_for_test(Path::new(DRIVE), window, cx);
-    });
+    // The card's menu, from a right click on it.
+    open_menu(cx, r"home-card docs (\\nas) (Z:)");
+    side_menus::pick(cx, &t!("menu.rename"));
     refresh(cx);
     assert!(
         cx.debug_bounds("place-rename-box").is_some(),
@@ -335,7 +378,7 @@ fn a_mapped_drive_is_renamed_on_home(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_collapsed_sidebar_uses_the_name(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
-    rename(&ws, cx, DRIVE, "Backup");
+    rename(&ws, cx, DRIVE, DRIVE_ROW, "Backup");
     change(cx, |st| st.sidebar_collapsed = true);
     refresh(cx);
     assert!(cx.debug_bounds("rail Backup (Z:)").is_some());
@@ -346,12 +389,10 @@ fn the_collapsed_sidebar_uses_the_name(cx: &mut TestAppContext) {
 /// things too, but none of a drive's own.
 #[gpui::test]
 fn a_drive_menu_has_drive_things(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    let labels = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str| {
-        let path = PathBuf::from(path);
-        ws.update(cx, |ws, cx| ws.place_menu_labels_for_test(&path, cx))
-    };
-    let drive = labels(&ws, cx, r"C:\");
+    let (_ws, cx) = window(cx);
+    // Before any menu is open, which would take the click.
+    open_drive_c(cx);
+    let drive = row_menu(cx, "Local Disk (C:)");
     for key in [
         "menu.copy_path",
         "menu.open_terminal",
@@ -368,7 +409,7 @@ fn a_drive_menu_has_drive_things(cx: &mut TestAppContext) {
         !system.eq_ignore_ascii_case("C:"),
         "no Format for the system drive"
     );
-    let folder = labels(&ws, cx, r"C:\a");
+    let folder = row_menu(cx, "a");
     assert!(
         folder.contains(&t!("menu.properties").to_string()),
         "{folder:?}"
@@ -402,9 +443,9 @@ fn a_disc_menu_has_no_format_or_disk_cleanup(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", |v| {
         loaded(r"C:\a")(v) && v.places.len() > 1
     });
-    let disc = ws.update(cx, |ws, cx| {
-        ws.place_menu_labels_for_test(Path::new(r"E:\"), cx)
-    });
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    refresh(cx);
+    let disc = row_menu(cx, "DVD Drive (E:)");
     assert!(
         disc.contains(&t!("menu.properties").to_string()),
         "{disc:?}"
@@ -423,16 +464,11 @@ fn a_disc_menu_has_no_format_or_disk_cleanup(cx: &mut TestAppContext) {
 /// their own (rename, disconnect, search, forget) in between, and lines between the groups.
 #[gpui::test]
 fn network_menus_keep_the_folder_order(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     // Not added to PC search by themselves: whether a mapped drive is would depend on the
     // drives this PC has mapped (`platform::sys::network_drive_roots`).
     change(cx, |st| st.search_network_auto = false);
-    let drawn = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str| {
-        let path = PathBuf::from(path);
-        ws.update(cx, |ws, cx| {
-            ws.folder_menu_drawn_for_test(&path, Some(0), false, cx)
-        })
-    };
+    let drawn = row_menu_drawn;
     let rows = |keys: &[&str]| -> Vec<String> {
         keys.iter()
             .map(|k| match *k {
@@ -447,7 +483,7 @@ fn network_menus_keep_the_folder_order(cx: &mut TestAppContext) {
             .collect()
     };
     assert_eq!(
-        drawn(&ws, cx, DRIVE),
+        drawn(cx, DRIVE_ROW),
         rows(&[
             "open",
             "-",
@@ -464,7 +500,7 @@ fn network_menus_keep_the_folder_order(cx: &mut TestAppContext) {
         ])
     );
     assert_eq!(
-        drawn(&ws, cx, SHARE),
+        drawn(cx, SHARE_ROW),
         rows(&[
             "open",
             "-",
@@ -484,7 +520,7 @@ fn network_menus_keep_the_folder_order(cx: &mut TestAppContext) {
     // Added by themselves (the default): the recent network place is searched already, so its
     // row takes it out instead.
     change(cx, |st| st.search_network_auto = true);
-    let share = drawn(&ws, cx, SHARE);
+    let share = drawn(cx, SHARE_ROW);
     assert!(
         share.contains(&t!("sidebar.unsearch_network").into_owned()),
         "{share:?}"

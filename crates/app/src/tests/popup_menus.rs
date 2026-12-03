@@ -522,17 +522,20 @@ fn a_filter_menu_opened_with_the_mouse_lights_no_row(cx: &mut TestAppContext) {
     cx.simulate_click(button.expect("drawn").center(), Modifiers::none());
     cx.run_until_parked();
     let state = |cx: &mut VisualTestContext| {
-        let menu = cx
-            .update(|window, cx| view.update(cx, |v, _| v.panel_state_for_test(window).2))
-            .expect("menu open");
-        (
-            menu.1,
-            view.update(cx, |v, _| v.filter_menu_keys_for_test()),
-        )
+        let (_, at) = super::search::panel_read(cx).2.expect("menu open");
+        (at, view.update(cx, |v, _| v.filter_menu_keys_for_test()))
     };
-    assert_eq!(state(cx), (0, false), "on the current choice, not lit");
+    assert_eq!(
+        state(cx),
+        (Some(0), false),
+        "on the current choice, not lit"
+    );
     cx.simulate_keystrokes("down");
-    assert_eq!(state(cx), (1, true), "an arrow key lights the next row");
+    assert_eq!(
+        state(cx),
+        (Some(1), true),
+        "an arrow key lights the next row"
+    );
     // Right opens the next filter's menu from the keys: lit at once.
     cx.simulate_keystrokes("right");
     assert!(state(cx).1);
@@ -1080,10 +1083,27 @@ fn row_drawn(
     .expect("row drawn")
 }
 
-/// The highlighted row of the innermost menu level.
-fn highlighted(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Option<usize> {
+/// The highlighted row of the innermost menu level, as a screen reader is told it: the name of
+/// the item reported as focused.
+fn highlighted(cx: &mut VisualTestContext) -> Option<String> {
+    screen::connect(cx);
+    screen::Screen::read(cx)
+        .focused()
+        .filter(|n| n.role() == "MenuItem")
+        .map(|n| n.label().to_owned())
+}
+
+/// The name of row `ix` of menu level `level` (a submenu's without its arrow).
+fn row_name(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+    level: usize,
+    ix: usize,
+) -> Option<String> {
     view.update(cx, |v, _| {
-        v.context_menu.open.as_ref().unwrap().highlighted_for_test()
+        let labels = v.context_menu.open.as_ref()?.labels_at(level);
+        let label = labels.get(ix)?;
+        Some(label.trim_end_matches(" ›").to_owned())
     })
 }
 
@@ -1108,6 +1128,10 @@ fn wheel_down(popup_cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
 /// kept on it; its rows scroll by the wheel a notch at a time and by the keys, every row can be
 /// reached, and the buttons at its bottom stay in view below them.
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario: the wheel, then the keys, over the same menu"
+)]
 fn a_menu_taller_than_the_screen_fits_on_it_and_every_row_can_be_reached(cx: &mut TestAppContext) {
     let work = ScreenRect::new(0, 0, 1600, 300);
     crate::popup::set_test_monitors(one_monitor(work));
@@ -1164,9 +1188,11 @@ fn a_menu_taller_than_the_screen_fits_on_it_and_every_row_can_be_reached(cx: &mu
     // Home goes back to the first row, at the top.
     let first = *selectable.first().unwrap();
     let last = *selectable.last().unwrap();
+    let (first_name, last_name) = (row_name(&view, cx, 0, first), row_name(&view, cx, 0, last));
+    assert!(first_name.is_some() && first_name != last_name);
     cx.simulate_keystrokes("home");
     cx.run_until_parked();
-    assert_eq!(highlighted(&view, cx), Some(first));
+    assert_eq!(highlighted(cx), first_name);
     let (_, _, rows) = rows_scroll(&view, cx, 0);
     assert_row_in_view(
         rows,
@@ -1178,7 +1204,7 @@ fn a_menu_taller_than_the_screen_fits_on_it_and_every_row_can_be_reached(cx: &mu
         cx.simulate_keystrokes("down");
         cx.run_until_parked();
     }
-    assert_eq!(highlighted(&view, cx), Some(last));
+    assert_eq!(highlighted(cx), last_name);
     let (offset, _, rows) = rows_scroll(&view, cx, 0);
     assert!(offset < px(0.), "scrolled along: {offset:?}");
     assert_row_in_view(rows, row_drawn(&view, cx, 0, last), "the last row, by Down");
@@ -1187,7 +1213,7 @@ fn a_menu_taller_than_the_screen_fits_on_it_and_every_row_can_be_reached(cx: &mu
     cx.run_until_parked();
     cx.simulate_keystrokes("end");
     cx.run_until_parked();
-    assert_eq!(highlighted(&view, cx), Some(last));
+    assert_eq!(highlighted(cx), last_name);
     let (_, _, rows) = rows_scroll(&view, cx, 0);
     assert_row_in_view(rows, row_drawn(&view, cx, 0, last), "the last row, by End");
     // Home, then Up wraps around to it.
@@ -1195,7 +1221,7 @@ fn a_menu_taller_than_the_screen_fits_on_it_and_every_row_can_be_reached(cx: &mu
     cx.run_until_parked();
     cx.simulate_keystrokes("up");
     cx.run_until_parked();
-    assert_eq!(highlighted(&view, cx), Some(last));
+    assert_eq!(highlighted(cx), last_name);
     let (_, _, rows) = rows_scroll(&view, cx, 0);
     assert_row_in_view(rows, row_drawn(&view, cx, 0, last), "the last row, by Up");
 
@@ -1291,7 +1317,7 @@ fn a_submenu_taller_than_the_screen_is_capped_and_scrolls(cx: &mut TestAppContex
         v.context_menu.open.as_ref().unwrap().rows_for_test(1)
     });
     let last = *selectable.last().unwrap();
-    assert_eq!(highlighted(&view, cx), Some(last));
+    assert_eq!(highlighted(cx), row_name(&view, cx, 1, last));
     let (offset, _, rows) = rows_scroll(&view, cx, 1);
     assert!(offset < px(0.), "scrolled: {offset:?}");
     assert_row_in_view(rows, row_drawn(&view, cx, 1, last), "the last command");

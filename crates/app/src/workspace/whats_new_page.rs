@@ -150,13 +150,6 @@ impl WhatsNewPage {
         .detach();
     }
 
-    #[cfg(test)]
-    pub(crate) fn first_notes_for_test(&self) -> Vec<Block> {
-        self.sections
-            .first()
-            .map_or_default(|s| s.release.blocks.clone())
-    }
-
     fn heading(&self) -> (String, Option<String>) {
         match &self.mode {
             Mode::Updated { seen } => (
@@ -379,12 +372,16 @@ impl WhatsNewPage {
     }
 }
 
-/// One line of the notes, a text node for a screen reader (see [`notes`]).
+/// One line of the notes: a heading or a text node for a screen reader (see [`notes`]).
 fn render_block(line: usize, block: &Block) -> AnyElement {
     let spoken = || block_text(block);
-    let el = div().id(("whats-new-line", line)).a11y_text(spoken);
+    let el = div().id(("whats-new-line", line));
     match block {
+        // A heading under the page's title, so a screen reader can jump between "Features" and
+        // "Fixes" as the eye does.
         Block::Heading(text) => el
+            .a11y_lazy(gpui::Role::Heading, spoken)
+            .aria_level(2)
             .pt(theme::s_8())
             .text_size(theme::fs_12())
             .font_weight(theme::FW_STRONG)
@@ -392,12 +389,14 @@ fn render_block(line: usize, block: &Block) -> AnyElement {
             .child(whats_new::plain(text))
             .into_any_element(),
         Block::Item(text) => el
+            .a11y_text(spoken)
             .flex()
             .gap(theme::s_8())
             .child(div().flex_none().text_color(theme::text_muted()).child("•"))
             .child(div().flex_1().min_w_0().child(whats_new::plain(text)))
             .into_any_element(),
         Block::Text(text) => el
+            .a11y_text(spoken)
             .pt(theme::s_4())
             .text_color(theme::text_muted())
             .child(whats_new::plain(text))

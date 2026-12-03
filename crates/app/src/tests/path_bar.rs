@@ -14,6 +14,22 @@ pub(super) fn editing_path(cx: &mut VisualTestContext) -> bool {
         .any(|bar| bar.descendants().iter().any(|n| n.role() == "TextInput"))
 }
 
+/// The folder levels the address bar shows, left to right, as a screen reader reads them (the
+/// links in it; the levels folded into "…" aren't among them).
+pub(super) fn crumbs(cx: &mut VisualTestContext) -> Vec<String> {
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    let address = t!("a11y.address");
+    screen
+        .in_order()
+        .into_iter()
+        .filter(|bar| bar.role() == "Toolbar" && bar.label() == address)
+        .flat_map(|bar| bar.descendants())
+        .filter(|n| n.role() == "Link")
+        .map(|n| n.label().to_owned())
+        .collect()
+}
+
 #[gpui::test]
 fn path_bar_expands_environment_variables(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -198,8 +214,7 @@ fn home_has_the_path_bar(cx: &mut TestAppContext) {
         }
     };
     let page = shown_page;
-    let stop =
-        |cx: &mut VisualTestContext| cx.update(|window, cx| ws.read(cx).stop_for_test(window, cx));
+    let stop = super::sidebar_keys::keyboard_stop;
     let editing = editing_path;
     let home = Some(t!("home.title").into_owned());
 

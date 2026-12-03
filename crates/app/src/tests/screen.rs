@@ -83,6 +83,22 @@ impl Screen {
         self.by_key(key)
     }
 
+    /// The element that has the keyboard focus itself: the list, tree or row of buttons whose
+    /// active item [`Self::focused`] reads, else the same node as that.
+    pub(crate) fn focus_holder(&self) -> Option<Node<'_>> {
+        self.by_key(self.0["gpui_focus"].as_str()?)
+    }
+
+    /// Every node in the order the window draws them, from its root down.
+    pub(crate) fn in_order(&self) -> Vec<Node<'_>> {
+        let Some(root) = self.0["root"].as_str().and_then(|key| self.by_key(key)) else {
+            return Vec::new();
+        };
+        let mut all = vec![root];
+        all.extend(root.descendants());
+        all
+    }
+
     /// The whole tree, for what the helpers don't cover.
     pub(crate) const fn json(&self) -> &Value {
         &self.0
@@ -173,6 +189,36 @@ impl<'a> Node<'a> {
         found
     }
 
+    /// The node it sits under; `None` for the window's root.
+    pub(crate) fn parent(&self) -> Option<Self> {
+        let id = self.id();
+        self.screen
+            .nodes()
+            .find(|n| n.children().iter().any(|c| c.id() == id))
+    }
+
+    /// The nodes it sits under, nearest first.
+    pub(crate) fn ancestors(&self) -> Vec<Self> {
+        let mut found = Vec::new();
+        let mut at = *self;
+        while let Some(parent) = at.parent() {
+            found.push(parent);
+            at = parent;
+        }
+        found
+    }
+
+    /// The id of the element it was made from, as GPUI prints it (`Name("rows")`,
+    /// `NamedInteger("tab", 3)`); empty when unknown.
+    pub(crate) fn element(&self) -> &'a str {
+        self.value["element_id"].as_str().unwrap_or_default()
+    }
+
+    /// Whether it was made from an element with the id `id`, or `(id, n)`.
+    pub(crate) fn made_as(&self, id: &str) -> bool {
+        self.element().contains(&format!("{id:?}"))
+    }
+
     /// Where the element was made, for failure messages.
     pub(crate) fn source(&self) -> &'a str {
         self.value["source_location"].as_str().unwrap_or("?")
@@ -256,6 +302,7 @@ fn the_screen_reads_and_presses_the_window(cx: &mut gpui::TestAppContext) {
 #[test]
 fn a_node_reads_its_facts_from_the_tree() {
     let screen = Screen(serde_json::json!({
+        "root": "1",
         "gpui_focus": "2",
         "nodes": {
             "1": {
@@ -294,6 +341,7 @@ fn a_node_reads_its_facts_from_the_tree() {
     };
     assert_eq!(labels(list.children()), ["b", "a"]);
     assert_eq!(labels(list.descendants()), ["b", "a", "Hidden"]);
+    assert_eq!(labels(screen.in_order()), ["Items", "b", "a", "Hidden"]);
 
     let b = screen.focused().expect("the focused node");
     assert_eq!(

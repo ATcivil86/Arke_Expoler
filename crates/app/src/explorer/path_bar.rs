@@ -891,16 +891,6 @@ impl Explorer {
         (shown, total, hidden)
     }
 
-    /// Tests: the labels of the breadcrumbs as drawn.
-    #[cfg(test)]
-    pub(crate) fn crumb_labels_for_test(&self, window: &Window) -> Vec<String> {
-        let (shown, ..) = self.shown_crumbs(false, window);
-        shown
-            .into_iter()
-            .filter_map(|(_, crumb)| crumb.map(|(label, _)| label))
-            .collect()
-    }
-
     /// Levels to collapse so the breadcrumbs fit the path bar as laid out on the last frame
     /// (`None`: everything fits, or the bar hasn't been measured yet). `compact`: the bar is
     /// shrunk for the search box, so only the current folder shows.
