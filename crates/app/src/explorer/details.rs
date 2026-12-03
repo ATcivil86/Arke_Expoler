@@ -777,11 +777,18 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Tests: the Link target column's text for `name` (`None` while reading or unknown).
-    #[cfg(test)]
-    pub(crate) fn link_target_for_test(&self, name: &str) -> Option<String> {
-        match self.details.link_targets.targets.get(name) {
-            Some(LinkState::Known(t)) => Some(t.to_string()),
+    /// The Link target column's text for `entry`, which a screen reader reads with its row as it
+    /// reads the other columns: the target once read, while the column is shown.
+    pub(super) fn link_target_text(&self, entry: &Entry) -> Option<SharedString> {
+        if !Col::LinkTarget.shown()
+            || self.view_mode != ViewMode::Details
+            || self.search.mode
+            || !entry.is_link()
+        {
+            return None;
+        }
+        match self.details.link_targets.targets.get(&entry.name) {
+            Some(LinkState::Known(target)) => Some(target.clone()),
             _ => None,
         }
     }
@@ -808,15 +815,6 @@ impl Explorer {
     #[cfg(test)]
     pub(crate) fn row_width_for_test(&self) -> Option<Pixels> {
         self.measured.cols.map(|c| c.row)
-    }
-
-    /// Tests: header labels left to right, with each sort key's place and direction.
-    #[cfg(test)]
-    pub(crate) fn header_for_test(&self) -> Vec<(Col, Option<(usize, bool)>)> {
-        std::iter::once(Col::Name)
-            .chain(self.detail_columns())
-            .map(|col| (col, col.sort_column().and_then(|c| self.sort.key_of(c))))
-            .collect()
     }
 }
 

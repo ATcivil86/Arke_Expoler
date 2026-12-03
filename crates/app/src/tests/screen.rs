@@ -83,6 +83,17 @@ impl Screen {
         self.by_key(key)
     }
 
+    /// Every node in the order a screen reader walks the window: depth first from the root, each
+    /// node's children in order (left to right, top to bottom as drawn).
+    pub(crate) fn in_order(&self) -> Vec<Node<'_>> {
+        let Some(root) = self.0["root"].as_str().and_then(|key| self.by_key(key)) else {
+            return Vec::new();
+        };
+        let mut nodes = vec![root];
+        nodes.extend(root.descendants());
+        nodes
+    }
+
     /// The whole tree, for what the helpers don't cover.
     pub(crate) const fn json(&self) -> &Value {
         &self.0
@@ -256,6 +267,7 @@ fn the_screen_reads_and_presses_the_window(cx: &mut gpui::TestAppContext) {
 #[test]
 fn a_node_reads_its_facts_from_the_tree() {
     let screen = Screen(serde_json::json!({
+        "root": "1",
         "gpui_focus": "2",
         "nodes": {
             "1": {
@@ -294,6 +306,7 @@ fn a_node_reads_its_facts_from_the_tree() {
     };
     assert_eq!(labels(list.children()), ["b", "a"]);
     assert_eq!(labels(list.descendants()), ["b", "a", "Hidden"]);
+    assert_eq!(labels(screen.in_order()), ["Items", "b", "a", "Hidden"]);
 
     let b = screen.focused().expect("the focused node");
     assert_eq!(

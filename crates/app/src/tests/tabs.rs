@@ -3922,17 +3922,20 @@ fn split_panes_show_the_type_column_when_there_is_room(cx: &mut TestAppContext) 
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
     cx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(900.)));
-    let (_, right) = split_to(&ws, cx, r"C:\b");
+    split_to(&ws, cx, r"C:\b");
     cx.run_until_parked();
-    let types = |view: &Entity<Explorer>, cx: &mut VisualTestContext| {
-        view.update(cx, |v, _| {
-            v.header_for_test().iter().any(|(col, _)| *col == Col::Type)
-        })
+    // Each pane has its own header; both are as wide, so they show the same columns.
+    let types = |cx: &mut VisualTestContext| {
+        let name = Col::Type.label().into_owned();
+        super::tests_columns::header_read(cx)
+            .iter()
+            .filter(|header| **header == name)
+            .count()
     };
-    assert!(types(&right, cx), "a wide split pane shows Type");
+    assert_eq!(types(cx), 2, "a wide split pane shows Type");
     cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(900.)));
     cx.run_until_parked();
-    assert!(!types(&right, cx), "a narrow one leaves it out");
+    assert_eq!(types(cx), 0, "a narrow one leaves it out");
 }
 
 /// Tabs drag with the favorites' reorder (`arke_ui::reorder`): the dragged tab's place stays
