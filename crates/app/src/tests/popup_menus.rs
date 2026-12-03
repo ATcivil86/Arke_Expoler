@@ -1472,3 +1472,245 @@ fn a_submenu_row_under_the_opening_pointer_waits_for_the_pointer_to_move(cx: &mu
         "opens once it moves"
     );
 }
+
+/// Where the rows of a list of six files are: the list's top, a row's height, where the rows
+/// start and end across.
+struct Rows {
+    top: gpui::Pixels,
+    row: gpui::Pixels,
+    left: gpui::Pixels,
+    end: gpui::Pixels,
+}
+
+impl Rows {
+    /// The point at `x`, `rows` row heights below the top of the list (`0.5`: the first row's
+    /// middle).
+    fn at(&self, x: gpui::Pixels, rows: f32) -> gpui::Point<gpui::Pixels> {
+        point(x, self.top + self.row * rows)
+    }
+}
+
+/// A folder of six files in Details, with room for three more rows below them and to the left and
+/// right of a menu.
+fn six_rows(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestContext, Rows) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\m", 6);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    cx.run_until_parked();
+    let (bounds, row, width) = view.update(cx, |v, _| {
+        (
+            v.list_bounds_for_test(),
+            v.row_height(),
+            v.row_width_for_test().expect("Details rows have a width"),
+        )
+    });
+    assert!(
+        bounds.size.height > row * 10.,
+        "need empty space below the rows: {bounds:?}"
+    );
+    let left = bounds.left() + crate::theme::list_inset();
+    let rows = Rows {
+        top: bounds.top(),
+        row,
+        left,
+        end: left + width,
+    };
+    assert!(rows.end - rows.left > px(300.), "rows too narrow: {width:?}");
+    (view, cx, rows)
+}
+
+/// A right press and release at `at` in the main window.
+fn right_press(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// The names of the selected rows.
+fn selected(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.update(cx, |v, _| selected_names(v))
+}
+
+/// The names of the rows, in the order they are shown.
+fn shown(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.update(cx, |v, _| {
+        v.view().map_or_default(|view| {
+            view.iter().map(|e| e.name.to_string()).collect()
+        })
+    })
+}
+
+/// A context menu is open, opened at `at` in the main window: the folder's (its first row is
+/// "New") if `folder`, an item's otherwise.
+fn assert_menu_at(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+    at: gpui::Point<gpui::Pixels>,
+    folder: bool,
+    what: &str,
+) {
+    let labels = menu_labels(view, cx);
+    let labels = labels.unwrap_or_else(|| panic!("{what}: no menu open"));
+    let new = format!("{} ›", t!("menu.new"));
+    assert_eq!(
+        labels.first() == Some(&new),
+        folder,
+        "{what}: the wrong menu: {labels:?}"
+    );
+    let placed = level_popup(view, cx, 0).map(|(_, placed)| placed);
+    let placed = placed.unwrap_or_else(|| panic!("{what}: no menu window"));
+    let pointer = cx.update(|window, _| crate::popup::to_screen(window, at));
+    assert_eq!(
+        (placed.left, placed.top),
+        pointer,
+        "{what}: opens at the pointer"
+    );
+}
+
+/// #600: with a menu open, a right click anywhere else in the window closes it and opens the menu
+/// of what is under the pointer there, as in File Explorer: the folder's on empty space, an item's
+/// on an item. A left click outside only closes it.
+#[gpui::test]
+fn a_right_click_outside_an_open_menu_opens_the_menu_there(cx: &mut TestAppContext) {
+    let (view, cx, rows) = six_rows(cx);
+    let names = shown(&view, cx);
+    let (left, right) = (rows.left + px(40.), rows.end - px(30.));
+
+    right_press(cx, rows.at(right, 0.5));
+    assert_menu_at(&view, cx, rows.at(right, 0.5), false, "the first row");
+    assert_eq!(selected(&view, cx), [names[0].clone()]);
+
+    // Empty space left of that menu: the folder's menu, there, with nothing selected.
+    let blank = rows.at(left, 8.5);
+    right_press(cx, blank);
+    assert_menu_at(&view, cx, blank, true, "empty space");
+    assert!(selected(&view, cx).is_empty());
+
+    // Another row, above that menu: its menu, there.
+    let fourth = rows.at(left, 3.5);
+    right_press(cx, fourth);
+    assert_menu_at(&view, cx, fourth, false, "the fourth row");
+    assert_eq!(selected(&view, cx), [names[3].clone()]);
+
+    // A left press outside closes it and opens nothing.
+    press(cx, rows.at(left, 1.5));
+    assert!(view.update(cx, |v, _| v.context_menu.open.is_none()));
+}
+
+/// A press of `button` on the open menu's shadow, 10 px left of its panel and `down` below the
+/// panel's top, and its release. Returns the point under it in the main window.
+fn press_on_shadow(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+    button: MouseButton,
+    down: gpui::Pixels,
+) -> gpui::Point<gpui::Pixels> {
+    let (popup, placed) = level_popup(view, cx, 0).expect("placed");
+    let panel = view
+        .update(cx, |v, _| {
+            v.context_menu
+                .open
+                .as_ref()
+                .and_then(|m| m.panel_for_test(0).0)
+        })
+        .expect("the menu is drawn");
+    assert!(down < panel.size.height, "{down:?} is beside the panel");
+    let in_popup = point(panel.left() - px(10.), panel.top() + down);
+    // Under it in the main window (the test monitor is at 100%).
+    let zero = point(px(0.), px(0.));
+    let origin = cx.update(|window, _| crate::popup::to_screen(window, zero));
+    let below = point(
+        px((placed.left - 10 - origin.0) as f32),
+        px((placed.top - origin.1) as f32) + down,
+    );
+    let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+    popup_cx.simulate_mouse_down(in_popup, button, Modifiers::none());
+    cx.run_until_parked();
+    // The release goes where the press went, to the menu's window; once that is gone, to what is
+    // under the pointer.
+    if popups(cx).contains(&popup) {
+        popup_cx.simulate_mouse_up(in_popup, button, Modifiers::none());
+    } else {
+        cx.simulate_mouse_up(below, button, Modifiers::none());
+    }
+    cx.run_until_parked();
+    below
+}
+
+/// #600: the room around a menu's panel for its shadow isn't part of the menu: a right press there
+/// closes it and opens the menu of what is below, at that point, and a left press closes it.
+#[gpui::test]
+fn a_press_on_a_menus_shadow_acts_on_what_is_below(cx: &mut TestAppContext) {
+    let (view, cx, rows) = six_rows(cx);
+    let names = shown(&view, cx);
+    let x = rows.left + px(60.);
+    right_press(cx, rows.at(x, 0.5));
+    assert_menu_at(&view, cx, rows.at(x, 0.5), false, "the first row");
+
+    // Two rows down, over the third row: its menu.
+    let below = press_on_shadow(&view, cx, MouseButton::Right, rows.row * 2.);
+    assert_menu_at(&view, cx, below, false, "the shadow over the third row");
+    assert_eq!(selected(&view, cx), [names[2].clone()]);
+
+    // Five rows further down, below the last row: the folder's menu.
+    let below = press_on_shadow(&view, cx, MouseButton::Right, rows.row * 5.);
+    assert_menu_at(&view, cx, below, true, "the shadow over empty space");
+    assert!(selected(&view, cx).is_empty());
+
+    // A left press on the shadow closes it.
+    press_on_shadow(&view, cx, MouseButton::Left, rows.row);
+    assert!(view.update(cx, |v, _| v.context_menu.open.is_none()));
+}
+
+/// #600: the tab menu and the file list's menu take each other's place on a right click, as the
+/// file list's menus do.
+#[gpui::test]
+fn a_right_click_on_a_tab_or_the_list_replaces_the_other_menu(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\o", 3);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    cx.run_until_parked();
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    assert!(
+        bounds.size.height > row * 7.,
+        "need empty space below the rows: {bounds:?}"
+    );
+    let blank = point(
+        bounds.left() + crate::theme::list_inset() + px(40.),
+        bounds.top() + row * 6.5,
+    );
+    let new = format!("{} ›", t!("menu.new"));
+
+    right_press(cx, blank);
+    assert_eq!(
+        menu_labels(&view, cx).and_then(|l| l.first().cloned()),
+        Some(new.clone()),
+        "the folder's menu"
+    );
+    super::side_menus::right_click(cx, "tab-0");
+    assert!(
+        view.update(cx, |v, _| v.context_menu.open.is_none()),
+        "the folder's menu closed"
+    );
+    let labels = super::side_menus::labels(cx).expect("the tab's menu opens");
+    assert!(
+        labels.contains(&t!("sidebar.close_tab").into_owned()),
+        "{labels:?}"
+    );
+
+    right_press(cx, blank);
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.menu_labels()),
+        None,
+        "the tab's menu closed"
+    );
+    assert_eq!(
+        menu_labels(&view, cx).and_then(|l| l.first().cloned()),
+        Some(new),
+        "the folder's menu opens"
+    );
+}

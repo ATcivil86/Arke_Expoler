@@ -5,8 +5,9 @@
 //! belongs to. A popup is never activated and never takes focus: keys still go to that window,
 //! which keeps the menu's key context and actions, and a text box keeps editing. The panel is
 //! drawn as before (rounded, shadow, fade) with room around it for the shadow, and the window is
-//! sized to it. It can reach past the main window, up to the edge of the monitor's work area,
-//! like a Windows menu.
+//! sized to it. Only the panel takes the mouse: a press on the room for the shadow acts on what is
+//! below it, as beside a Windows menu. It can reach past the main window, up to the edge of the
+//! monitor's work area, like a Windows menu.
 //!
 //! Placement is done in physical screen pixels, so monitors with different scales line up:
 //! - at a point (a right-click): below and right of it, flipped up or left only where it doesn't
@@ -28,9 +29,9 @@ use gpui::popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOpt
 use crate::theme::UiFont as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, Size,
-    Styled as _, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
-    point, px, size,
+    IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels,
+    PlatformInput, Point, Render, Size, Styled as _, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowKind, WindowOptions, div, point, px, size,
 };
 
 /// Room around a panel for its shadow. Menus use `theme::elev_menu` (3 px down, sigma 10) and the
@@ -261,6 +262,9 @@ pub struct PopupState {
     group: Group,
     /// A popup opened at a point that was moved since (a drag image following the pointer).
     moved_to: Cell<Option<Moved>>,
+    /// The button of a press beside the panel that was handed to the window below (see
+    /// `PopupView`), whose release goes there too.
+    passing: Cell<Option<MouseButton>>,
 }
 
 /// Where a moved popup goes (physical screen pixels): its top-left corner at `at`, or, where it
@@ -437,6 +441,15 @@ impl PopupState {
         self.frame.set(Some(frame));
         self.left.set(left);
         if let Some(hwnd) = hwnd_of(window) {
+            // Only the panel takes the mouse: a press on the room around it for the shadow
+            // reaches what is below, as beside a File Explorer menu (#600).
+            let area = ScreenRect {
+                left: panel.left - frame.left,
+                top: panel.top - frame.top,
+                right: panel.right - frame.left,
+                bottom: panel.bottom - frame.top,
+            };
+            crate::win_popup::set_hit_area(hwnd, area);
             // Not now: the window answers the move at once, and GPUI is drawing it.
             cx.foreground_executor()
                 .spawn(async move { crate::win_popup::move_popup(hwnd, frame) })
@@ -449,6 +462,45 @@ impl PopupState {
     fn on_panel(&self, position: Point<Pixels>) -> bool {
         self.panel.get().is_some_and(|b| b.contains(&position))
     }
+
+    /// Where `position` (in this popup's window) is in window `main`, in its logical pixels;
+    /// `None` when it is outside that window or the popup isn't placed yet.
+    fn in_window(
+        &self,
+        position: Point<Pixels>,
+        main: AnyWindowHandle,
+        cx: &mut App,
+    ) -> Option<Point<Pixels>> {
+        let frame = self.frame.get()?;
+        let scale = self.monitor.get().scale;
+        let screen = (
+            frame.left as f32 + f32::from(position.x) * scale,
+            frame.top as f32 + f32::from(position.y) * scale,
+        );
+        main.update(cx, |_, window, _| {
+            let origin = window.bounds().origin;
+            let main_scale = window.scale_factor();
+            let at = point(
+                px(screen.0 / main_scale) - origin.x,
+                px(screen.1 / main_scale) - origin.y,
+            );
+            Bounds::new(Point::default(), window.viewport_size())
+                .contains(&at)
+                .then_some(at)
+        })
+        .ok()
+        .flatten()
+    }
+}
+
+/// Dispatches `event` in window `main` after the current one, as if it had happened there.
+fn pass_to(main: AnyWindowHandle, event: PlatformInput, cx: &mut App) {
+    cx.defer(move |cx| {
+        let _ = main.update(cx, |_, window, cx| {
+            let _ = window.dispatch_event(event, cx);
+            window.refresh();
+        });
+    });
 }
 
 fn phys(logical: f32, scale: f32) -> i32 {
@@ -495,6 +547,7 @@ pub fn open(
         window: Cell::new(None),
         group: group.clone(),
         moved_to: Cell::new(None),
+        passing: Cell::new(None),
     });
     // Made hidden over the monitor's work area, where it gets that monitor's scale, and large
     // enough for the panel's natural size; its first frame fits and places it, and shows it.
@@ -542,6 +595,7 @@ pub fn open(
                 state: view_state,
                 content,
                 dismiss,
+                main: owner,
                 owner: reads_owner.then_some(owner),
             })
         })
@@ -741,6 +795,8 @@ pub struct PopupView {
     state: Rc<PopupState>,
     content: Content,
     dismiss: Dismiss,
+    /// The window the popup belongs to, which takes the presses beside the panel.
+    main: AnyWindowHandle,
     /// The window whose views the content reads, drawn again after this popup draws.
     owner: Option<AnyWindowHandle>,
 }
@@ -760,11 +816,38 @@ impl Render for PopupView {
             return div().into_any_element();
         };
         let measured = Rc::clone(&self.state);
-        let beside = |state: Rc<PopupState>, dismiss: Dismiss| {
-            move |e: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-                if !state.on_panel(e.position) {
-                    dismiss(cx);
-                }
+        // A press on the shadow around the panel is outside the menu, on what is below it: the
+        // menu closes and the window the popup belongs to takes the press and its release, so a
+        // right press there opens the menu of what is under it, as beside File Explorer's menus
+        // (#600). Windows lets such presses through the popup (`win_popup::set_hit_area`); these
+        // are for the ones that still come here.
+        let main = self.main;
+        let state = Rc::clone(&self.state);
+        let dismiss = Rc::clone(&self.dismiss);
+        let down = move |e: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+            if state.on_panel(e.position) {
+                return;
+            }
+            let at = state.in_window(e.position, main, cx);
+            dismiss(cx);
+            let Some(at) = at else {
+                return;
+            };
+            state.passing.set(Some(e.button));
+            let mut event = e.clone();
+            event.position = at;
+            pass_to(main, PlatformInput::MouseDown(event), cx);
+        };
+        let state = Rc::clone(&self.state);
+        let up = move |e: &MouseUpEvent, _: &mut Window, cx: &mut App| {
+            if state.passing.get() != Some(e.button) {
+                return;
+            }
+            state.passing.set(None);
+            if let Some(at) = state.in_window(e.position, main, cx) {
+                let mut event = e.clone();
+                event.position = at;
+                pass_to(main, PlatformInput::MouseUp(event), cx);
             }
         };
         div()
@@ -774,14 +857,8 @@ impl Render for PopupView {
             .text_color(crate::theme::text())
             .ui_font()
             .text_size(crate::theme::fs_14())
-            // A left press on the shadow around the panel is outside the menu.
-            .on_mouse_down(
-                MouseButton::Left,
-                beside(Rc::clone(&self.state), Rc::clone(&self.dismiss)),
-            )
-            // A right press there keeps the menu open, as File Explorer's does (#600): only a
-            // left press on the shadow closes it.
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_any_mouse_down(down)
+            .capture_any_mouse_up(up)
             .child(
                 div()
                     .absolute()
