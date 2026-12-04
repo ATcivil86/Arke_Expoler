@@ -342,6 +342,73 @@ fn the_pane_row_works_from_the_keyboard(cx: &mut TestAppContext) {
 /// the list, as in File Explorer (#795), Alt+Down enters the panel, the arrows reach every
 /// control inside and Tab leaves it. The pane row (sort, view, preview, split...) is one Tab stop:
 /// Tab goes over its buttons in one step (#322).
+/// With subfolders as the default scope, the box still shows the folder until something is typed,
+/// as File Explorer's does: Tab goes on from the empty box to the folder's own files, not to an
+/// empty list of results, and the first character starts the subfolder search (#795).
+#[gpui::test]
+fn an_empty_search_box_leaves_the_folder_in_the_list(cx: &mut TestAppContext) {
+    use crate::explorer::scope::Scope;
+    let (_ws, cx) = window(cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.search_default = Scope::Subfolders, cx);
+        });
+    });
+    let stop = |cx: &mut VisualTestContext| {
+        tree(cx);
+        super::sidebar_keys::keyboard_stop(cx)
+    };
+    // The list's name and how many rows it has.
+    let list = |cx: &mut VisualTestContext| {
+        super::screen::connect(cx);
+        let screen = super::screen::Screen::read(cx);
+        let node = screen
+            .nodes()
+            .find(|n| n.made_as("file-list"))
+            .expect("a file list");
+        let rows = node
+            .descendants()
+            .iter()
+            .filter(|n| n.role() == "ListBoxOption")
+            .count();
+        (node.label().to_owned(), rows)
+    };
+    let folder = list(cx);
+    assert!(folder.1 > 0, "{folder:?}");
+
+    let mut tabs = 0;
+    while stop(cx) != "search" {
+        cx.simulate_keystrokes("tab");
+        tabs += 1;
+        assert!(tabs < 10, "Tab never reaches the search box");
+    }
+    let focused = super::screen::Screen::read(cx)
+        .focused()
+        .map_or_else(String::new, |n| n.label().to_owned());
+    assert!(
+        focused.contains("subfolders"),
+        "the box says where it will search: {focused}"
+    );
+    assert_eq!(
+        list(cx),
+        folder,
+        "the list stays the folder's while the box is empty"
+    );
+
+    cx.simulate_keystrokes("tab");
+    assert_eq!(stop(cx), "list0");
+    assert_eq!(list(cx), folder, "Tab reaches the folder's files");
+
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(stop(cx), "search");
+    cx.simulate_input("a");
+    let searching = list(cx).0;
+    assert!(
+        searching.contains("subfolders"),
+        "the first character searches the subfolders: {searching}"
+    );
+}
+
 #[gpui::test]
 fn tab_passes_the_search_panel_and_crosses_the_pane_row(cx: &mut TestAppContext) {
     use crate::explorer::scope::{PanelItem, Scope};

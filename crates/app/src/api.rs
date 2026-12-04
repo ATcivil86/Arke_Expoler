@@ -804,7 +804,7 @@ fn location_of(pane: &PaneInput<'_>) -> Location {
 
 /// What a search searches: `None` for the whole PC.
 fn search_root(explorer: &Explorer) -> Option<&Path> {
-    match explorer.scope() {
+    match explorer.active_scope() {
         Scope::Computer => None,
         Scope::Here | Scope::Subfolders => explorer
             .search

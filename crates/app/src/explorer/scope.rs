@@ -319,7 +319,16 @@ impl PcQuery {
 }
 
 impl Explorer {
+    /// The scope the box shows: the one waiting for the first character, else the one in use.
     pub(crate) const fn scope(&self) -> Scope {
+        match self.search.waiting {
+            Some(scope) => scope,
+            None => self.active_scope(),
+        }
+    }
+
+    /// The scope searched right now: `Here` while a chosen scope waits for something to search.
+    pub(crate) const fn active_scope(&self) -> Scope {
         match (self.search.mode, self.search.global) {
             (false, _) => Scope::Here,
             (true, false) => Scope::Subfolders,
@@ -327,9 +336,24 @@ impl Explorer {
         }
     }
 
-    /// Change scope: keep the typed text and rerun for the new scope.
+    /// Change scope: keep the typed text and rerun for the new scope. With nothing typed yet,
+    /// subfolders and this PC wait for the first character and the list stays the folder's, as
+    /// File Explorer's search box does: the keyboard goes on from the box to the files (#795).
     pub(crate) fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
-        if scope == self.scope() {
+        let waited = self.search.waiting.take();
+        if scope != Scope::Here && !self.search.mode && self.nothing_to_search() {
+            self.search.waiting = Some(scope);
+            if waited != Some(scope) {
+                self.refresh_placeholders(&rust_i18n::locale(), cx);
+                cx.notify();
+            }
+            return;
+        }
+        if waited.is_some() {
+            self.refresh_placeholders(&rust_i18n::locale(), cx);
+            cx.notify();
+        }
+        if scope == self.active_scope() {
             // "Subfolders" again while searching one folder ("Search in this folder"): back to
             // the whole folder shown.
             if scope == Scope::Subfolders && self.search.within.take().is_some() {
@@ -378,11 +402,13 @@ impl Explorer {
         self.search.within = (!here).then_some(dir);
         // Walk again from the new root.
         self.search.root = None;
-        if self.scope() == Scope::Subfolders {
+        if self.active_scope() == Scope::Subfolders {
             self.refresh_placeholders(&rust_i18n::locale(), cx);
             self.update_search(cx);
         } else {
             self.set_scope(Scope::Subfolders, cx);
+            // Already waiting for subfolders: the box names the new root all the same.
+            self.refresh_placeholders(&rust_i18n::locale(), cx);
         }
         self.panel.cursor = PanelItem::Scope(Scope::Subfolders);
         self.focus_filter_input(window, cx);
@@ -693,7 +719,7 @@ impl Explorer {
         self.pc_query.task = Some(cx.spawn(async move |this, cx| {
             let found = search.await;
             let _ = this.update(cx, |this, cx| {
-                if this.pc_query.serial != serial || this.scope() != Scope::Computer {
+                if this.pc_query.serial != serial || this.active_scope() != Scope::Computer {
                     return;
                 }
                 let results =
@@ -715,7 +741,7 @@ impl Explorer {
             return;
         };
         self.pc_query.watch = Some(cx.observe(&global, |this: &mut Self, global, cx| {
-            if this.scope() != Scope::Computer {
+            if this.active_scope() != Scope::Computer {
                 return;
             }
             let count = global.read(cx).total_count();

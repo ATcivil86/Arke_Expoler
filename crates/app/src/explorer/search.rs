@@ -19,6 +19,10 @@ pub(crate) struct Search {
     pub(super) service: SearchService,
     /// The filter box is in search mode (subfolders or this PC).
     pub(crate) mode: bool,
+    /// A scope chosen with nothing typed yet (Ctrl+F with subfolders as the default, the scope
+    /// panel): shown in the box, applied with the first character, so until then the list stays
+    /// the folder's (#795). `mode` is off meanwhile.
+    pub(crate) waiting: Option<super::scope::Scope>,
     /// Search scope is the whole PC (`mode` is also true; results come from the index).
     pub(super) global: bool,
     /// Root and include-hidden flag of the running walk. If neither changes, only the query is
@@ -49,6 +53,7 @@ impl Search {
         Self {
             service,
             mode: false,
+            waiting: None,
             global: false,
             root: None,
             within: None,

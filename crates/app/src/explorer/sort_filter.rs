@@ -366,6 +366,15 @@ impl Explorer {
     }
 
     pub(super) fn on_query_changed(&mut self, cx: &mut Context<Self>) {
+        // The first character: the scope chosen with the box empty starts searching (#795).
+        if let Some(scope) = self.search.waiting
+            && !self.nothing_to_search()
+        {
+            self.set_scope(scope, cx);
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            cx.notify();
+            return;
+        }
         if self.search.mode {
             self.update_search(cx);
         } else {
@@ -384,6 +393,12 @@ impl Explorer {
         }
         self.query.clear();
         self.filter_terms.clear();
+        // A scope still waiting for the first character goes too, with its "Search in this
+        // folder" root.
+        if self.search.waiting.take().is_some() {
+            self.search.within = None;
+            self.refresh_placeholders(&rust_i18n::locale(), cx);
+        }
         self.set_search_mode(false, cx);
         self.ensure_filtered(cx);
     }
@@ -452,10 +467,10 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let next = if self.search.mode {
-            scope::Scope::Here
-        } else {
+        let next = if self.scope() == scope::Scope::Here {
             scope::Scope::Subfolders
+        } else {
+            scope::Scope::Here
         };
         self.set_scope(next, cx);
         self.focus_filter_input(window, cx);
