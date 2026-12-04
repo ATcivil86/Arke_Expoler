@@ -336,7 +336,7 @@ impl PopupState {
             // Not now: the window answers the move at once, while the app is busy with the event
             // that moved it.
             cx.foreground_executor()
-                .spawn(async move { crate::win_popup::move_popup(hwnd, moved) })
+                .spawn(async move { crate::os_popup::move_popup(hwnd, moved) })
                 .detach();
         }
     }
@@ -449,10 +449,10 @@ impl PopupState {
                 right: panel.right - frame.left,
                 bottom: panel.bottom - frame.top,
             };
-            crate::win_popup::set_hit_area(hwnd, area);
+            crate::os_popup::set_hit_area(hwnd, area);
             // Not now: the window answers the move at once, and GPUI is drawing it.
             cx.foreground_executor()
-                .spawn(async move { crate::win_popup::move_popup(hwnd, frame) })
+                .spawn(async move { crate::os_popup::move_popup(hwnd, frame) })
                 .detach();
         }
         self.group.refresh(cx);
@@ -902,7 +902,7 @@ pub fn rect_to_screen(window: &Window, bounds: Bounds<Pixels>) -> ScreenRect {
 /// Lets the mouse through popup `window` (a menu fading out): presses reach Arke's window below.
 pub fn pass_mouse_through(window: &Window) {
     if let Some(hwnd) = hwnd_of(window) {
-        crate::win_popup::pass_mouse_through(hwnd);
+        crate::os_popup::pass_mouse_through(hwnd);
     }
 }
 
@@ -935,7 +935,7 @@ fn hwnd_of(window: &Window) -> Option<isize> {
 
 #[cfg(not(any(test, feature = "test-support")))]
 fn monitors() -> Vec<Monitor> {
-    crate::win_popup::monitors()
+    crate::os_popup::monitors()
 }
 
 #[cfg(any(test, feature = "test-support"))]

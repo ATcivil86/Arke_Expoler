@@ -23,6 +23,8 @@ pub mod assets;
 pub mod components;
 pub mod keynav;
 pub mod motion;
+#[cfg(not(windows))]
+mod other_popup;
 pub mod popup;
 pub mod press;
 pub mod reorder;
@@ -31,4 +33,10 @@ pub mod slider;
 pub mod splitter;
 pub mod text_input;
 pub mod theme;
+#[cfg(windows)]
 mod win_popup;
+// What popups ask of the system, by the same names on each.
+#[cfg(not(windows))]
+use other_popup as os_popup;
+#[cfg(windows)]
+use win_popup as os_popup;
