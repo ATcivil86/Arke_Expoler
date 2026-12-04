@@ -119,9 +119,9 @@ enum Status {
 }
 
 struct Playback {
-    texture: gpui::SharedTexture,
+    texture: crate::platform::SharedTexture,
     /// The ring the picture moved to after a size change, drawn from its first frame on.
-    next_ring: Option<gpui::SharedTexture>,
+    next_ring: Option<crate::platform::SharedTexture>,
     /// A frame has arrived; until then the poster frame stays.
     shown: bool,
     position: f64,
@@ -191,8 +191,8 @@ fn clock(seconds: f64) -> String {
 }
 
 /// A new ring of textures from a host's handles; its first frame is texture 0.
-fn ring(handles: Vec<u64>, width: u32, height: u32) -> gpui::SharedTexture {
-    gpui::SharedTexture {
+fn ring(handles: Vec<u64>, width: u32, height: u32) -> crate::platform::SharedTexture {
+    crate::platform::SharedTexture {
         id: NEXT_RING.fetch_add(1, Ordering::Relaxed),
         handles: Arc::from(handles),
         current: Arc::new(AtomicUsize::new(0)),
@@ -752,11 +752,12 @@ impl PreviewPane {
         if !play.shown {
             return None;
         }
-        let picture = gpui::surface(play.texture.clone())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full();
+        #[cfg(windows)]
+        let picture = gpui::surface(play.texture.clone());
+        // Only Windows draws another process's textures: no video plays elsewhere yet.
+        #[cfg(not(windows))]
+        let picture = div();
+        let picture = picture.absolute().top_0().left_0().size_full();
         let controls = (view.controls.shown || view.controls.fading)
             .then(|| self.video_controls(view, play, cx))
             .map(|bar| {

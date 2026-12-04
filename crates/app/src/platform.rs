@@ -54,6 +54,13 @@ pub(crate) use unported::VirtualDrop;
 #[cfg(windows)]
 pub(crate) use windows::virtual_drop::VirtualDrop;
 
+#[cfg(windows)]
+pub(crate) use gpui::SharedTexture;
+/// A ring of textures a video host draws frames into and shares with Arke, which GPUI draws as a
+/// surface (Windows: Direct3D 11 textures, `gpui::SharedTexture`).
+#[cfg(not(windows))]
+pub(crate) use unported::SharedTexture;
+
 /// The system's handle to dropped or copied data, which a [`VirtualDrop`] is taken from
 /// (Windows: an `IDataObject`). Only the fake shell of the tests holds one.
 #[cfg(all(windows, test))]

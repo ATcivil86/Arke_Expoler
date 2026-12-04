@@ -129,6 +129,7 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
 /// drive root `%1` ends in a backslash (`"C:\"`), which the command line rules read as an escaped
 /// quote: the argument arrives as `C:"`. The quote is the leftover of that, so it goes and the
 /// backslash comes back.
+#[cfg(windows)]
 fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
     let mut units: Vec<u16> = platform::sys::os_str_to_wide(arg);
     if units.last() == Some(&u16::from(b'"')) {
@@ -138,6 +139,13 @@ fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
         }
     }
     PathBuf::from(platform::sys::os_string_from_wide(&units))
+}
+
+/// A folder argument: other systems pass arguments whole, with no quoting rules to undo, and its
+/// bytes stay as they are.
+#[cfg(not(windows))]
+fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
+    PathBuf::from(arg)
 }
 
 impl Args {

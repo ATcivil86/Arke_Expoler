@@ -9,6 +9,8 @@
 //! listener, a video player) has none here: it is an enum without variants.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::platform::error::PlatformError;
 use crate::platform::types::OpProgress;
@@ -44,6 +46,40 @@ impl VirtualDrop {
         match self {}
     }
 }
+
+/// A ring of textures a video host draws frames into, as GPUI has it on Windows. Nothing draws
+/// one here: no video plays (`Shell::open_video` finds no player), so none is made.
+#[derive(Clone, Debug)]
+pub(crate) struct SharedTexture {
+    /// Names the ring.
+    pub(crate) id: u64,
+    /// The ring's textures, as handles valid in this process.
+    pub(crate) handles: Arc<[u64]>,
+    /// Which of them holds the frame to draw.
+    pub(crate) current: Arc<AtomicUsize>,
+    /// The textures' width in pixels.
+    pub(crate) width: u32,
+    /// The textures' height in pixels.
+    pub(crate) height: u32,
+}
+
+impl SharedTexture {
+    /// The texture holding the frame to draw.
+    pub(crate) fn current_index(&self) -> usize {
+        self.current.load(Ordering::Acquire)
+    }
+}
+
+impl PartialEq for SharedTexture {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && Arc::ptr_eq(&self.current, &other.current)
+            && self.handles == other.handles
+            && (self.width, self.height) == (other.width, other.height)
+    }
+}
+
+impl Eq for SharedTexture {}
 
 /// "Open folders in Arke": no file manager to stand in for here, so nothing is registered,
 /// watched or hooked, and nothing calls Arke to open a folder.
