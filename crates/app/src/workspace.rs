@@ -535,7 +535,11 @@ impl Workspace {
             cx.notify();
         });
         let redraw = crate::redraw::follow(
-            Stores::SHELF | Stores::WORKSPACES | Stores::PREFS | Stores::UPDATE,
+            Stores::SHELF
+                | Stores::WORKSPACES
+                | Stores::PREFS
+                | Stores::UPDATE
+                | Stores::ADMIN_PROGRAMS,
             cx,
         );
         // Remember window position and size once moving or resizing settles.

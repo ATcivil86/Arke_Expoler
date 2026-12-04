@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use arke_core::folder_handler::Registry;
 use arke_core::folder_handler::machine::{self, Machine};
-use gpui::{App, Global};
+use gpui::{App, BorrowAppContext as _, Global};
 
 /// `arke.exe --register-elevated "<exe>"`: registers the class machine-wide for `<exe>`.
 pub(crate) const REGISTER_ARG: &str = "--register-elevated";
@@ -140,8 +140,9 @@ impl Status {
     }
 }
 
-/// The worker's state in the app: what Settings shows, and where "Fix" sends its job.
-struct State {
+/// The worker's state in the app: what Settings shows (following it, `redraw.rs`), and where
+/// "Fix" sends its job.
+pub(crate) struct State {
     status: Status,
     jobs: flume::Sender<Job>,
 }
@@ -175,8 +176,7 @@ pub(crate) fn start(machine: Arc<dyn MachineClass>, cx: &mut App) -> flume::Send
         while let Ok(status) = statuses.recv_async().await {
             cx.update(|cx| {
                 if cx.try_global::<State>().is_some() {
-                    cx.global_mut::<State>().status = status;
-                    cx.refresh_windows();
+                    cx.update_global::<State, _>(|state, _| state.status = status);
                 }
             });
         }
@@ -203,7 +203,6 @@ pub(crate) fn fix(cx: &mut App) {
 pub(crate) fn set_for_test(status: Status, cx: &mut App) -> flume::Receiver<Job> {
     let (jobs, queue) = flume::unbounded();
     cx.set_global(State { status, jobs });
-    cx.refresh_windows();
     queue
 }
 

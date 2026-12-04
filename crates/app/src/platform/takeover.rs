@@ -49,6 +49,13 @@ pub(crate) use super::windows::machine_class::{
     fix as fix_admin_programs, status as admin_programs_status,
 };
 
+/// Redraws the view of `cx` when what Settings shows about programs run as administrator changes
+/// (`redraw::follow`).
+#[cfg(windows)]
+pub(crate) fn observe_admin_programs<V: 'static>(cx: &mut gpui::Context<V>) -> gpui::Subscription {
+    cx.observe_global::<super::windows::machine_class::State>(|_, cx| cx.notify())
+}
+
 // The registration that makes Arke the file manager: whether this process may touch it, keeping
 // it in step with the setting, `--restore-explorer`, and what it is now (for a bug report).
 #[cfg(windows)]
