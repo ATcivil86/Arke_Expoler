@@ -119,29 +119,29 @@ impl Handler {
         })
     }
 
-    /// At startup with the setting on: when the per-user COM class starts no Arke (nothing there,
-    /// an exe that was moved or deleted, a value Arke doesn't write), deletes it and writes it
-    /// again for this exe, before [`Self::sync`] (#750, #793). One registry read when it is fine.
-    /// A class registered by another copy of Arke that is still there is left to `sync`, which
-    /// points everything at the copy that runs, as it always has: the settings file, and with it
-    /// the setting, is the same for every copy of this account (a portable copy has its own and
-    /// never gets here), so no copy owns the setting more than another.
+    /// At startup with the setting on: deletes the per-user COM class and writes it again for
+    /// this exe, before [`Self::sync`] (#750, #793). Every time, not only when it looks wrong:
+    /// once COM failed to start an exe that was gone (a copy run from Downloads and deleted), it
+    /// keeps answering "Class not registered" even after the value names an exe that is there,
+    /// until the key is created anew, and no read tells that apart. One read for the log, a
+    /// delete and a write, on this thread. Arke's class object is registered by then, so a
+    /// request in between still reaches this Arke. Another copy of Arke that registered last
+    /// gives way to the copy that runs, as `sync` always did: the setting is the same for every
+    /// copy of this account (a portable copy never gets here).
     pub(crate) fn repair_com_server(&self) {
         let exists = |path: &Path| path.exists();
-        match folder_handler::com_server(&*self.registry, &self.exe, &exists) {
-            Ok(server) if server.needs_repair() => {
-                match folder_handler::repair_com_class(&*self.registry, &*self.backup, &self.exe) {
-                    Ok(_) => log::info!(
-                        "folder handler: COM class repaired ({server:?}), now {}",
-                        self.exe.display()
-                    ),
-                    Err(err) => log::warn!(
-                        "folder handler: cannot repair the COM class ({server:?}): {err}"
-                    ),
-                }
+        let server = match folder_handler::com_server(&*self.registry, &self.exe, &exists) {
+            Ok(server) => format!("{server:?}"),
+            Err(err) => format!("unreadable: {err}"),
+        };
+        match folder_handler::repair_com_class(&*self.registry, &*self.backup, &self.exe) {
+            Ok(_) => log::info!(
+                "folder handler: COM class written anew (was {server}) for {}",
+                self.exe.display()
+            ),
+            Err(err) => {
+                log::warn!("folder handler: cannot write the COM class anew ({server}): {err}");
             }
-            Ok(_) => {}
-            Err(err) => log::warn!("folder handler: cannot read the COM class: {err}"),
         }
     }
 
@@ -810,11 +810,11 @@ mod tests {
         assert!(received.try_recv().is_err());
     }
 
-    /// At startup the COM class is written again when it starts no Arke: an exe that is gone, or
-    /// a value Arke doesn't write (#750, #793). This exe, or another copy that is still there,
-    /// is left as it is (`sync` decides about the other copy, as before).
+    /// At startup the COM class is written anew for this exe whatever it held: this exe (COM may
+    /// still remember an exe that was gone), an exe that is gone, a value Arke doesn't write, or
+    /// another copy that is still there (#750, #793).
     #[test]
-    fn a_com_class_that_starts_no_arke_is_written_again_at_startup() {
+    fn the_com_class_is_written_anew_at_startup() {
         let reg = Arc::new(MemoryRegistry::default());
         let backup = Arc::new(MemoryBackup::default());
         let exe = PathBuf::from(r"C:\Apps\Arke\arke.exe");
@@ -827,7 +827,8 @@ mod tests {
         let ours = r#""C:\Apps\Arke\arke.exe""#;
         let writes = reg.writes();
         handler.repair_com_server();
-        assert_eq!(reg.writes(), writes, "this exe: nothing written");
+        assert_eq!(reg.writes(), writes + 1, "this exe: written anew");
+        assert_eq!(reg.text(COM_SERVER, "").as_deref(), Some(ours), "this exe");
 
         let tmp = tempfile::tempdir().unwrap();
         let gone = tmp.path().join("moved").join("arke.exe");
@@ -846,8 +847,8 @@ mod tests {
         handler.repair_com_server();
         assert_eq!(
             reg.text(COM_SERVER, "").as_deref(),
-            Some(theirs.as_str()),
-            "another copy that is there"
+            Some(ours),
+            "another copy that is there gives way to the one that runs"
         );
     }
 

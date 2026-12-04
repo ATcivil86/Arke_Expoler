@@ -2,10 +2,10 @@
 default: patch
 ---
 
-With "Open folders in Arke" on, Arke checks at startup that the registration other programs' "Show in folder" goes through still starts Arke, and writes it again when it points at an Arke that was moved or deleted, or was damaged (#750, #793)
+Other programs' "Show in folder" no longer keeps failing with "Class not registered" after an Arke they used to start was moved or deleted: with "Open folders in Arke" on, Arke writes the registration they go through anew at every startup (#750, #793)
 
 <!-- zh-TW -->
-開啟「用 Arke 開啟資料夾」時，Arke 啟動時會檢查其他程式「在資料夾中顯示」所用的登錄是否還能啟動 Arke；若指向已移動或刪除的 Arke，或已損壞，就重新寫入 (#750, #793)
+Arke 被移動或刪除後，其他程式的「在資料夾中顯示」不會再一直出現「沒有註冊類別」：開啟「用 Arke 開啟資料夾」時，Arke 每次啟動都會重新寫入它們所用的登錄 (#750, #793)
 
 <!-- zh-CN -->
-开启“用 Arke 打开文件夹”时，Arke 启动时会检查其他程序“在文件夹中显示”所用的注册是否还能启动 Arke；若指向已移动或删除的 Arke，或已损坏，就重新写入 (#750, #793)
+Arke 被移动或删除后，其他程序的“在文件夹中显示”不会再一直出现“没有注册类”：开启“用 Arke 打开文件夹”时，Arke 每次启动都会重新写入它们所用的注册 (#750, #793)

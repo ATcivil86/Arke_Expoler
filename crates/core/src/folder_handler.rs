@@ -489,16 +489,6 @@ pub enum ComServer {
     Broken,
 }
 
-impl ComServer {
-    /// Whether COM can't start any Arke from it, so [`repair_com_class`] deletes it and writes
-    /// it again. Another copy that is still there is not broken: which copy the registration
-    /// points at is [`apply`]'s to decide, as it always was (the copy that runs takes it).
-    #[must_use]
-    pub fn needs_repair(&self) -> bool {
-        matches!(self, Self::Missing | Self::Gone(_) | Self::Broken)
-    }
-}
-
 /// What the per-user registration of Arke's COM class starts, compared with `exe` (#750, #793).
 /// One registry read; `exists` is only asked about an exe other than `exe`.
 ///
@@ -526,9 +516,11 @@ pub fn com_server(
 }
 
 /// Deletes the per-user registration of Arke's COM class and writes it again for `exe`, with
-/// its backup entry: for a registration [`com_server`] found broken. Deleting first also drops
-/// a value of another type, which writing over it would not always fix; the backup never takes
-/// the broken value for one to put back.
+/// its backup entry. Deleting the key, not only writing the value, is what makes COM read it
+/// again: once COM failed to start an exe that was gone, it keeps answering "Class not
+/// registered" for the class, even after the value names an exe that is there, until the key
+/// is created anew (ARM 12-04, #750, #793). Deleting first also drops a value of another type;
+/// the backup never takes the old value for one to put back.
 ///
 /// # Errors
 /// As [`apply`].
@@ -1077,11 +1069,11 @@ mod tests {
         );
     }
 
-    /// At startup the COM class is checked with one read: this exe and another copy that is
-    /// still there need no repair; nothing, an exe that is gone and a value Arke doesn't write do
+    /// What the COM class starts is told with one read (for the startup log): this exe, another
+    /// copy that is still there, nothing, an exe that is gone, or a value Arke doesn't write
     /// (#750, #793). Whether a file exists is only asked about another exe.
     #[test]
-    fn tells_which_com_registrations_need_a_repair() {
+    fn tells_what_the_com_registration_starts() {
         let reg = MemoryRegistry::default();
         let asked = Mutex::new(Vec::new());
         let exists = |present: bool| {
@@ -1114,12 +1106,6 @@ mod tests {
             reg.put_raw(COM_SERVER, "", broken);
             assert_eq!(check(true), ComServer::Broken);
         }
-
-        assert!(ComServer::Missing.needs_repair());
-        assert!(ComServer::Gone(PathBuf::from(other)).needs_repair());
-        assert!(ComServer::Broken.needs_repair());
-        assert!(!ComServer::This.needs_repair());
-        assert!(!ComServer::Other(PathBuf::from(other)).needs_repair());
     }
 
     /// The repair deletes the broken value and writes the class again for this exe; the backup
