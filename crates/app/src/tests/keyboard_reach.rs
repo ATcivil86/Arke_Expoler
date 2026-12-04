@@ -426,8 +426,18 @@ const SURFACES: &[Surface] = &[
             on_a_file(ws, cx);
             cx.simulate_keystrokes("ctrl-l");
             cx.simulate_input(r"C:\w\");
-            cx.run_until_parked();
-            cx.simulate_keystrokes("down");
+            // The folders under what is typed are listed in the background: Down opens their
+            // menu once they are in, so it is pressed until it does (a slow machine took a while).
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                cx.run_until_parked();
+                cx.simulate_keystrokes("down");
+                cx.run_until_parked();
+                if menu_root(&Screen::read(cx)).is_some() || Instant::now() > deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
         },
         sources: &["menu:explorer/path_bar.rs"],
     },
