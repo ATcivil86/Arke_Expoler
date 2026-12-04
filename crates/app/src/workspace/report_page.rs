@@ -281,13 +281,11 @@ fn refresh_draft(cx: &mut App) {
                     d.text = Some(text);
                     d.loading = false;
                     cx.set_global(d);
-                    cx.refresh_windows();
                 }
             });
         }
     })
     .detach();
-    cx.refresh_windows();
 }
 
 /// What to copy or save: the text the card shows when it is ready, plus the options to prepare
@@ -342,7 +340,6 @@ impl Workspace {
                     if ok && let Some(url) = &url {
                         open_url(url, cx);
                     }
-                    cx.refresh_windows();
                 });
             }
         })
@@ -364,7 +361,6 @@ impl Workspace {
             if let Ok(result) = rx.recv_async().await {
                 cx.update(|cx| {
                     cx.set_global(ReportNote(Some(result.map_err(|e| e.to_string()))));
-                    cx.refresh_windows();
                 });
             }
         })
@@ -426,7 +422,6 @@ impl Workspace {
                         })
                         .map_err(|e| e.to_string());
                     cx.set_global(ReportNote(Some(note)));
-                    cx.refresh_windows();
                 });
             }
         })
@@ -622,7 +617,6 @@ impl Workspace {
         d.text = Some(text);
         d.loading = false;
         cx.set_global(d);
-        cx.refresh_windows();
     }
 }
 

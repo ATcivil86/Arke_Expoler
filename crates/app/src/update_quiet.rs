@@ -549,7 +549,6 @@ pub(crate) fn restart_now(cx: &mut App) {
         return;
     }
     q.restart_waiting = true;
-    cx.refresh_windows();
     cx.spawn(async |cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(2)).await;

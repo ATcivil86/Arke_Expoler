@@ -34,8 +34,6 @@ fn search_history_card(s: &Settings, cx: &mut App) -> AnyElement {
             |_: &ClickEvent, _, cx: &mut App| {
                 let store = crate::search_history::SearchHistory::global(cx);
                 store.update(cx, crate::search_history::SearchHistory::clear);
-                // The settings page doesn't observe the history; redraw so the button goes away
-                cx.refresh_windows();
             },
         )
     } else {
@@ -90,7 +88,6 @@ fn service_control(cx: &App) -> AnyElement {
         move |_: &ClickEvent, _, cx: &mut App| {
             if let Some(global) = crate::global_search::GlobalSearch::global(cx) {
                 global.update(cx, |g, cx| g.set_service(!installed, cx));
-                cx.refresh_windows();
             }
         },
     );
@@ -104,7 +101,6 @@ fn service_control(cx: &App) -> AnyElement {
         |_: &ClickEvent, _, cx: &mut App| {
             if let Some(global) = crate::global_search::GlobalSearch::global(cx) {
                 global.update(cx, |g, cx| g.set_service(true, cx));
-                cx.refresh_windows();
             }
         },
     );

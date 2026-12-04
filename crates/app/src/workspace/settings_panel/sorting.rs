@@ -229,8 +229,6 @@ fn folder_views_card(s: &Settings, cx: &mut App) -> AnyElement {
             |_: &ClickEvent, _, cx: &mut App| {
                 let store = crate::folder_views::FolderViewStore::global(cx);
                 store.update(cx, crate::folder_views::FolderViewStore::clear);
-                // The settings page doesn't observe the memory; redraw so the button goes away
-                cx.refresh_windows();
             },
         )
     } else {

@@ -793,7 +793,6 @@ impl UpdateState {
 
     pub(crate) fn set(cx: &mut App, state: Self) {
         cx.set_global(state);
-        cx.refresh_windows();
     }
 
     #[cfg(test)]

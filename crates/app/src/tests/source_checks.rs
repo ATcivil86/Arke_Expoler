@@ -1621,3 +1621,55 @@ fn test_hooks(source: &str) -> Vec<(usize, String)> {
     }
     found
 }
+
+/// Files that redraw every window, with how many times and why: a change that reaches everything
+/// drawn, or state no view can follow. Everything else changes a store or a global through `cx`,
+/// and the views that draw it follow it (`redraw::follow`).
+const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
+    (
+        "follow_settings.rs",
+        2,
+        "the language, and Windows' names for file types: every text drawn can change",
+    ),
+    (
+        "workspace/pindrop.rs",
+        1,
+        "the pin zone's folder check during a drag (PinDrop, listed in NOT_DRAWN)",
+    ),
+    (
+        "workspace/welcome.rs",
+        8,
+        "the guide (Guide, listed in NOT_DRAWN): observing it would redraw forever",
+    ),
+];
+
+/// A view redraws when what it draws changes, not because every window was redrawn: outside test
+/// code, `refresh_windows` is only where [`WINDOW_REFRESHES`] says, as often as it says.
+#[test]
+fn window_refreshes_are_listed() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut problems = Vec::new();
+    for (name, path) in rust_sources(&dir) {
+        if name == "tests.rs" || name.starts_with("tests/") || name.ends_with("/tests.rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let found = non_test_lines(&source)
+            .into_iter()
+            .filter(|(_, code, _)| code.contains("refresh_windows"))
+            .count();
+        let listed = WINDOW_REFRESHES
+            .iter()
+            .find(|(file, _, _)| *file == name)
+            .map_or(0, |(_, count, _)| *count);
+        if found != listed {
+            problems.push(format!(
+                "app/{name}: refresh_windows {found} times, listed {listed}. Change the state \
+                 through cx (a store's notify, set_global, update_global) and have the views that \
+                 draw it follow it (redraw::follow); if every window really must redraw, list it \
+                 in WINDOW_REFRESHES with the reason"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
