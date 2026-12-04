@@ -1464,3 +1464,39 @@ fn dragging_in_the_search_box_while_typing_selects_text(cx: &mut TestAppContext)
     assert!(searching(cx, &view));
     assert!(!input.read_with(cx, |i, _| i.selection().is_empty()));
 }
+
+/// #806: a split tab whose active side is in the column view previews in that side's own last
+/// column only; no shared preview is drawn beside it to say so. Back in another view, the shared
+/// preview is back.
+#[gpui::test]
+fn the_column_view_side_of_a_split_has_no_shared_preview(cx: &mut TestAppContext) {
+    use crate::explorer::ViewMode;
+    let (ws, left, cx) = open_deep(cx, 1700.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));
+    });
+    let right = split(&ws, &left, cx);
+    settle(cx);
+    assert!(
+        ws.update(cx, |ws, _| ws.shared_preview_for_test())
+            .is_some(),
+        "the details view gets the shared preview"
+    );
+    right.update(cx, |v, cx| v.pick_view_mode(ViewMode::Columns, cx));
+    settle(cx);
+    assert!(
+        ws.update(cx, |ws, _| ws.shared_preview_for_test())
+            .is_none(),
+        "the column view previews in its own last column"
+    );
+    assert!(cx.debug_bounds("shared-preview").is_none());
+
+    right.update(cx, |v, cx| v.pick_view_mode(ViewMode::Details, cx));
+    settle(cx);
+    assert!(
+        ws.update(cx, |ws, _| ws.shared_preview_for_test())
+            .is_some(),
+        "back in the details view, the shared preview is back"
+    );
+}

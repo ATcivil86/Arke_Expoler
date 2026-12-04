@@ -138,7 +138,9 @@ impl ColumnView {
 }
 
 impl Explorer {
-    pub(super) fn columns_active(&self) -> bool {
+    /// In the column view (not showing search results). Its preview is its own last column, so
+    /// a split tab draws no shared preview for this side (#806).
+    pub(crate) fn columns_active(&self) -> bool {
         self.view_mode == ViewMode::Columns && !self.search.mode
     }
 
