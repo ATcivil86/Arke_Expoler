@@ -51,6 +51,11 @@ Code that only exists on Windows by nature (the uninstaller, the legacy tools) i
 `#[cfg(windows)]` and may call `arke_platform::windows` directly. Everything else goes through the
 facades, so a port adds modules instead of editing shared code.
 
+On systems Arke isn't ported to, the facades take stand-ins by the same names from
+`crates/app/src/platform/unported.rs`: they find nothing, do nothing, or fail as unsupported, so
+the app builds there and shared code can't come to depend on Windows unnoticed. A port replaces
+them with a module of its own.
+
 ## Shared helpers
 
 Use these instead of writing another copy:

@@ -5,8 +5,13 @@ pub(crate) use arke_platform::tray::TrayCommand;
 
 // Showing or hiding the icon, the menu's "Open folders in Arke" check mark and update entry, and
 // taking the icon away before Arke quits
+#[cfg(not(windows))]
+pub(crate) use super::unported::tray::{remove, set_takeover, set_update, set_visible};
 #[cfg(windows)]
 pub(crate) use super::windows::tray::{remove, set_takeover, set_update, set_visible};
+
+#[cfg(not(windows))]
+pub(crate) use super::unported::tray::install;
 
 /// Sets up the command receiver (once); the icon is shown separately with [`set_visible`]. UI
 /// thread.

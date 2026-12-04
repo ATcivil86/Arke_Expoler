@@ -9,6 +9,10 @@ fn user_agent() -> String {
     format!("Arke/{}", crate::build_info::VERSION)
 }
 
+// Where Arke isn't ported: every request fails.
+#[cfg(not(windows))]
+pub(crate) use super::unported::http::{get_resumed_via, get_text, get_text_via};
+
 /// GETs `url` and returns the body as text.
 #[cfg(windows)]
 pub(crate) fn get_text(url: &str, headers: &[&str]) -> Result<String, HttpError> {
