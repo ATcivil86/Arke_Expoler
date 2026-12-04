@@ -10,6 +10,7 @@ I'm not accepting pull requests right now; they are closed automatically. Arke i
 project, and I want to be able to stand behind every line in it: understand it, test it on my own
 machine, and keep the same standard everywhere. Reviewing outside code properly takes me longer
 than writing it, and it's hard to tell whether a contributor understands the code they're sending.
+I plan to open them around 1.0.
 
 What helps most is an issue: a bug with the steps to reproduce it (Settings › About › Report a
 problem copies the version and the recent log for you), or an idea with what you are trying to do.

@@ -411,6 +411,84 @@ necesitaría.
 
 </details>
 
+## Lo que Arke no hará
+
+Algunas peticiones se repiten una y otra vez, y la respuesta ya está decidida. Aquí está lo que Arke no
+hará, por qué y qué usar en su lugar, para que no tenga que abrir una incidencia y esperar la misma
+respuesta. Las incidencias que piden estas cosas se cierran con un enlace a esta sección.
+
+### Complementos o extensiones que se ejecuten dentro de Arke
+
+Arke sustituye a un programa que abre cientos de veces al día. Cuando un código dentro de él falla, se
+bloquea o se cierra, es Arke el que parece roto, y no se puede saber de quién era el código. Una API de
+complementos además tendría que seguir siendo compatible durante años y, con un solo mantenedor,
+frenaría cada cambio en el propio código de Arke. Por eso incluso las extensiones del menú contextual
+que carga el propio Windows se ejecutan en un proceso aparte, nunca en Arke. Un entorno aislado no
+cambia esto: los comandos, paneles y ajustes de un complemento seguirían viviendo en los menús, la
+barra lateral y las operaciones con archivos de Arke.
+
+**En su lugar:** otros programas trabajan con Arke desde fuera, mediante la
+[API de integración](docs/integration.md) (leer lo que muestra Arke, abrir una carpeta, ejecutar un
+comando), igual que los lanzadores y los scripts trabajan con Everything. Previsto: una búsqueda de
+solo lectura en el índice de Arke, avisos cuando cambian la carpeta o la selección, y comandos
+personalizados que ejecutan el programa que usted elija sobre los archivos seleccionados desde el menú
+contextual o la barra de herramientas. Hacia la versión 1.0 habrá también un lugar que reúna las
+herramientas de la comunidad hechas con ella.
+
+### Meter código en otros programas
+
+Arke no inyecta código en otros procesos ni sustituye componentes propios de Windows. Por eso no
+reemplazará los cuadros de diálogo Abrir y Guardar de otras aplicaciones: esos cuadros se ejecutan
+dentro de cada aplicación, y Windows no ofrece ninguna forma admitida de cambiarlos por otro programa.
+Todas las herramientas que lo hacen registran su propia DLL en lugar de la del sistema, y el software
+de seguridad lo trata como un secuestro.
+
+### Ejecutarse como administrador por su cuenta
+
+Arke no se eleva a sí mismo: se ejecuta con permisos normales y, aunque algo lo inicie como
+administrador, se vuelve a iniciar con permisos normales. Un programa que se ejecuta como
+administrador, y cada extensión del shell que carga, puede cambiar cualquier cosa de su PC, y un
+explorador de archivos está abierto todo el día. Cuando una operación necesita permisos de
+administrador (pegar en Program Files, por ejemplo), Arke se los pide a Windows (UAC) solo para esa
+operación, y esta se ejecuta fuera de Arke.
+
+### Soporte especial para un solo programa
+
+Arke no tiene código escrito para una aplicación, un lanzador o un cliente de sincronización concretos.
+Todas las herramientas reciben la misma API de integración y los mismos mecanismos de Windows, así que
+la actualización de una herramienta no puede romper Arke y todas reciben el mismo trato.
+
+### Acceso a la red que usted no pidió
+
+Arke solo se conecta a los lugares que usted añade (recursos compartidos de red, SFTP, WebDAV) y a
+GitHub para buscar actualizaciones, lo que puede desactivar (consulte [Privacidad](#privacidad)). Las
+descargas se comprueban con su firma. No hay telemetría, y todo lo que enviaría datos a un servicio
+de terceros está desactivado hasta que usted lo active.
+
+### Un navegador web
+
+No hay navegador integrado: ni páginas web en la barra de direcciones, ni vistas previas HTML que
+ejecuten la página. Un motor de navegador añadiría mucho tamaño, memoria y superficie de ataque a cada
+ventana de Arke.
+
+### Un ajuste para cada preferencia
+
+Los ajustes se añaden cuando las costumbres de la gente se dividen claramente y no hay otra forma, no
+para convertir cada detalle en una opción. Cómo valoro las sugerencias de interfaz y diseño está en
+[About UI and design suggestions](https://github.com/Koimsurai/Arke/discussions/620).
+
+### Cualquier cosa que haga Arke más lento
+
+La velocidad es la razón de ser de Arke. Una función que cuesta tiempo en cada carpeta, cada clic
+derecho o cada inicio no entra, ni siquiera detrás de un ajuste. El trabajo que puede esperar se
+ejecuta en segundo plano.
+
+### Pull requests (por ahora)
+
+Arke todavía no acepta pull requests (consulte [CONTRIBUTING](CONTRIBUTING.md)); pienso abrirlas hacia
+la versión 1.0. Hasta entonces, ayuda más una incidencia que describa el problema, o que indique en
+qué parte del código encontró la causa.
+
 ## Cómo informar de un problema
 
 La forma más fácil es desde Arke: **Configuración › Acerca de › Informar de un problema › Abrir una incidencia en GitHub**.

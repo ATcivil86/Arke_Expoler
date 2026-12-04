@@ -31,4 +31,6 @@ body:
       options:
         - label: I searched the existing issues and this one isn't there yet.
           required: true
+        - label: I read [What Arke won't do](https://github.com/Koimsurai/Arke#what-arke-wont-do).
+          required: true
         - label: If it was already suggested, I added my situation there instead of opening a new issue.

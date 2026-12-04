@@ -437,6 +437,84 @@ em uma issue o que você precisaria.
 
 </details>
 
+## O que o Arke não vai fazer
+
+Alguns pedidos aparecem de novo e de novo, e a resposta para eles já está definida. Aqui está o que o
+Arke não vai fazer, por quê, e o que usar no lugar, para que você não precise abrir uma issue e
+esperar pela mesma resposta. Issues que pedem essas coisas são fechadas com um link para esta seção.
+
+### Plugins ou extensões que rodam dentro do Arke
+
+O Arke substitui um programa que você abre centenas de vezes por dia. Quando um código dentro dele se
+comporta mal, trava ou fecha, é o Arke que parece quebrado, e não dá para saber de quem era o código.
+Uma API de plugins também teria de continuar compatível por anos e, com um único mantenedor,
+atrasaria cada mudança no próprio código do Arke. É por isso que até as extensões do menu de contexto
+que o próprio Windows carrega rodam em um processo separado, nunca no Arke. Uma sandbox não muda
+isso: os comandos, painéis e configurações de um plugin continuariam nos menus, na barra lateral e
+nas operações de arquivo do Arke.
+
+**No lugar:** outros programas trabalham com o Arke por fora, pela
+[API de integração](docs/integration.md) (ler o que o Arke mostra, abrir uma pasta, executar um
+comando), do jeito que launchers e scripts trabalham com o Everything. Está previsto: uma pesquisa
+somente leitura no índice do Arke, notificações quando a pasta ou a seleção muda, e comandos
+personalizados que executam um programa à sua escolha nos arquivos selecionados pelo menu de contexto
+ou pela barra de ferramentas. Perto da versão 1.0 também haverá um lugar que reúne as ferramentas da
+comunidade feitas com ela.
+
+### Colocar código em outros programas
+
+O Arke não injeta código em outros processos e não substitui componentes do próprio Windows. Por
+isso ele não vai substituir as caixas de diálogo Abrir e Salvar de outros apps: essas caixas rodam
+dentro de cada app, e o Windows não tem uma forma suportada de trocá-las por outro programa. Toda
+ferramenta que faz isso registra a própria DLL no lugar da do sistema, e softwares de segurança
+tratam isso como sequestro.
+
+### Rodar como administrador por conta própria
+
+O Arke não se eleva sozinho: ele roda com permissões normais e, mesmo quando algo o inicia como
+administrador, ele reinicia com permissões normais. Um programa rodando como administrador, e cada
+extensão do shell que ele carrega, pode mudar qualquer coisa no seu PC, e um gerenciador de arquivos
+fica aberto o dia todo. Quando uma operação precisa de permissões de administrador (colar em
+Program Files, por exemplo), o Arke pede ao Windows (UAC) só para essa operação, e ela roda fora do
+Arke.
+
+### Suporte especial para um único programa
+
+O Arke não tem código escrito para um app, launcher ou cliente de sincronização específico. Toda
+ferramenta recebe a mesma API de integração e os mesmos mecanismos do Windows, então a atualização de
+uma ferramenta não consegue quebrar o Arke, e todas são tratadas da mesma forma.
+
+### Acesso à rede que você não pediu
+
+O Arke se conecta só aos lugares que você adiciona (compartilhamentos de rede, SFTP, WebDAV) e ao
+GitHub para verificar atualizações, o que você pode desligar (veja [Privacidade](#privacidade)).
+Downloads são conferidos pela assinatura. Não há telemetria, e tudo o que enviaria dados para um
+serviço de terceiros fica desligado até você ligar.
+
+### Um navegador web
+
+Nenhum navegador embutido: nada de páginas web na barra de endereço, nem visualizações de HTML que
+executam a página. Um motor de navegador acrescentaria muito tamanho, memória e superfície de ataque
+a cada janela do Arke.
+
+### Uma configuração para cada preferência
+
+Configurações entram quando os hábitos das pessoas se dividem claramente e não há outro jeito, não
+para transformar cada detalhe em opção. Como eu avalio sugestões de interface e design está em
+[About UI and design suggestions](https://github.com/Koimsurai/Arke/discussions/620).
+
+### Qualquer coisa que deixe o Arke mais lento
+
+Velocidade é a razão de o Arke existir. Um recurso que custa tempo em cada pasta, cada clique direito
+ou cada inicialização não entra, nem mesmo atrás de uma configuração. O trabalho que pode esperar roda
+em segundo plano.
+
+### Pull requests (por enquanto)
+
+O Arke ainda não aceita pull requests (veja [CONTRIBUTING](CONTRIBUTING.md)); pretendo abri-los perto
+da versão 1.0. Até lá, ajuda mais uma issue que descreva o problema, ou que diga em que parte do
+código você encontrou a causa.
+
 ## Relatar um problema
 
 O jeito mais fácil é pelo Arke: **Configurações › Sobre › Relatar um problema › Abrir uma issue no GitHub**.
