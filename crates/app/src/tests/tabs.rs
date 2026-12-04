@@ -1242,13 +1242,13 @@ fn mouse_back_and_forward_act_on_release(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection};
     use gpui::{point, px};
     let fs = FakeFs::new();
-    for dir in [r"C:\a", r"C:", r"C:\c"] {
+    for dir in [r"C:\a", r"C:\b", r"C:\c"] {
         fs.insert_many(dir, 1);
     }
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "a", loaded(r"C:\a"));
-    for path in [r"C:", r"C:\c"] {
+    for path in [r"C:\b", r"C:\c"] {
         view.update(cx, |e, cx| e.navigate(p(path), NavKind::New, cx));
         wait_until(cx, &view, path, loaded(path));
     }
@@ -1284,20 +1284,20 @@ fn mouse_back_and_forward_act_on_release(cx: &mut TestAppContext) {
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert_eq!(at(cx), Some(p(r"C:\c")), "a press alone doesn't navigate");
     up(cx, NavigationDirection::Back, over_list, 1);
-    wait_until(cx, &view, "back to b", loaded(r"C:"));
-    assert_eq!(at(cx), Some(p(r"C:")), "the release goes back, once");
+    wait_until(cx, &view, "back to b", loaded(r"C:\b"));
+    assert_eq!(at(cx), Some(p(r"C:\b")), "the release goes back, once");
 
     // Beside the list (the sidebar): the same.
     down(cx, NavigationDirection::Back, beside);
-    assert_eq!(at(cx), Some(p(r"C:")), "a press alone doesn't navigate");
+    assert_eq!(at(cx), Some(p(r"C:\b")), "a press alone doesn't navigate");
     up(cx, NavigationDirection::Back, beside, 1);
     wait_until(cx, &view, "back to a", loaded(r"C:\a"));
     assert_eq!(at(cx), Some(p(r"C:\a")), "the release goes back, once");
     down(cx, NavigationDirection::Forward, beside);
     assert_eq!(at(cx), Some(p(r"C:\a")), "a press alone doesn't navigate");
     up(cx, NavigationDirection::Forward, beside, 1);
-    wait_until(cx, &view, "forward to b", loaded(r"C:"));
-    assert_eq!(at(cx), Some(p(r"C:")), "the release goes forward, once");
+    wait_until(cx, &view, "forward to b", loaded(r"C:\b"));
+    assert_eq!(at(cx), Some(p(r"C:\b")), "the release goes forward, once");
 
     // A release that went to another window is a cancel (no click), not a navigation.
     let nowhere = point(px(-100_000.), px(-100_000.));
@@ -1305,7 +1305,7 @@ fn mouse_back_and_forward_act_on_release(cx: &mut TestAppContext) {
     up(cx, NavigationDirection::Forward, nowhere, 0);
     assert_eq!(
         at(cx),
-        Some(p(r"C:")),
+        Some(p(r"C:\b")),
         "a cancelled press doesn't navigate"
     );
 }
@@ -2814,7 +2814,7 @@ fn opening_a_folder_already_in_a_tab_switches_to_it(cx: &mut TestAppContext) {
 fn reopen_closed_tab_is_always_in_the_tab_and_window_menus(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\a", 1);
-    fs.insert_many(r"C:", 1);
+    fs.insert_many(r"C:\b", 1);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\a"));
@@ -2824,7 +2824,7 @@ fn reopen_closed_tab_is_always_in_the_tab_and_window_menus(cx: &mut TestAppConte
     side_menus::pick(cx, &reopen);
     assert_eq!(tab_count(&ws, cx), 1, "nothing to reopen yet");
 
-    open_tabs(&ws, cx, &[r"C:"]);
+    open_tabs(&ws, cx, &[r"C:\b"]);
     cx.dispatch_action(crate::workspace::CloseTab);
     cx.run_until_parked();
     assert_eq!(tab_count(&ws, cx), 1);
@@ -2837,7 +2837,7 @@ fn reopen_closed_tab_is_always_in_the_tab_and_window_menus(cx: &mut TestAppConte
     assert!(labels.contains(&reopen), "{labels:?}");
     side_menus::pick(cx, &reopen);
     ws.update(cx, |ws, cx| {
-        assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\a")), Some(p(r"C:"))]);
+        assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\a")), Some(p(r"C:\b"))]);
     });
 }
 

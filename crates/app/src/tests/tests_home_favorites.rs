@@ -347,3 +347,53 @@ fn home_cards_show_a_favorites_custom_icon(cx: &mut TestAppContext) {
         "a favorite without a custom icon asks for none"
     );
 }
+
+/// #808: with the sidebar collapsed, a favorite with a custom folder icon (#274) shows it in the
+/// column of icons too, asked for at the size drawn there, as on its tile.
+#[gpui::test]
+fn the_collapsed_sidebar_shows_a_favorites_custom_icon(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\w",
+        vec![Entry::new("a", EntryKind::Dir, 0, None, 0x11), dir("b")],
+    );
+    fs.insert_dir(p("a"), Vec::new());
+    fs.insert_dir(p("b"), vec![file("x.txt", 1)]);
+    let mut ini = vec![0xFF, 0xFE];
+    ini.extend(
+        "[.ShellClassInfo]\r\nIconResource=cover.ico,0\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes),
+    );
+    fs.set_content(r"C:\w\a\desktop.ini", ini);
+    let shell = Arc::new(FakeShell::default());
+    // On another folder: the list showing `a` would ask for its icon at this size itself.
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\w\b");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\w\b"));
+    change(cx, |st| {
+        st.favorites = Some(vec![p("a"), p("b")]);
+        st.sidebar_collapsed = true;
+    });
+    refresh(cx);
+    let scale = cx.update(|window, _| window.scale_factor());
+    let rail = crate::media::icon_source_px(f32::from(crate::theme::icon()), scale);
+    let cover = PathBuf::from(r"C:\w\a\cover.ico");
+    let asked = |shell: &FakeShell| {
+        shell
+            .resource_icons
+            .lock()
+            .iter()
+            .any(|(file, _, px)| *file == cover && *px == rail)
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !asked(&shell) {
+        assert!(
+            Instant::now() < deadline,
+            "the column never asked for the icon at its size {rail}: {:?}",
+            shell.resource_icons.lock()
+        );
+        refresh(cx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

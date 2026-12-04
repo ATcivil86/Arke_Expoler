@@ -627,28 +627,32 @@ impl Sidebar {
         } else {
             self.favorites(cx)
         };
+        // A folder's own icon (#274) here too, as on its tile (#808).
+        let custom = self.favorite_icons(&favorites, theme::icon(), cx);
         favorites
             .into_iter()
+            .zip(custom)
             .enumerate()
-            .map(|(ix, (path, label, kf_icon))| {
+            .map(|(ix, ((path, label, kf_icon), custom))| {
                 let here = current.as_deref() == Some(path.as_path());
-                let tint = crate::assets::tinted(
-                    kf_icon,
-                    theme::icon(),
-                    if here {
-                        theme::signal()
-                    } else {
-                        theme::text_muted()
-                    },
-                );
-                self.rail_folder(
-                    ("rail-tile", ix),
-                    tint.into_any_element(),
-                    &label,
-                    path,
-                    here,
-                    cx,
-                )
+                let glyph = match custom {
+                    Some(image) => gpui::img(image)
+                        .size(theme::icon())
+                        .flex_none()
+                        .object_fit(gpui::ObjectFit::Contain)
+                        .into_any_element(),
+                    None => crate::assets::tinted(
+                        kf_icon,
+                        theme::icon(),
+                        if here {
+                            theme::signal()
+                        } else {
+                            theme::text_muted()
+                        },
+                    )
+                    .into_any_element(),
+                };
+                self.rail_folder(("rail-tile", ix), glyph, &label, path, here, cx)
             })
             .collect()
     }

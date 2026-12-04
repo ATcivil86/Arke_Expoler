@@ -409,7 +409,8 @@ impl Sidebar {
     /// The custom icons of the favorite folders that have one (#274), drawn `size` wide: asked of
     /// the media cache each frame the tiles draw (so it keeps them), and `None` for the rest,
     /// which keep their own icon. Only on local disks, where the list asks for folder icons too.
-    fn favorite_icons(
+    /// The collapsed sidebar's column asks for them too (#808).
+    pub(in crate::workspace) fn favorite_icons(
         &self,
         favorites: &[(PathBuf, String, Icon)],
         size: Pixels,
