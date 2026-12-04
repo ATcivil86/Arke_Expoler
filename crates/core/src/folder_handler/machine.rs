@@ -312,7 +312,7 @@ mod tests {
     /// Arke's registration for another copy: this copy may point it at itself, but turning the
     /// setting off here doesn't remove the other copy's. One for an exe that is gone goes.
     #[test]
-    fn another_copys_registration_is_pointed_here_but_not_removed() {
+    fn the_registration_of_another_copy_is_pointed_here_but_not_removed() {
         let reg = machine();
         let other = Path::new(r"D:\Apps\arke-0.11.0.exe");
         register(&reg, other).unwrap();
