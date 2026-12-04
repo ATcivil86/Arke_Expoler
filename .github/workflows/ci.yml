@@ -150,6 +150,32 @@ jobs:
         run: >
           cargo check --locked -p arke-core -p arke-formats -p arke-notes -p arke-remote
           -p arke-platform
+      - name: probe linux deps
+        continue-on-error: true
+        run: >
+          sudo apt-get update && sudo apt-get install -y libasound2-dev libfontconfig-dev
+          libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libvulkan-dev
+          libssl-dev libzstd-dev pkg-config
+      - name: probe arke-ui
+        continue-on-error: true
+        run: cargo check --locked -p arke-ui --message-format short 2>&1 | tail -120
+      - name: probe arke-indexd
+        continue-on-error: true
+        run: cargo check --locked -p arke-indexd --message-format short 2>&1 | tail -60
+      - name: probe arke-app
+        continue-on-error: true
+        env:
+          ARKE_PORT_PROBE: "1"
+        run: |
+          cargo check --locked -p arke-app --message-format short > probe.txt 2>&1 || true
+          echo "== errors per file"
+          grep -E '^crates/.*: error' probe.txt | cut -d: -f1 | sort | uniq -c | sort -rn | head -80
+          echo "== error kinds"
+          grep -oE 'error(\[E[0-9]+\])?: [^`]*' probe.txt | sort | uniq -c | sort -rn | head -40
+          echo "== first errors"
+          grep -E ': error' probe.txt | head -150
+          echo "== tail"
+          tail -40 probe.txt
 
   # The `#[ignore]` tests don't run in `test`. These do: the fast Recycle Bin writes the
   # undocumented `$I` records itself, so a Windows update that changes them must turn this red.
