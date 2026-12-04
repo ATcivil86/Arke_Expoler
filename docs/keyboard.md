@@ -159,6 +159,10 @@ that is shown.
 | Space or Enter | Press the button |
 | Esc | Go back to the file list; the message stays |
 
+On the Recycle Bin page, a restore or permanent delete that fails while the keyboard is on the
+items puts it on the message's Close the same way: Space or Enter closes the message, Esc goes
+back to the items and leaves it.
+
 When a folder can't be opened and there is no folder to stay on (a new tab opened on a share you
 are not signed in to, for example), a page that says why takes the place of the file list, with
 the keyboard on its first button: Retry, or Sign in.

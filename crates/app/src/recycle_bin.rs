@@ -63,11 +63,17 @@ actions!(
         RecycleUp,
         RecycleDown,
         RecycleConfirm,
-        RecycleMenu
+        RecycleMenu,
+        /// Enter or Space on the error message's Close: closes it.
+        RecycleToastPress,
+        /// Escape on the error message's Close: back to the items; the message stays.
+        RecycleToastLeave
     ]
 );
 
 const CONTEXT: &str = "RecycleBin";
+/// The key context of the error message while the keyboard is on its Close (#795).
+const TOAST_CONTEXT: &str = "RecycleToast";
 /// Hide the original location column below this window width
 fn from_column_from() -> gpui::Pixels {
     crate::theme::scaled_px(980.)
@@ -86,6 +92,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f10", RecycleMenu, Some(CONTEXT)),
         KeyBinding::new("menu", RecycleMenu, Some(CONTEXT)),
         KeyBinding::new("shift-menu", RecycleMenu, Some(CONTEXT)),
+        KeyBinding::new("enter", RecycleToastPress, Some(TOAST_CONTEXT)),
+        KeyBinding::new("space", RecycleToastPress, Some(TOAST_CONTEXT)),
+        KeyBinding::new("escape", RecycleToastLeave, Some(TOAST_CONTEXT)),
     ]);
 }
 
@@ -170,6 +179,14 @@ struct AskKeys {
     taken: bool,
 }
 
+/// The error message's Close for the keyboard, and whether a restore or delete just failed, so
+/// the message takes the keyboard from the items when next drawn, as File Explorer's error dialog
+/// would (#795).
+struct FailureKeys {
+    close: FocusHandle,
+    take: bool,
+}
+
 pub(crate) struct RecycleBin {
     shell: Arc<dyn Shell>,
     focus: FocusHandle,
@@ -211,6 +228,8 @@ pub(crate) struct RecycleBin {
     /// Why the last restore or permanent delete failed (some items or all), or why a listing
     /// stopped partway, until closed
     failure: Option<SharedString>,
+    /// The keyboard's way to the error message (#795).
+    failure_keys: FailureKeys,
     /// Listing request counter; what an older listing still sends is dropped
     serial: u32,
     /// The search box in the page's title row, and the filter it drives (#559).
@@ -375,6 +394,10 @@ impl RecycleBin {
             cursor_at: Rc::default(),
             notice: None,
             failure: None,
+            failure_keys: FailureKeys {
+                close: cx.focus_handle(),
+                take: false,
+            },
             serial: 0,
             search,
             filter: ItemFilter::default(),
@@ -983,6 +1006,7 @@ impl RecycleBin {
                     }
                     Err(_) => None,
                 };
+                this.failure_keys.take = result.is_err();
                 this.failure = result.err().map(|why| {
                     if stopped {
                         return why.into();
@@ -1009,6 +1033,7 @@ impl Render for RecycleBin {
         crate::redraw::drawing(cx.entity_id());
         self.sync_menu_keys(window, cx);
         self.sync_ask_keys(window, cx);
+        self.sync_failure_keys(window, cx);
         let wide = window.viewport_size().width >= from_column_from();
         let body = if let Some(error) = self.error.clone().filter(|_| self.items.is_empty()) {
             message(Icon::Trash, error, None)
@@ -1113,6 +1138,30 @@ impl RecycleBin {
         }
     }
 
+    /// Closes the error message; the keyboard on its Close goes back to the items.
+    fn close_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.failure = None;
+        if self.failure_keys.close.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Each frame: a failed restore or delete puts the keyboard on the message's Close when it
+    /// was on the items, and a Close that is gone gives it back (#795).
+    fn sync_failure_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let take = std::mem::take(&mut self.failure_keys.take);
+        if self.failure.is_none() {
+            if self.failure_keys.close.is_focused(window) {
+                window.focus(&self.focus, cx);
+            }
+            return;
+        }
+        if take && self.focus.is_focused(window) {
+            window.focus(&self.failure_keys.close, cx);
+        }
+    }
+
     /// Bottom right, like the file list's: the running permanent delete (progress, Cancel) and
     /// what failed (Close).
     fn render_toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1128,14 +1177,26 @@ impl RecycleBin {
             crate::op_center::ToastDelays::track(cx, "purge", false);
         }
         if let Some(failure) = &self.failure {
-            toasts.push(crate::explorer::error_toast(
-                "recycle-error",
-                failure.to_string(),
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.failure = None;
-                    cx.notify();
-                }),
-            ));
+            toasts.push(
+                div()
+                    .key_context(TOAST_CONTEXT)
+                    .on_action(cx.listener(|this, _: &RecycleToastPress, window, cx| {
+                        this.close_failure(window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &RecycleToastLeave, window, cx| {
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }))
+                    .child(crate::explorer::error_toast_keyed(
+                        "recycle-error",
+                        failure.to_string(),
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.close_failure(window, cx);
+                        }),
+                        &self.failure_keys.close,
+                    ))
+                    .into_any_element(),
+            );
         }
         if toasts.is_empty() {
             return None;

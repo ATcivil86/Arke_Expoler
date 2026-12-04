@@ -116,7 +116,7 @@ pub(crate) use view::buttons::{caption_buttons, ghost_button, ghost_button_signa
 pub(crate) use view::cells::kind_icon;
 #[cfg(test)]
 pub(crate) use view::cells::{date_cell, location_box};
-pub(crate) use view::toasts::error_toast;
+pub(crate) use view::toasts::error_toast_keyed;
 
 use crate::bench::Bench;
 use crate::media::MediaStore;

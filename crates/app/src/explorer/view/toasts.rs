@@ -625,19 +625,27 @@ enum Progress {
     Fraction(f32),
 }
 
-/// An error toast with Close, for views outside the file list (the Recycle Bin page).
-pub(crate) fn error_toast(
+/// An error toast with Close, for views outside the file list (the Recycle Bin page). The
+/// keyboard can be put on Close with `close`, and a screen reader reads the message after its
+/// name (#795).
+pub(crate) fn error_toast_keyed(
     id: &'static str,
     text: String,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    close: &FocusHandle,
 ) -> AnyElement {
-    toast(
+    let keys = ToastKeys {
+        handles: vec![close.clone()],
+        about: text.clone(),
+    };
+    toast_keyed(
         id,
         Icon::Close,
         text,
         Tone::Danger,
         Progress::None,
         vec![(t!("toast.close"), Box::new(on_close) as Listener)],
+        Some(&keys),
     )
 }
 

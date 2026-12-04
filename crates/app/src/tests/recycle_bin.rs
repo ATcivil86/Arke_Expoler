@@ -783,3 +783,84 @@ fn the_bin_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
     wait_screen(cx, "restored", |cx| bin_rows(cx) == ["old.txt"]);
     assert_eq!(shell.undone.lock().len(), 1);
 }
+
+/// Opened from another program (shell:RecycleBinFolder, a new tab of the window used last), the
+/// Recycle Bin page has the keyboard once its items are in, and keeps it while the tab's folder
+/// underneath is listed: Down then reaches its first item.
+#[gpui::test]
+fn the_bin_opened_from_outside_has_the_keyboard(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    *shell.recycled.lock() = vec![crate::shell::RecycledItem {
+        now: r"C:\$Recycle.Bin\S-1\$Rold.txt".to_owned(),
+        name: "old.txt".to_owned(),
+        from: PathBuf::from(r"C:\o"),
+        deleted: Some(std::time::UNIX_EPOCH + Duration::from_secs(100)),
+        size: 1,
+        is_dir: false,
+    }];
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    read_bin(cx);
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_external(
+            arke_core::takeover::Target::RecycleBin,
+            Vec::new(),
+            window,
+            cx,
+        );
+    });
+    wait_screen(cx, "listed", |cx| bin_rows(cx) == ["old.txt"]);
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(bin_focused(cx), "{:?}", bin_reads(cx));
+    cx.simulate_keystrokes("down");
+    assert_eq!(bin_selected(cx), ["old.txt"]);
+}
+
+/// #795: a delete that fails while the keyboard is on the items puts it on the error message's
+/// Close, where a screen reader reads the message; Escape goes back to the items and leaves the
+/// message, and Enter on Close closes it and gives the keyboard back to the items.
+#[gpui::test]
+fn the_bin_error_message_takes_the_keyboard(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    shell.fail_delete.lock().push((
+        PathBuf::from(r"C:\o\held.docx"),
+        FailReason::InUse,
+        Vec::new(),
+    ));
+    let (_, cx) = open_recycle_page(cx, &shell, &["a.txt", "held.docx"]);
+    click_row(cx, "held.docx");
+    assert!(bin_focused(cx));
+    cx.simulate_keystrokes("delete");
+    answer(cx, true);
+    wait_screen(cx, "the failure", |cx| !bin_alerts(cx).is_empty());
+    cx.run_until_parked();
+    let close = t!("toast.close").into_owned();
+    assert_eq!(bin_reads(cx), ("Button".to_owned(), close.clone()));
+
+    cx.simulate_keystrokes("escape");
+    assert!(
+        bin_focused(cx),
+        "Esc: back to the items: {:?}",
+        bin_reads(cx)
+    );
+    assert!(!bin_alerts(cx).is_empty(), "the message stays");
+
+    // The next failure takes it again; Enter on Close closes the message.
+    click_row(cx, "held.docx");
+    cx.simulate_keystrokes("delete");
+    answer(cx, true);
+    cx.run_until_parked();
+    wait_screen(cx, "on Close", |cx| {
+        bin_reads(cx) == ("Button".to_owned(), close.clone())
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(bin_alerts(cx), Vec::<String>::new());
+    assert!(bin_focused(cx), "{:?}", bin_reads(cx));
+}
