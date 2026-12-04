@@ -155,6 +155,22 @@ jobs:
         run: >
           cargo check --locked -p arke-core -p arke-formats -p arke-notes -p arke-remote
           -p arke-platform -p arke-ui
+      - name: probe arke-app
+        continue-on-error: true
+        env:
+          ARKE_PORT_PROBE: "1"
+        run: |
+          cargo check --locked -p arke-app --message-format short > probe.txt 2>&1 || true
+          echo "== errors per file"
+          grep -E '^crates/.*: error' probe.txt | cut -d: -f1 | sort | uniq -c | sort -rn | head -120
+          echo "== error kinds"
+          grep -oE 'error(\[E[0-9]+\])?: [^`]*' probe.txt | sort | uniq -c | sort -rn | head -40
+          echo "== unresolved names"
+          grep -oE 'unresolved (import|module or unlinked crate) `[^`]*`|cannot find [a-z ]* `[^`]*`' probe.txt | sort | uniq -c | sort -rn | head -80
+          echo "== first errors"
+          grep -E ': error' probe.txt | head -200
+          echo "== tail"
+          tail -30 probe.txt
 
   # The `#[ignore]` tests don't run in `test`. These do: the fast Recycle Bin writes the
   # undocumented `$I` records itself, so a Windows update that changes them must turn this red.
