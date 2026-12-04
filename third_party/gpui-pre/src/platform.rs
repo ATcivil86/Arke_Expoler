@@ -1371,9 +1371,15 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// outside of any window update.
     fn on_display_changed(&self, callback: Box<dyn FnMut()>);
     fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>);
+    fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>);
     /// Arke: the callback is asked which window control (if any) is at a point of the window
-    /// (logical, window coordinates), as the system asks for that point (#658).
-    fn on_hit_test_window_control(&self, callback: Box<dyn FnMut(Point<Pixels>) -> Option<WindowControlArea>>);
+    /// (logical, window coordinates), as the system asks for that point (#658). Beside upstream's
+    /// method rather than in its place, so the other systems' platform crates still build.
+    fn on_hit_test_window_control_at(
+        &self,
+        _callback: Box<dyn FnMut(Point<Pixels>) -> Option<WindowControlArea>>,
+    ) {
+    }
     fn on_close(&self, callback: Box<dyn FnOnce()>);
 
     /// Adds a platform view beneath the window's rendered content, hidden

@@ -246,8 +246,10 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   are. The app answers for where it last saw the pointer, so upstream could answer a title bar
   the pointer had just left over a resize border. The top resize band inside the client area is
   answered as before. (#658)
-- `src/events.rs` `handle_hit_test_msg` with `gpui-pre`'s `PlatformWindow::on_hit_test_window_control`
-  (the callback takes the point now, `window.rs` hit-tests the frame on screen there): a window
+- `src/events.rs` `handle_hit_test_msg` with `gpui-pre`'s `PlatformWindow::on_hit_test_window_control_at`
+  (a method beside upstream's, whose callback takes the point; `window.rs` hit-tests the frame on
+  screen there; upstream's method is kept as it was, so the Linux and macOS platform crates from
+  crates.io still build against the patched `gpui-pre`): a window
   control (the maximize button, the title bar) is answered for the point the system asks about,
   as File Explorer answers. Upstream answered for where the app last saw the pointer, a move
   behind: a pointer that jumped onto the maximize button and stayed got `HTCLIENT`, so Windows 11
