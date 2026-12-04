@@ -1797,7 +1797,7 @@ fn the_arrow_keys_reach_the_icon_row_from_below_the_last_row(cx: &mut TestAppCon
     assert_eq!(after(cx, "up down right"), copy);
     assert!(shell.clipboard().is_none());
     cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert!(shell.clipboard().is_some(), "Enter pressed Copy");
+    // The copy goes through the shell off the UI thread: a busy machine gets there later.
+    wait_shell_in(cx, "Enter pressed Copy", || shell.clipboard().is_some());
     assert!(view.read_with(cx, |v, _| v.context_menu.open.is_none()));
 }
