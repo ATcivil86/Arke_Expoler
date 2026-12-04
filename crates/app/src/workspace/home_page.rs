@@ -311,6 +311,11 @@ impl Workspace {
                 self.open_sidebar_menu(*position, items, cx);
                 return;
             }
+            HomeEvent::RenameFavorite(path) => {
+                let action = super::sidebar::SidebarAction::RenameFavorite(path.clone());
+                self.run_sidebar_action(action, window, cx);
+                return;
+            }
             // Home's favorites are the sidebar's: reordering them on Home saves the same order.
             HomeEvent::MoveFavorite { path, to } => {
                 self.move_pin(path, crate::settings::PinSlot::Tile(*to), cx);
@@ -356,6 +361,7 @@ impl Workspace {
             | HomeEvent::PlaceMenu { .. }
             | HomeEvent::FavoriteMenu { .. }
             | HomeEvent::FileMenu { .. }
+            | HomeEvent::RenameFavorite(_)
             | HomeEvent::MoveFavorite { .. }
             | HomeEvent::Search { .. } => {}
             HomeEvent::Reveal(path) => {
@@ -410,6 +416,7 @@ impl Workspace {
             | HomeEvent::PlaceMenu { .. }
             | HomeEvent::FavoriteMenu { .. }
             | HomeEvent::FileMenu { .. }
+            | HomeEvent::RenameFavorite(_)
             | HomeEvent::MoveFavorite { .. }
             | HomeEvent::Search { .. } => {
                 return false;

@@ -250,7 +250,7 @@ Both open the same box.
 
 Text boxes have a context menu too; open it with Shift+F10 or the Menu key and use the same keys.
 
-The menus of a tab, a sidebar row, the Back and Forward history and the cards on Home take the same keys, access keys included (Home and End go to the first and last item). The keyboard is in the menu while it is open, and goes back to where it was when the menu closes.
+The menus of a tab, a sidebar row, the Back and Forward history and the cards on Home take the same keys, access keys included (Home and End go to the first and last item). The keyboard is in the menu while it is open, and goes back to where it was when the menu closes. Ctrl, Shift or Alt pressed on its own leaves a menu open. F2 on a favorite on Home renames it, as Rename in its menu does.
 
 ## Split view
 

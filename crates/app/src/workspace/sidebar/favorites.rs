@@ -684,10 +684,9 @@ impl Workspace {
     ) {
         let places = Arc::clone(&self.active_view().read(cx).places);
         let settings = &SettingsStore::global(cx).read(cx).settings;
-        // The box is drawn in the full sidebar, so it has to show.
-        if settings.sidebar_collapsed && !self.sidebar.read(cx).peek.is_open() {
-            return;
-        }
+        // The box is drawn in the full sidebar, so it has to show: collapsed, it opens over the
+        // content for the rename (Rename in Home's menu, #795).
+        let peek = settings.sidebar_collapsed && !self.sidebar.read(cx).peek.is_open();
         let on_tiles = settings.tiles(&places).iter().any(|p| p == path);
         let default = if on_tiles {
             favorite_default(&settings.place_names, &places, path)
@@ -728,6 +727,9 @@ impl Workspace {
                 _subscriptions: subscriptions,
             });
         });
+        if peek {
+            self.rename_peek(cx);
+        }
         window.focus(&focus, cx);
         cx.notify();
     }
@@ -736,6 +738,7 @@ impl Workspace {
         let Some(rename) = self.sidebar.update(cx, |s, _| s.favorite_rename.take()) else {
             return;
         };
+        self.end_rename_peek(cx);
         let typed = rename.input.read(cx).committed_text();
         SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(
@@ -752,6 +755,7 @@ impl Workspace {
             .sidebar
             .update(cx, |s, _| s.favorite_rename.take().is_some())
         {
+            self.end_rename_peek(cx);
             self.focus_active(window, cx);
             cx.notify();
         }

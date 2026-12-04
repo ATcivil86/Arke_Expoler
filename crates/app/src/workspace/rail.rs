@@ -31,6 +31,9 @@ pub(super) struct Peek {
     hover: u64,
     /// A close is pending (the pointer left the open sidebar).
     closing: bool,
+    /// Opened for a favorite's rename box from the keyboard (Home's menu): the pointer doesn't
+    /// close it, the rename's end does (#795).
+    held: bool,
     /// The open-over-the-content sidebar just closed and fades out (serial, for the animation id).
     ghost: Option<u64>,
     ghost_task: Option<gpui::Task<()>>,
@@ -143,17 +146,50 @@ impl Workspace {
     pub(super) fn toggle_sidebar(
         &mut self,
         _: &ToggleSidebar,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let peeking = self
-            .sidebar
-            .update(cx, |s, _| std::mem::take(&mut s.peek.open));
+        let peeking = self.sidebar.update(cx, |s, _| {
+            s.peek.held = false;
+            std::mem::take(&mut s.peek.open)
+        });
         let collapsing = !theme::sidebar_collapsed();
+        // The keyboard in the sidebar would go with it: it moves to the folder (#795).
+        let had_keys = collapsing && self.sidebar.read(cx).focus.contains_focused(window, cx);
         SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(|st| st.sidebar_collapsed = collapsing, cx);
         });
         self.slide_sidebar(collapsing, peeking, cx);
+        if had_keys {
+            self.focus_active(window, cx);
+        }
+    }
+
+    /// Opens the full sidebar over the collapsed one for a favorite's rename box, which is drawn
+    /// there: Rename in Home's menu works with the sidebar collapsed too (#795). It stays open
+    /// until [`Self::end_rename_peek`].
+    pub(super) fn rename_peek(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.update(cx, |s, _| {
+            s.peek.bump();
+            s.peek.open = true;
+            s.peek.held = true;
+        });
+        cx.notify();
+    }
+
+    /// The rename ended: the full sidebar opened for it goes back into the column.
+    pub(super) fn end_rename_peek(&mut self, cx: &mut Context<Self>) {
+        let held = self
+            .sidebar
+            .update(cx, |s, _| std::mem::take(&mut s.peek.held));
+        if held && self.sidebar.read(cx).peek.open {
+            self.sidebar.update(cx, |s, _| {
+                s.peek.bump();
+                s.peek.open = false;
+            });
+            self.fade_out_peek(cx);
+            cx.notify();
+        }
     }
 
     /// The column takes its new width at once, so the panes beside it are laid out once, in their
@@ -235,7 +271,8 @@ impl Workspace {
     /// The pointer moved anywhere in the window: past the open sidebar's edge it closes after a
     /// moment; back over it, it stays.
     pub(super) fn peek_pointer_moved(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if !self.sidebar.read(cx).peek.open {
+        let peek = &self.sidebar.read(cx).peek;
+        if !peek.open || peek.held {
             return;
         }
         // A favorite being dragged out of it to be removed: it stays until the drag ends.

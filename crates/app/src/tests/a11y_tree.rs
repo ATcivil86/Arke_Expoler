@@ -1781,6 +1781,97 @@ fn the_home_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), tabs + 1);
 }
 
+/// Ctrl, Shift or Alt pressed on its own leaves Home's menu open, as the file list's menu does:
+/// a screen reader user presses Ctrl to quiet the speech (#795).
+#[gpui::test]
+fn a_modifier_on_its_own_leaves_the_home_menu_open(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    home_on_the_first_card(cx);
+    cx.simulate_keystrokes("shift-f10");
+    tree(cx);
+    cx.simulate_keystrokes("down");
+    for (key, mods) in [
+        ("control", gpui::Modifiers::control()),
+        ("shift", gpui::Modifiers::shift()),
+        ("alt", gpui::Modifiers::alt()),
+    ] {
+        cx.simulate_modifiers_change(mods);
+        cx.simulate_modifiers_change(gpui::Modifiers::none());
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert!(ws_menu(&ws, cx).is_some(), "{key} closed the menu");
+    }
+    assert_eq!(ws.update(cx, |ws, _| ws.menu_highlighted()), Some(0));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(ws_menu(&ws, cx), None, "Esc still closes it");
+}
+
+/// Rename in a favorite's menu on Home, and F2 on its card, open the rename box with the sidebar
+/// collapsed too: the full sidebar opens over the content for it and goes again once the name is
+/// in (#795).
+#[gpui::test]
+fn a_favorite_on_home_is_renamed_with_the_sidebar_collapsed(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    home_on_the_first_card(cx);
+    cx.simulate_keystrokes("ctrl-b");
+    let rename = t!("menu.rename").into_owned();
+    cx.simulate_keystrokes("shift-f10");
+    let labels = ws_menu(&ws, cx).expect("the card's menu is open");
+    let row = labels
+        .iter()
+        .position(|l| *l == rename)
+        .expect("Rename is in the menu");
+    cx.simulate_keystrokes("home");
+    for _ in 0..row {
+        cx.simulate_keystrokes("down");
+    }
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        focused(&tree(cx)),
+        ("TextInput".to_owned(), rename.clone()),
+        "the rename box has the keys"
+    );
+    cx.simulate_input("work");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let name = cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .favorite_name(Path::new(r"C:\w"))
+            .map(str::to_owned)
+    });
+    assert_eq!(name.as_deref(), Some("work"));
+    let t = tree(cx);
+    assert!(
+        !nodes(&t).any(|n| role(n) == "TextInput" && label(n) == rename),
+        "the box went"
+    );
+    assert_ne!(role(gpui_focused(&t)), "", "the keyboard is somewhere");
+
+    // F2 on the card: the same box.
+    cx.simulate_keystrokes("home f2");
+    cx.run_until_parked();
+    assert_eq!(focused(&tree(cx)), ("TextInput".to_owned(), rename));
+    cx.simulate_keystrokes("escape");
+}
+
+/// Ctrl+B with the keyboard in the sidebar: the keyboard goes to the folder, not nowhere (#795).
+#[gpui::test]
+fn collapsing_the_sidebar_gives_the_keyboard_to_the_folder(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    let stop = |cx: &mut VisualTestContext| {
+        tree(cx);
+        super::sidebar_keys::keyboard_stop(cx)
+    };
+    assert_eq!(stop(cx), "list0");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(stop(cx), "sidebar");
+    cx.simulate_keystrokes("ctrl-b");
+    assert_eq!(stop(cx), "list0");
+}
+
 /// Shift with the menu key opens the card's menu, as Shift+F10 does (#795).
 #[gpui::test]
 fn shift_and_the_menu_key_open_the_home_menu(cx: &mut TestAppContext) {

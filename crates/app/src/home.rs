@@ -61,7 +61,9 @@ actions!(
         /// Enter: opens the card.
         HomeOpen,
         /// Shift+F10 or the Menu key (with or without Shift): the card's menu.
-        HomeMenu
+        HomeMenu,
+        /// F2: renames the favorite the keyboard is on, as Rename in its menu does.
+        HomeRename
     ]
 );
 
@@ -82,6 +84,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f10", HomeMenu, ctx),
         KeyBinding::new("menu", HomeMenu, ctx),
         KeyBinding::new("shift-menu", HomeMenu, ctx),
+        KeyBinding::new("f2", HomeRename, ctx),
     ]);
 }
 
@@ -338,6 +341,8 @@ pub(crate) enum HomeEvent {
         path: PathBuf,
         position: gpui::Point<gpui::Pixels>,
     },
+    /// F2 on a favorite: its rename box, as Rename in its menu opens (#795).
+    RenameFavorite(PathBuf),
     /// A favorite card dragged over another: the favorite goes to slot `to` of the favorites, as
     /// a tile dragged in the sidebar (Home shows the same favorites).
     MoveFavorite { path: PathBuf, to: usize },
@@ -1577,6 +1582,18 @@ impl HomePage {
             MenuOf::File => HomeEvent::FileMenu { path, position },
         });
     }
+
+    /// F2: the favorite the keyboard is on gets its rename box; other cards have no name to
+    /// change here.
+    fn home_rename(&mut self, _: &HomeRename, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.acting_ix() else {
+            return;
+        };
+        let menu = self.spots.borrow().get(ix).and_then(|s| s.menu.clone());
+        if let Some((MenuOf::Favorite, path)) = menu {
+            cx.emit(HomeEvent::RenameFavorite(path));
+        }
+    }
 }
 
 impl Render for HomePage {
@@ -1762,6 +1779,7 @@ impl Render for HomePage {
             .on_action(cx.listener(Self::home_last))
             .on_action(cx.listener(Self::home_open))
             .on_action(cx.listener(Self::home_menu))
+            .on_action(cx.listener(Self::home_rename))
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
