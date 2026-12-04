@@ -1887,6 +1887,10 @@ impl Shell for WinShell {
         )?)
     }
 
+    fn hand_drive_to_explorer(&self, root: &Path) {
+        crate::platform::windows::takeover::hand_drive_to_explorer(root);
+    }
+
     fn net_probe(&self) -> Option<std::sync::Arc<dyn arke_core::net::NetProbe>> {
         Some(std::sync::Arc::new(
             crate::platform::windows::net::WinNetProbe,

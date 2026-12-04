@@ -1158,6 +1158,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn set_clipboard_text(&self, text: &str) -> Result<(), ShellError>;
     /// Opens in Windows Explorer, selecting the item when `select` is set. Background thread.
     fn reveal_in_explorer(&self, path: &Path, select: bool) -> Result<(), ShellError>;
+    /// Hands the drive at `root` to File Explorer (a blank disc to burn, #470): while File
+    /// Explorer keeps opening folders on it, "Open folders in Arke" leaves them to it.
+    fn hand_drive_to_explorer(&self, root: &Path) {
+        let _ = root;
+    }
     /// Shortcut (`.lnk`) target and whether it is a folder. Uses the data stored in the link (`IShellLink`) without
     /// touching the target, so disconnected network targets do not hang. `None` for non-file-system targets
     /// (Control Panel, URLs, ...). Background thread.

@@ -266,6 +266,14 @@ fn open(name: &str) {
         }
         Route::Arke(Target::Home) => (None, None),
         Route::Arke(Target::RecycleBin) => (None, Some(Page::RecycleBin)),
+        // A drive Arke handed to File Explorer (a blank disc it burns, #470) stays there.
+        Route::Arke(Target::Folder(path))
+            if crate::platform::windows::takeover::handed_to_explorer(&path) =>
+        {
+            log::info!("folder COM: {name} is on a drive handed to Explorer, opening it there");
+            crate::platform::windows::open_in_explorer(name);
+            return;
+        }
         Route::Arke(Target::Folder(path)) => (Some(path), None),
     };
     // "Show in folder" looks the folder's window up next: the stand-in collects what it selects.

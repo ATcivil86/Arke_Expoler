@@ -122,6 +122,22 @@ const REGISTERED_LOOK: Duration = Duration::from_secs(2);
 /// Folders Arke itself handed to Explorer.
 static BYPASS: LazyLock<Mutex<Bypass>> = LazyLock::new(|| Mutex::new(Bypass::default()));
 
+/// Drives Arke handed to File Explorer (a blank disc to burn, #470).
+static HANDOFF: LazyLock<Mutex<takeover::DriveHandoff>> =
+    LazyLock::new(|| Mutex::new(takeover::DriveHandoff::default()));
+
+/// Hands the drive at `root` to File Explorer (a blank disc to burn, #470): while File Explorer
+/// keeps opening folders on it, none is taken over or opened in Arke.
+pub fn hand_drive_to_explorer(root: &Path) {
+    HANDOFF.lock().add(root, Instant::now());
+}
+
+/// Whether `path` is on a drive handed to File Explorer ([`hand_drive_to_explorer`]); asking
+/// keeps it handed over a while longer.
+pub fn handed_to_explorer(path: &Path) -> bool {
+    HANDOFF.lock().covers(path, Instant::now())
+}
+
 /// Arke is about to open `path` in Explorer ("Show in File Explorer"); that window is not taken
 /// over.
 pub(crate) fn note_reveal(path: &Path, select: bool) {
@@ -867,6 +883,12 @@ impl Watch {
             log::info!("takeover: Arke asked for this window, leaving {parsing} to Explorer");
             return None;
         }
+        if let Target::Folder(folder) = &target
+            && handed_to_explorer(folder)
+        {
+            log::info!("takeover: {parsing} is on a drive handed to Explorer, leaving it");
+            return None;
+        }
         Some(target)
     }
 
@@ -1309,7 +1331,7 @@ impl Early {
         }
         // Arke's own request that didn't come from Arke's process; the watcher uses up the mark.
         if let Target::Folder(folder) = target
-            && BYPASS.lock().holds(folder, Instant::now())
+            && (BYPASS.lock().holds(folder, Instant::now()) || handed_to_explorer(folder))
         {
             return None;
         }

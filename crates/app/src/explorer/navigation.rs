@@ -289,13 +289,16 @@ impl Explorer {
         .detach();
     }
 
-    /// Open the blank disc's drive in File Explorer, which burns through its own staging area.
+    /// Open the blank disc's drive in File Explorer, which burns through its own staging area. The
+    /// drive stays with File Explorer while it burns: the windows it opens on it on the way aren't
+    /// taken back (#470).
     pub(crate) fn burn_in_file_explorer(&self) {
         let Some(root) = self.blank_disc.clone() else {
             return;
         };
         let shell = Arc::clone(&self.services.shell);
         spawn_thread("burn-in-explorer", move || {
+            shell.hand_drive_to_explorer(&root);
             if let Err(e) = shell.reveal_in_explorer(&root, false) {
                 log::info!("open {} in File Explorer: {e}", root.display());
             }

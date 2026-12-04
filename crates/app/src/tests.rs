@@ -446,6 +446,8 @@ struct FakeShell {
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
+    /// Drives handed to File Explorer (`hand_drive_to_explorer`).
+    pub(crate) handed_drives: Mutex<Vec<PathBuf>>,
     /// Operations run as administrator ("Continue as administrator", #586).
     elevated: Mutex<Vec<crate::shell::SettledOp>>,
     /// Copies and moves run as settled with the user (`Shell::file_op_settled`).
@@ -1415,6 +1417,10 @@ impl Shell for FakeShell {
         assert!(!arke_core::fs::is_ui_thread());
         self.revealed.lock().push((path.to_path_buf(), select));
         Ok(())
+    }
+
+    fn hand_drive_to_explorer(&self, root: &Path) {
+        self.handed_drives.lock().push(root.to_path_buf());
     }
 
     fn is_optical(&self, root: &Path) -> bool {

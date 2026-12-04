@@ -617,9 +617,72 @@ impl Bypass {
     }
 }
 
+/// How long a drive Arke handed to File Explorer stays with it after the last request for a folder
+/// on it (#470).
+pub const HANDOFF_TTL: Duration = Duration::from_mins(10);
+
+/// Drives Arke handed to File Explorer, a blank disc to burn (#470): every request for a folder on
+/// one is left to File Explorer while the mark lasts, so the windows Explorer opens on it while
+/// it burns (after preparing the disc, say) aren't taken back. Each request seen keeps the drive
+/// handed over for another [`HANDOFF_TTL`].
+#[derive(Debug, Default)]
+pub struct DriveHandoff {
+    roots: Vec<(PathBuf, Instant)>,
+}
+
+impl DriveHandoff {
+    /// Hands the drive at `root` to File Explorer.
+    pub fn add(&mut self, root: &Path, now: Instant) {
+        self.prune(now);
+        self.roots.retain(|(r, _)| !crate::path::same(r, root));
+        self.roots.push((root.to_path_buf(), now + HANDOFF_TTL));
+    }
+
+    /// Whether `location` is on a drive handed to File Explorer; if so, the drive stays handed
+    /// over for another [`HANDOFF_TTL`].
+    pub fn covers(&mut self, location: &Path, now: Instant) -> bool {
+        self.prune(now);
+        let at = crate::path::key(location);
+        let Some(entry) = self
+            .roots
+            .iter_mut()
+            .find(|(root, _)| at.starts_with(&crate::path::key(root)))
+        else {
+            return false;
+        };
+        entry.1 = now + HANDOFF_TTL;
+        true
+    }
+
+    fn prune(&mut self, now: Instant) {
+        self.roots.retain(|(_, until)| *until > now);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #470: a drive handed to File Explorer covers its root and every folder on it, not other
+    /// drives; each request keeps it handed over, and it lapses after [`HANDOFF_TTL`] without one.
+    #[test]
+    fn a_drive_handed_to_explorer_covers_its_folders_while_used() {
+        let mut handoff = DriveHandoff::default();
+        let t0 = Instant::now();
+        handoff.add(Path::new(r"E:\"), t0);
+        assert!(handoff.covers(Path::new(r"E:\"), t0));
+        assert!(handoff.covers(Path::new(r"e:\Staging\a"), t0));
+        assert!(!handoff.covers(Path::new(r"D:\"), t0));
+        assert!(!handoff.covers(Path::new(r"C:\E"), t0));
+        // A request near the end keeps it handed over.
+        let almost = HANDOFF_TTL.saturating_sub(Duration::from_secs(1));
+        let late = t0 + almost;
+        assert!(handoff.covers(Path::new(r"E:\"), late));
+        assert!(handoff.covers(Path::new(r"E:\"), late + almost));
+        // Without one for that long, it lapses.
+        let gone = late + HANDOFF_TTL * 2;
+        assert!(!handoff.covers(Path::new(r"E:\"), gone));
+    }
 
     const FS: ShellAttrs = ShellAttrs {
         filesystem: true,

@@ -43,6 +43,11 @@ fn a_blank_disc_shows_a_note_and_burns_in_file_explorer(cx: &mut TestAppContext)
         [(PathBuf::from(DISC), false)],
         "the drive is opened, nothing selected"
     );
+    assert_eq!(
+        *shell.handed_drives.lock(),
+        [PathBuf::from(DISC)],
+        "the drive stays with File Explorer while it burns (#470)"
+    );
 
     // Going to another drive clears the note, and that one never shows it.
     open_drive(cx, &view, OTHER);
