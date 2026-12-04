@@ -1339,7 +1339,15 @@ impl WindowsWindowInner {
             self.state.callbacks.hit_test_window_control.take()
         };
         let mut callback = callback?;
-        let area = callback();
+        // Arke: asked for this point, which the system asks about, as File Explorer answers; the
+        // point where the app last saw the pointer is a move behind (the pointer jumped onto the
+        // maximize button: no snap layouts, #658).
+        let scale_factor = self.state.scale_factor.get();
+        let area = callback(logical_point(
+            cursor_point.x as f32,
+            cursor_point.y as f32,
+            scale_factor,
+        ));
         self.state
             .callbacks
             .hit_test_window_control

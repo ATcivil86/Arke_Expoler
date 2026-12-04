@@ -2298,11 +2298,13 @@ impl Window {
         });
         platform_window.on_hit_test_window_control({
             let mut cx = cx.to_async();
-            Box::new(move || {
+            Box::new(move |position| {
                 handle
                     .update(&mut cx, |_, window, _cx| {
+                        // Arke (#658): what is at the point asked about, in the frame on screen.
+                        let hit = window.rendered_frame.hit_test(position);
                         for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
-                            if window.mouse_hit_test.ids.contains(&hitbox.id) {
+                            if hit.ids.contains(&hitbox.id) {
                                 return Some(*area);
                             }
                         }
