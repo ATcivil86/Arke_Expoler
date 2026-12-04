@@ -2104,12 +2104,27 @@ fn open_home(cx: &mut VisualTestContext, new_tab: bool) {
     } else {
         gpui::Modifiers::none()
     };
+    cx.run_until_parked();
+    // The sidebar collapsed to its column of icons has Home as a button there.
+    if cx.debug_bounds("open-home").is_none() {
+        assert!(
+            !new_tab,
+            "a new tab from the column of icons isn't needed yet"
+        );
+        press_as(cx, "Button", &t!("home.title"));
+        return;
+    }
     click_drawn_with(cx, "open-home", modifiers);
 }
 
-/// Opens the Recycle Bin from its row in the sidebar.
+/// Opens the Recycle Bin from its row in the sidebar (its button in the collapsed one).
 fn open_recycle(cx: &mut VisualTestContext) {
-    press_as(cx, "TreeItem", &t!("recycle.title"));
+    let title = t!("recycle.title");
+    screen::connect(cx);
+    let in_tree = screen::Screen::read(cx)
+        .with_role("TreeItem")
+        .any(|n| n.label() == title);
+    press_as(cx, if in_tree { "TreeItem" } else { "Button" }, &title);
 }
 
 /// Closes Settings from the sidebar's Settings row, which closes it while it is shown.

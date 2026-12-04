@@ -22,6 +22,9 @@ fn restart_as(
     channel: Option<Channel>,
     first_run: bool,
 ) {
+    // A restart starts the window over: what had the keyboard before (the setup guide of a first
+    // run) is simply gone, which a real restart never shows.
+    crate::workspace::allow_focus_loss();
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, _| s.set_first_run_for_test(first_run));
         Workspace::pretend_build_for_test(version, channel, cx);

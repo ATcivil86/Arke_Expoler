@@ -364,6 +364,9 @@ fn picks_while_opening_and_failed_opens(cx: &mut TestAppContext) {
 /// Saved to `folder_views.json` in the background and read back at the next start.
 #[gpui::test]
 fn remembered_views_survive_a_restart(cx: &mut TestAppContext) {
+    // The "restart" below puts a new list in the same window: the old one, with the keyboard,
+    // is simply gone, which a real restart never shows.
+    crate::workspace::allow_focus_loss();
     let tmp_dir = tempfile::tempdir().unwrap();
     let file = tmp_dir.path().join("folder_views.json");
     cx.update(|cx| {

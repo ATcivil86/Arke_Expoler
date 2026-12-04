@@ -25,10 +25,6 @@ impl Render for Workspace {
         crate::redraw::drawing(cx.entity_id());
         crate::frame_probe::frame_started();
         crate::a11y::sync(window);
-        {
-            let sidebar = self.sidebar.read(cx);
-            sidebar.keys.focused.set(sidebar.focus.is_focused(window));
-        }
         // Only the first frame times the start.
         let start_clock = std::mem::take(&mut self.start_clock);
         self.last_viewport_width = window.viewport_size().width;
@@ -37,6 +33,12 @@ impl Render for Workspace {
         self.drop_stale_menu();
         note_menu_open(window, self.menu.is_some());
         let sidebar_menu = self.render_sidebar_menu(window, cx);
+        // After the menu: one that just closed gives the keyboard back to the sidebar this frame,
+        // which has to hold it now, or nothing does (#795).
+        {
+            let sidebar = self.sidebar.read(cx);
+            sidebar.keys.focused.set(sidebar.focus.is_focused(window));
+        }
         // The settings dropdown's list shown last frame draws again after this one: with the rows
         // the page draws now, or not at all once its dropdown (or the page) closed, and its window
         // goes.
@@ -60,6 +62,8 @@ impl Render for Workspace {
         self.home_sync_favorite_images(window, cx);
         self.sync_history_pages(cx);
         self.whats_new_follow_navigation(cx);
+        // Once the pages followed the navigation: what the tab shows now is settled.
+        self.keys_follow_content(window, cx);
         Self::whats_new_on_startup(window, cx);
         self.save_session_if_changed(window, cx);
         self.refresh_compare(cx);

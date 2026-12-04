@@ -353,7 +353,6 @@ thread_local! {
 
 /// For the rest of this test, a window losing the keyboard is not a failure.
 #[cfg(test)]
-#[expect(dead_code, reason = "no test needs it yet")]
 pub(crate) fn allow_focus_loss() {
     FOCUS_LOSS_ALLOWED.set(true);
 }
@@ -427,6 +426,10 @@ pub(crate) struct Workspace {
     window_title: String,
     /// The active tab's shared preview at the last render (split view with the preview on).
     shared_preview: Option<crate::explorer::SharedPreview>,
+    /// What the active tab showed last frame, as the place that takes the keyboard there (the
+    /// page's, or the list's): when it gives way to another with the keyboard on it, the
+    /// keyboard follows ([`Self::keys_follow_content`]).
+    content_keys: Option<gpui::FocusHandle>,
     _appearance: Subscription,
     /// Rechecks network folders when Arke regains focus.
     _activation: Subscription,
@@ -537,8 +540,17 @@ impl Workspace {
         // nothing. The keyboard goes to the nearest place that is still there, else the folder
         // (#795). Tests fail instead (`focus_lost`), so each case gets its proper place.
         let focus_lost = cx.on_focus_lost(window, |this: &mut Self, window, cx| {
+            let near = window.focus_lost_restore_target(cx);
+            // A control that went away inside the page shown (a status line's Fix once fixed)
+            // leaves the keyboard on the page, as a dialog keeps it: Tab goes on from there.
+            if let Some(near) = near.as_ref()
+                && this.page_focus(cx).as_ref() == Some(near)
+            {
+                window.focus(near, cx);
+                return;
+            }
             focus_lost(window);
-            match window.focus_lost_restore_target(cx) {
+            match near {
                 Some(near) => window.focus(&near, cx),
                 None => this.focus_active(window, cx),
             }
@@ -629,6 +641,7 @@ impl Workspace {
             last_viewport_width: crate::theme::scaled_px(1200.),
             window_title: String::new(),
             shared_preview: None,
+            content_keys: None,
             _appearance: appearance,
             _activation: activation,
             _menu_keys: menu_keys,

@@ -665,11 +665,10 @@ fn right_button_drag_asks_what_to_do_on_drop(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(view.update(cx, |v, _| v.context_menu.open.is_some()));
     cx.update(|_, cx| assert!(!cx.has_active_drag()));
-    view.update(cx, |v, cx| {
-        v.context_menu.open = None;
-        cx.notify();
-    });
+    // Closed as a person does, so the keyboard goes back to the list.
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
+    assert!(view.update(cx, |v, _| v.context_menu.open.is_none()));
 
     // Right drag a.txt onto sub.
     cx.simulate_mouse_down(on_a, MouseButton::Right, Modifiers::none());

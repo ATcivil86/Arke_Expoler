@@ -503,10 +503,17 @@ fn footer(step: Step, cx: &mut Context<Workspace>) -> AnyElement {
         ))
         .children(step.prev().map(|prev| {
             button("welcome-back", t!("onboarding.back"), Look::Outline).on_click(
-                move |_, _, cx| {
+                move |_, window, cx| {
                     let g = guide(cx);
                     g.step = prev;
                     g.moved = true;
+                    // The first step has no Back: the keyboard goes to the card, which reads the
+                    // step out, rather than nowhere (#795).
+                    if prev.prev().is_none()
+                        && let Some(card) = g.card.clone()
+                    {
+                        window.focus(&card, cx);
+                    }
                     cx.refresh_windows();
                 },
             )

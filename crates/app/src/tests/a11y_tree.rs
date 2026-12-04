@@ -1857,6 +1857,70 @@ fn a_favorite_on_home_is_renamed_with_the_sidebar_collapsed(cx: &mut TestAppCont
     cx.simulate_keystrokes("escape");
 }
 
+/// Every menu the keyboard opens stays open, on the same row, when Ctrl, Shift or Alt is pressed
+/// and let go on its own (a screen reader user quiets the speech with Ctrl), and Esc still
+/// closes it: the file list's, a tab's, a sidebar row's and a text box's (#795).
+#[gpui::test]
+fn every_menu_stays_open_when_a_modifier_is_tapped(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    let in_menu = |cx: &mut VisualTestContext| {
+        let at = focused(&tree(cx));
+        assert!(
+            matches!(at.0.as_str(), "Menu" | "MenuItem"),
+            "a menu has the keys: {at:?}"
+        );
+        at
+    };
+    let taps = |cx: &mut VisualTestContext, which: &str| {
+        cx.simulate_keystrokes("down");
+        let row = in_menu(cx);
+        for (key, mods) in [
+            ("control", gpui::Modifiers::control()),
+            ("shift", gpui::Modifiers::shift()),
+            ("alt", gpui::Modifiers::alt()),
+        ] {
+            cx.simulate_modifiers_change(mods);
+            cx.simulate_modifiers_change(gpui::Modifiers::none());
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            assert_eq!(focused(&tree(cx)), row, "{which}: {key} on its own");
+        }
+        cx.simulate_keystrokes("escape");
+        let after = focused(&tree(cx));
+        assert!(
+            !matches!(after.0.as_str(), "Menu" | "MenuItem"),
+            "{which}: Esc closes it, {after:?}"
+        );
+    };
+
+    // The file list's.
+    cx.simulate_keystrokes("down shift-f10");
+    in_menu(cx);
+    taps(cx, "file list");
+
+    // A tab's.
+    super::side_menus::open_tab_menu(cx, 0);
+    in_menu(cx);
+    taps(cx, "tab");
+
+    // A sidebar row's.
+    let stop = |cx: &mut VisualTestContext| {
+        tree(cx);
+        super::sidebar_keys::keyboard_stop(cx)
+    };
+    while stop(cx) != "sidebar" {
+        cx.simulate_keystrokes("tab");
+    }
+    cx.simulate_keystrokes("shift-f10");
+    in_menu(cx);
+    taps(cx, "sidebar row");
+
+    // A text box's (the path bar).
+    cx.simulate_keystrokes("ctrl-l shift-f10");
+    in_menu(cx);
+    taps(cx, "path bar");
+}
+
 /// Ctrl+B with the keyboard in the sidebar: the keyboard goes to the folder, not nowhere (#795).
 #[gpui::test]
 fn collapsing_the_sidebar_gives_the_keyboard_to_the_folder(cx: &mut TestAppContext) {

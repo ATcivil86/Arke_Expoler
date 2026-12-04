@@ -423,7 +423,12 @@ impl Explorer {
             .map(|(name, path)| PopupItem::folder(name, path))
             .collect();
         let at = window.mouse_position().x;
+        // The keyboard stays where the drag started: the list is for the pointer (#795).
+        let keys = window.focused(cx);
         self.open_path_popup(Some(items), None, Menu::Levels, at, false, window, cx);
+        if let Some(keys) = keys {
+            window.focus(&keys, cx);
+        }
         if let Some(popup) = self.path_bar.popup.as_mut() {
             popup.drag = true;
         }

@@ -294,7 +294,11 @@ impl Properties {
                         "props-stop",
                         t!("props.stop").to_string(),
                         None,
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.stop_counting(cx)),
+                        // Stop goes once pressed: the keyboard stays in the window (#795).
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            window.focus(&this.focus, cx);
+                            this.stop_counting(cx);
+                        }),
                     ))
                 })
                 .into_any_element();
@@ -547,7 +551,11 @@ impl Properties {
                 button(
                     "props-unblock",
                     t!("props.unblock"),
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.unblock(cx)),
+                    // Unblock goes once done: the keyboard stays in the window (#795).
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                        window.focus(&this.focus, cx);
+                        this.unblock(cx);
+                    }),
                 ),
                 ROW_H,
             ));

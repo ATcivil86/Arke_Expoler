@@ -3226,6 +3226,8 @@ fn a_history_jump_back_to_home_shows_home(cx: &mut TestAppContext) {
 /// workspace's elements).
 #[gpui::test]
 fn a_key_closes_the_menu_with_nothing_focused(cx: &mut TestAppContext) {
+    // Nothing focused is what this tests (below, `blur`).
+    crate::workspace::allow_focus_loss();
     let fs = folders(&[r"C:\a", r"C:\b"]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());

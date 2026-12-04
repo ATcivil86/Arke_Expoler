@@ -82,7 +82,16 @@ pub(crate) fn bind_keys(cx: &mut gpui::App) {
     // settings pages. The path bar and the search box use Tab themselves (completing a path,
     // entering the search panel) and hand it on when they have nothing to do with it, so only
     // Shift+Tab is bound there.
-    for context in ["FileList", "Sidebar", "HomePage", "RecycleBin", "Toolbar"] {
+    // A page's own search box (Home, the Recycle Bin) too: it has no use for Tab, and it isn't
+    // always drawn inside one of the others (not with the sidebar collapsed, #795).
+    for context in [
+        "FileList",
+        "Sidebar",
+        "HomePage",
+        "RecycleBin",
+        "Toolbar",
+        "PageSearch",
+    ] {
         cx.bind_keys([
             gpui::KeyBinding::new("tab", FocusNextStop, Some(context)),
             gpui::KeyBinding::new("shift-tab", FocusPrevStop, Some(context)),
@@ -327,6 +336,10 @@ impl Workspace {
         // reached with Ctrl+F and F6, and isn't in the round either (see `step_stop`).
         if !page {
             ring.extend([Stop::PathBar, Stop::Toolbar, Stop::Search]);
+        } else if !Self::sidebar_takes_keys(cx) && self.shown_page_search(cx).is_some() {
+            // With the sidebar collapsed the page would be the only stop and Tab would go
+            // nowhere: its search box is in the round then (#795).
+            ring.push(Stop::Search);
         }
         ring
     }
@@ -355,7 +368,7 @@ impl Workspace {
         let ring = self.stops(cx);
         // From a page's own search box: Tab goes on into the page, Shift+Tab to the stop before
         // it, as from the folder's box.
-        if now == Stop::Search && self.page_focus(cx).is_some() {
+        if now == Stop::Search && self.page_focus(cx).is_some() && !ring.contains(&Stop::Search) {
             let next = if forward {
                 ring[0]
             } else {

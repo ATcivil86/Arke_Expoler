@@ -146,7 +146,8 @@ impl Button {
     }
 
     /// Uses `focus` as its focus handle, so the caller can give it the keyboard (a dialog that
-    /// opens with the keyboard on its action). Ignored while disabled.
+    /// opens with the keyboard on its action). While disabled it keeps the keyboard it has, but
+    /// Tab passes it by.
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
         self
@@ -237,9 +238,13 @@ impl Button {
         };
         let mut el = el
             .when(key_stop && enabled, KeyStop::key_stop)
+            // Disabled with the keyboard on it (a Fix that starts a prompt): it keeps the
+            // keyboard, out of Tab's way, rather than leaving nothing focused (#795).
+            .when(key_stop && !enabled, |d| d.tab_index(0).tab_stop(false))
             // GPUI makes its own handles Tab stops each frame, not a caller's: the same here.
-            .when_some(focus.filter(|_| enabled), |d, focus| {
-                d.track_focus(&focus.tab_stop(key_stop))
+            // Disabled, it still holds the keyboard it has (out of Tab's way), as above.
+            .when_some(focus, |d, focus| {
+                d.track_focus(&focus.tab_stop(key_stop && enabled))
             })
             .when_some(group.clone(), InteractiveElement::group)
             .h(look.height)

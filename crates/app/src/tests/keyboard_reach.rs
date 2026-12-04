@@ -238,9 +238,14 @@ fn on_a_file(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
 /// The keyboard on the pane row's button named `name` (F6 from the list, then the arrows).
 fn row_to(ws: &Entity<Workspace>, cx: &mut VisualTestContext, name: &str) {
     on_a_file(ws, cx);
-    for _ in 0..3 {
+    // F6 until the pane row, however many areas come before it (no sidebar tree when it is
+    // collapsed).
+    for _ in 0..6 {
         cx.simulate_keystrokes("f6");
         cx.run_until_parked();
+        if super::sidebar_keys::keyboard_stop(cx).starts_with("toolbar:") {
+            break;
+        }
     }
     for _ in 0..30 {
         if Screen::read(cx)
@@ -539,9 +544,43 @@ fn surface(name: &str) -> &'static Surface {
         .unwrap_or_else(|| panic!("no surface {name:?}"))
 }
 
-/// Opens `surface` in a fresh window and checks its kind's rules; the problems found.
-fn check(surface: &Surface, cx: &mut TestAppContext) -> Vec<String> {
+/// The settings a window is checked with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Setup {
+    /// As installed.
+    Defaults,
+    /// The sidebar collapsed to its column of icons, horizontal tabs, the search box searching the
+    /// subfolders, compact rows and a single click opening items.
+    Changed,
+}
+
+/// Surfaces that only exist in the full sidebar, so not with it collapsed.
+const IN_THE_FULL_SIDEBAR: &[&str] = &["sidebar menu"];
+
+/// Opens `surface` in a fresh window set up as `setup` says and checks its kind's rules; the
+/// problems found.
+fn check(surface: &Surface, cx: &mut TestAppContext, setup: Setup) -> Vec<String> {
+    if setup == Setup::Changed && IN_THE_FULL_SIDEBAR.contains(&surface.name) {
+        return Vec::new();
+    }
     let (ws, cx) = fixture(cx);
+    if setup == Setup::Changed {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(
+                    |st| {
+                        st.sidebar_collapsed = true;
+                        st.tab_layout = crate::settings::TabLayout::Horizontal;
+                        st.search_default = crate::explorer::scope::Scope::Subfolders;
+                        st.density = crate::theme::Density::Compact;
+                        st.single_click = true;
+                    },
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+    }
     let problems = match surface.kind {
         Kind::Dialog => check_dialog(surface, &ws, cx),
         Kind::Menu => check_menu(surface, &ws, cx),
@@ -973,10 +1012,23 @@ macro_rules! keyboard_reach_tests {
         $(
             #[gpui::test]
             fn $test(cx: &mut TestAppContext) {
-                let problems = check(surface($name), cx);
+                let problems = check(surface($name), cx, Setup::Defaults);
                 assert!(problems.is_empty(), "\n{}", problems.join("\n"));
             }
         )*
+
+        /// The same rules with settings far from the defaults ([`Setup::Changed`]): what works
+        /// only as installed slips through otherwise (#795).
+        mod changed_settings {
+            use super::*;
+            $(
+                #[gpui::test]
+                fn $test(cx: &mut TestAppContext) {
+                    let problems = check(surface($name), cx, Setup::Changed);
+                    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+                }
+            )*
+        }
 
         /// Each surface has its test above.
         #[test]
