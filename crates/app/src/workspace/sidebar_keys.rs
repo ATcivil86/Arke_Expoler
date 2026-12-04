@@ -74,6 +74,8 @@ pub(crate) fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("shift-f10", SidebarMenu, sidebar),
         gpui::KeyBinding::new("menu", SidebarMenu, sidebar),
         gpui::KeyBinding::new("shift-menu", SidebarMenu, sidebar),
+        // A space typed in a rename box in the sidebar is text, not "open the row" (#807).
+        gpui::KeyBinding::new("space", gpui::NoAction, Some("Sidebar > TextInput")),
     ]);
     // Tab walks the stops from the places that are one (the list, the tree, the Home page, the
     // pane row). Anywhere else Tab keeps its own meaning: menus, dialogs, a rename box, the

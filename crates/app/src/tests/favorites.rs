@@ -1246,3 +1246,33 @@ fn favorite_icons_are_asked_for_at_the_window_scale_on_a_page(cx: &mut TestAppCo
         assert_eq!(asked(cx), wanted, "on the page of {selector}");
     }
 }
+
+/// #807: a space typed in a favorite's rename box is part of the name; it doesn't open the row,
+/// as Space does in the sidebar otherwise.
+#[gpui::test]
+fn a_favorite_name_can_have_a_space(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| {
+        st.favorites = Some(vec![p("a"), p("b")]);
+        st.pinned = vec![p("c")];
+    });
+    refresh(cx);
+    for (path, drawn_as) in [(p("a"), "tile-slot-0"), (p("c"), "pin-row-0")] {
+        rename_from_menu(cx, drawn_as);
+        ws.update(cx, |ws, cx| {
+            ws.sidebar().read(cx).favorite_rename_box(&path)
+        })
+        .expect("the box is open");
+        cx.simulate_keystrokes("ctrl-a x space y enter");
+        cx.run_until_parked();
+        refresh(cx);
+        let names = current(cx).favorite_names;
+        assert_eq!(
+            names
+                .get(&crate::place_names::key(&path))
+                .map(String::as_str),
+            Some("x y"),
+            "{path:?}: {names:?}"
+        );
+    }
+}
