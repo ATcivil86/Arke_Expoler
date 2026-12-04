@@ -1965,3 +1965,55 @@ fn the_sign_in_dialog_has_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(on.0, "TextInput", "{on:?}");
     assert!(!on.1.is_empty(), "{on:?}");
 }
+
+/// A folder that can't be opened, with nothing to stay on: the page that says so takes the place
+/// of the list and has the keyboard, on Retry (Sign in when signing in would help), a screen
+/// reader in it; Tab and the arrows go round its buttons, and once the folder opens the keyboard
+/// is back on the list (#795).
+#[gpui::test]
+fn the_page_of_a_folder_that_cant_be_opened_has_the_keyboard(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\", vec![dir("w")]);
+    fs.insert_dir(r"C:\w", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), shell, r"C:\w\gone");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "the failure", |v| v.failed.is_some());
+    cx.simulate_a11y_activation();
+    let retry = t!("toast.retry").into_owned();
+    let (up, edit) = (
+        t!("nav.up").into_owned(),
+        t!("list.failed_edit").into_owned(),
+    );
+    assert_eq!(focused(&tree(cx)), ("Button".to_owned(), retry.clone()));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&tree(cx)), ("Button".to_owned(), up.clone()));
+    cx.simulate_keystrokes("right");
+    assert_eq!(focused(&tree(cx)), ("Button".to_owned(), edit));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(
+        focused(&tree(cx)),
+        ("Button".to_owned(), retry.clone()),
+        "round"
+    );
+    cx.simulate_keystrokes("shift-tab left");
+    assert_eq!(focused(&tree(cx)), ("Button".to_owned(), up));
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused(&tree(cx)), ("Button".to_owned(), retry));
+
+    // Retry once the folder is there: it opens and the list has the keyboard.
+    fs.insert_dir(r"C:\w", vec![dir("gone")]);
+    fs.insert_dir(r"C:\w\gone", vec![file("a.txt", 1)]);
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "load", loaded(r"C:\w\gone"));
+    cx.run_until_parked();
+    let on = focused(&tree(cx));
+    assert!(
+        view.read_with(cx, |v, _| v.failed.is_none()),
+        "the page is gone"
+    );
+    assert!(
+        ["ListBox", "ListBoxOption"].contains(&on.0.as_str()),
+        "back on the list: {on:?}"
+    );
+}

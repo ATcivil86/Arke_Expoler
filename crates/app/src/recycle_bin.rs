@@ -896,9 +896,15 @@ impl RecycleBin {
         cx.notify();
     }
 
+    /// Enter: the question asked, or else the item's menu (Restore, its original location,
+    /// Delete permanently), so Enter on a deleted item does something a screen reader user can
+    /// follow (#795). File Explorer shows the item's properties; Arke has no such page for a
+    /// deleted item, and its menu holds everything that can be done with one.
     fn confirm(&mut self, cx: &mut Context<Self>) {
         if let Some(ask) = self.ask.take() {
             self.run(ask.job, ask.items, cx);
+        } else if self.menu.is_none() {
+            self.menu_from_keys(cx);
         }
     }
 

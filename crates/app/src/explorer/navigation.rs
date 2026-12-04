@@ -307,17 +307,19 @@ impl Explorer {
         let Some(action) = self.error_action.take() else {
             return;
         };
-        self.error = None;
+        let shown = self.error.take();
         match action {
             ErrorAction::Retry(path) => self.retry(path, cx),
             ErrorAction::RetryOp(op) => self.retry_op(*op, cx),
             ErrorAction::OpenDefault(path) => self.open_file(path, cx),
             ErrorAction::Login(path) => {
                 // Arke's own dialog (opened by Workspace) asks for credentials and reopens this tab
-                // on success.
-                // Keep the message and button so they can be used again after a cancel or failure.
+                // on success. The message and button stay as they are, to be used again after a
+                // cancel or failure. Not rewritten: a new message is read out (an alert) just as
+                // the dialog takes the keyboard, and the dialog's own reading was lost under it
+                // (#795).
                 let _ = window;
-                self.error = Some(t!("error.login_failed", name = path.display()).into_owned());
+                self.error = shown;
                 self.error_action = Some(ErrorAction::Login(path.clone()));
                 cx.emit(ExplorerEvent::NetLogin(path));
             }

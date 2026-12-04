@@ -159,6 +159,15 @@ that is shown.
 | Space or Enter | Press the button |
 | Esc | Go back to the file list; the message stays |
 
+When a folder can't be opened and there is no folder to stay on (a new tab opened on a share you
+are not signed in to, for example), a page that says why takes the place of the file list, with
+the keyboard on its first button: Retry, or Sign in.
+
+| Keys | Action |
+| --- | --- |
+| Tab, Shift+Tab, Left, Right | Next or previous button: Retry or Sign in, Up, Edit path |
+| Space or Enter | Press the button |
+
 ## Tabs and windows
 
 | Keys | Action |
@@ -274,7 +283,7 @@ Sections that expand and dropdowns open with Enter, or with the screen reader's 
 | Tab · Shift+Tab | Move between the controls of the Properties window: the name, the actions, the links, the check boxes and the buttons |
 | Space | Press the button or toggle the check box the keyboard is on (Properties) |
 | Delete | Delete the selected items permanently (Recycle Bin) |
-| Shift+F10 or the Menu key | The menu of the item the keyboard is on (Recycle Bin): Restore, Open original location, Delete permanently |
+| Enter, Shift+F10 or the Menu key | The menu of the item the keyboard is on (Recycle Bin): Restore, Open original location, Delete permanently |
 | F5 | Reload (Recycle Bin) |
 | Esc | Close the dialog, clear the selection, then the Recycle Bin's filter, then close the page (also the Properties window and the network connection dialog) |
 

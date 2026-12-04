@@ -694,8 +694,8 @@ fn bin_reads(cx: &mut VisualTestContext) -> (String, String) {
 /// The bin's menu from the keyboard (#795): the menu key, Shift+F10 and Shift with the menu key
 /// open the menu of the item the cursor is on, which takes the keyboard; Esc gives it back to the
 /// list. The arrows walk the menu's rows, read as focused, and Enter runs one as its click does.
-/// Enter on a row itself runs nothing: the bin has no default command (a double-click has none
-/// either).
+/// Enter on a row opens that menu too: the bin has no default command, and Enter doing nothing
+/// left a screen reader user stuck (#795).
 #[gpui::test]
 fn the_bin_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -743,11 +743,17 @@ fn the_bin_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
         assert_eq!(bin_selected(cx), ["new.txt"], "{keys}");
     }
 
-    // Enter on the row: no default command, nothing happens.
+    // Enter on the row opens its menu, and runs nothing by itself.
     cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    let (role, _) = bin_reads(cx);
+    assert_eq!(
+        role, "Menu",
+        "Enter opens the item's menu, which has the keys"
+    );
     assert!(!asking(cx));
     assert!(shell.undone.lock().is_empty());
+    cx.simulate_keystrokes("escape");
+    assert_eq!(bin_reads(cx).0, "ListBoxOption", "Esc gives the keys back");
     assert_eq!(bin_rows(cx), ["new.txt", "old.txt"]);
 
     // The arrows walk the rows, round the ends.

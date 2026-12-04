@@ -196,6 +196,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     crate::components::dialog::bind_keys(cx);
     path_bar::bind_keys(cx);
     view::toasts::bind_keys(cx);
+    view::list::bind_failed_keys(cx);
     crate::properties::bind_keys(cx);
     let list = Some("FileList");
     let root = Some("Explorer");
@@ -928,6 +929,9 @@ pub(crate) struct Explorer {
     pub(crate) error_failures: Option<(String, crate::shell::FailureList)>,
     /// The error toast's buttons for the keyboard (`view/toasts.rs`, #795).
     error_keys: view::toasts::ErrorKeys,
+    /// The buttons of the page shown when a folder can't be opened, for the keyboard
+    /// (`view/list.rs`, #795): Retry or Sign in, Up, Edit path.
+    failed_keys: [FocusHandle; 3],
     /// Showing the last cached contents of a network folder (fresh listing pending, or the server
     /// is unreachable).
     pub(crate) showing_cached: bool,
@@ -1221,6 +1225,7 @@ impl Explorer {
             error_action: None,
             error_failures: None,
             error_keys: view::toasts::ErrorKeys::new(cx),
+            failed_keys: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             showing_cached: false,
             retry_token: 0,
             last_timing: None,

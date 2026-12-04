@@ -14,8 +14,9 @@ use arke_core::format::format_size;
 use arke_core::path::NameError;
 use arke_core::{Entry, NavKind};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, MouseDownEvent, Pixels,
-    RenderImage, SharedString, Window, div, prelude::*, px, svg, uniform_list,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, KeyBinding, MouseButton,
+    MouseDownEvent, Pixels, RenderImage, SharedString, Window, div, prelude::*, px, svg,
+    uniform_list,
 };
 
 use super::super::drop_policy::Role;
@@ -59,6 +60,114 @@ fn tail_items(item: Pixels) -> usize {
 /// Scrollbar width (subtracted when computing grid columns)
 fn scrollbar_gutter() -> gpui::Pixels {
     crate::theme::scaled_px(12.)
+}
+
+gpui::actions!(
+    explorer,
+    [
+        /// Tab or Right on the page of a folder that can't be opened: its next button.
+        FailedNext,
+        /// Shift+Tab or Left there: its previous button.
+        FailedPrev,
+        /// Enter or Space there: presses the button the keyboard is on (the list's own Enter
+        /// would open its selection instead).
+        FailedPress
+    ]
+);
+
+/// The key context of that page's buttons while the keyboard is on them.
+const FAILED_CONTEXT: &str = "FailedPage";
+
+pub(in crate::explorer) fn bind_failed_keys(cx: &mut App) {
+    let page = Some(FAILED_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("tab", FailedNext, page),
+        KeyBinding::new("right", FailedNext, page),
+        KeyBinding::new("shift-tab", FailedPrev, page),
+        KeyBinding::new("left", FailedPrev, page),
+        KeyBinding::new("enter", FailedPress, page),
+        KeyBinding::new("space", FailedPress, page),
+    ]);
+}
+
+impl Explorer {
+    /// The buttons of the page of a folder that can't be opened, in the order drawn; none while
+    /// it isn't shown.
+    fn failed_buttons(&self) -> Vec<FocusHandle> {
+        let Some(failed) = &self.failed else {
+            return Vec::new();
+        };
+        let [action, up, edit] = &self.failed_keys;
+        let mut out = vec![action.clone()];
+        if arke_core::path::parent(&failed.path).is_some() {
+            out.push(up.clone());
+        }
+        out.push(edit.clone());
+        out
+    }
+
+    /// What that page's button `ix` does (0 Retry or Sign in, 1 Up, 2 Edit path), clicked or
+    /// pressed from the keyboard.
+    fn press_failed(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        match ix {
+            0 if self.error_action.is_some() => self.run_error_action(window, cx),
+            0 => {
+                if let Some(path) = self.failed.as_ref().map(|f| f.path.clone()) {
+                    self.navigate(path, NavKind::New, cx);
+                }
+            }
+            1 => self.go_up(&GoUp, window, cx),
+            _ => self.start_edit_path(window, cx),
+        }
+    }
+
+    /// Enter or Space on that page: the button the keyboard is on.
+    fn press_focused_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.failed_keys.iter().position(|h| h.is_focused(window)) {
+            self.press_failed(ix, window, cx);
+        }
+    }
+
+    /// Tab, Shift+Tab and the arrows on that page: round its buttons.
+    fn step_failed_page(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let buttons = self.failed_buttons();
+        let count = buttons.len();
+        if count == 0 {
+            return;
+        }
+        let next = match buttons.iter().position(|b| b.is_focused(window)) {
+            Some(at) if forward => (at + 1) % count,
+            Some(at) => (at + count - 1) % count,
+            None => 0,
+        };
+        window.focus(&buttons[next], cx);
+        cx.notify();
+    }
+
+    /// Each frame: the page of a folder that can't be opened takes the place of the list, so the
+    /// keyboard on the list goes to its first button (Retry, or Sign in), where a screen reader
+    /// reads it (#795); a button that is gone (the folder opened, another one is shown) gives the
+    /// keyboard back to the list.
+    pub(super) fn sync_failed_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let buttons = self.failed_buttons();
+        let held = self
+            .failed_keys
+            .iter()
+            .find(|h| h.is_focused(window))
+            .cloned();
+        if let Some(held) = held {
+            if !buttons.contains(&held) {
+                window.focus(&self.list_focus, cx);
+            }
+            return;
+        }
+        if let Some(first) = buttons.first()
+            && self.list_focus.is_focused(window)
+        {
+            window.focus(first, cx);
+            cx.notify();
+        }
+    }
 }
 
 impl Explorer {
@@ -867,6 +976,7 @@ impl Explorer {
                     .mt(theme::s_8())
                     .child(outline_button(
                         "blank-disc-burn",
+                        None,
                         t!("list.burn_in_explorer"),
                         cx.listener(|this, _: &ClickEvent, _, _| this.burn_in_file_explorer()),
                     ))
@@ -928,34 +1038,42 @@ impl Explorer {
                     .flex()
                     .gap(theme::s_8())
                     .mt(theme::s_8())
+                    .key_context(FAILED_CONTEXT)
+                    .on_action(cx.listener(|this, _: &FailedNext, window, cx| {
+                        this.step_failed_page(true, window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &FailedPrev, window, cx| {
+                        this.step_failed_page(false, window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &FailedPress, window, cx| {
+                        this.press_focused_failed(window, cx);
+                    }))
                     .child(outline_button(
                         "failed-retry",
+                        Some(&self.failed_keys[0]),
                         if login {
                             t!("toast.login")
                         } else {
                             t!("toast.retry")
                         },
                         cx.listener(|this, _: &ClickEvent, window, cx| {
-                            if this.error_action.is_some() {
-                                this.run_error_action(window, cx);
-                            } else if let Some(path) = this.failed.as_ref().map(|f| f.path.clone())
-                            {
-                                this.navigate(path, NavKind::New, cx);
-                            }
+                            this.press_failed(0, window, cx);
                         }),
                     ))
                     .when(has_parent, |d| {
                         d.child(outline_button(
                             "failed-up",
+                            Some(&self.failed_keys[1]),
                             t!("nav.up"),
-                            cx.listener(|this, _: &ClickEvent, w, cx| this.go_up(&GoUp, w, cx)),
+                            cx.listener(|this, _: &ClickEvent, w, cx| this.press_failed(1, w, cx)),
                         ))
                     })
                     .child(outline_button(
                         "failed-edit",
+                        Some(&self.failed_keys[2]),
                         t!("list.failed_edit"),
                         cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.start_edit_path(window, cx);
+                            this.press_failed(2, window, cx);
                         }),
                     )),
             )
@@ -1335,15 +1453,21 @@ impl Explorer {
     }
 }
 
-/// Outlined button ("Retry", "Up" on the error screen).
+/// Outlined button ("Retry", "Up" on the error screen). With `focus` the keyboard can be put on
+/// it; Space and Enter press it.
 fn outline_button(
     id: &'static str,
+    focus: Option<&FocusHandle>,
     label: impl std::fmt::Display,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    crate::components::Button::new(id, label.to_string())
-        .into_div()
-        .on_click(on_click)
+    let button = crate::components::Button::new(id, label.to_string());
+    match focus {
+        Some(focus) => button.track_focus(focus).key_stop(),
+        None => button,
+    }
+    .into_div()
+    .on_click(on_click)
 }
 
 /// Scrolls the list only along the axis of the gesture: a sideways swipe on a touchpad is back
