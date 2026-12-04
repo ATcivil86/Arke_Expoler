@@ -1766,9 +1766,13 @@ fn setup<'a>(
     let (host, cx) = cx.add_window_view(move |window, cx| {
         use gpui::AppContext as _;
         let view = cx.new(|cx| Explorer::new(services, start, None, Instant::now(), window, cx));
+        // As in the window's own (`Workspace::new`): losing the keyboard fails the test.
+        let focus_lost =
+            cx.on_focus_lost(window, |_, window, _| crate::workspace::focus_lost(window));
         PaneHost {
             view,
             title: crate::explorer::TitleLayout::default(),
+            _focus_lost: focus_lost,
         }
     });
     let view = host.read_with(cx, |host, _| host.view.clone());
@@ -1779,6 +1783,7 @@ fn setup<'a>(
 struct PaneHost {
     view: Entity<Explorer>,
     title: crate::explorer::TitleLayout,
+    _focus_lost: gpui::Subscription,
 }
 
 impl gpui::Render for PaneHost {
