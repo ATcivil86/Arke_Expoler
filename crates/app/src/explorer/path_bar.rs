@@ -1866,11 +1866,6 @@ impl Explorer {
             .collect()
     }
 
-    /// Tests: whether the scope strip under the search box is open (not collapsed by typing).
-    pub(crate) fn scope_strip_open_for_test(&self) -> bool {
-        self.panel.strip_open
-    }
-
     /// Tests: the search box's input.
     pub(crate) fn filter_input_for_test(&self) -> gpui::Entity<crate::text_input::TextInput> {
         self.filter_input.clone()

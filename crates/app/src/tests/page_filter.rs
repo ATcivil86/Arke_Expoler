@@ -188,6 +188,12 @@ fn ctrl_f_on_home_searches_this_pc(cx: &mut TestAppContext) {
             "Ctrl+F is in Home's box, which names this PC"
         );
 
+        let section = t!("scope.section").into_owned();
+        let strip_shown = |cx: &mut VisualTestContext| {
+            screen::Screen::read(cx)
+                .with_role("RadioGroup")
+                .any(|n| n.label() == section)
+        };
         cx.simulate_input("a");
         cx.run_until_parked();
         assert_eq!(shown_page(cx), None);
@@ -200,12 +206,10 @@ fn ctrl_f_on_home_searches_this_pc(cx: &mut TestAppContext) {
         assert_eq!(active.entity_id(), tab.entity_id());
         tab.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
         assert!(super::search::in_search_box(cx));
-        tab.update(cx, |v, _| {
-            assert!(
-                !v.scope_strip_open_for_test(),
-                "typing in Home's box closes the scope strip, as in a folder"
-            );
-        });
+        assert!(
+            !strip_shown(cx),
+            "typing in Home's box closes the scope strip, as in a folder"
+        );
         cx.simulate_input("bc");
         let input = tab.update(cx, |v, _| v.filter_input_for_test());
         assert_eq!(input.update(cx, |i, _| i.committed_text()), "abc");
