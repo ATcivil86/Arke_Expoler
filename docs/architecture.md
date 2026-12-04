@@ -47,7 +47,8 @@ When the platform needs something of the app (a setting, translated words, the v
 passes it in. The text users see for a platform error is the app's: `PlatformError` converts to
 `ShellError`, whose messages are in the app's locales.
 
-Code that only exists on Windows by nature (the uninstaller, the legacy tools) is declared under
+Code that only exists on Windows by nature (the uninstaller, the legacy tools, the menu and
+thumbnail host processes that keep shell extensions and decoders out of Arke) is declared under
 `#[cfg(windows)]` and may call `arke_platform::windows` directly. Everything else goes through the
 facades, so a port adds modules instead of editing shared code.
 

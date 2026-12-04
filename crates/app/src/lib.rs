@@ -112,8 +112,10 @@ mod session;
 mod settings;
 mod shelf;
 mod shell;
+#[cfg(windows)]
 mod shell_host;
 mod spring;
+#[cfg(windows)]
 mod thumb_host;
 mod touch_hold;
 mod tray;

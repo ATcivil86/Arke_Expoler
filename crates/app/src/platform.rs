@@ -25,6 +25,8 @@
 //! the facades take stand-ins by the same names from `unported.rs`, which find nothing, do
 //! nothing or fail as unsupported, so the app builds there.
 
+// Read in the menu host (`shell_host.rs`), which only Windows has.
+#[cfg(windows)]
 pub(crate) mod context_menu;
 pub(crate) mod hotkey;
 pub(crate) mod http;
