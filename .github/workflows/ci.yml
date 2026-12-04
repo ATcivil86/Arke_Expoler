@@ -130,8 +130,9 @@ jobs:
 
   # These crates keep their Windows code behind `#[cfg(windows)]`, so they must still build on
   # Linux: Windows-only code slipping into shared code turns this red long before a Linux or
-  # macOS port would trip over it (docs/architecture.md). Not checked yet: the app (its build
-  # script stops on other systems) and arke-indexd (NTFS only).
+  # macOS port would trip over it (docs/architecture.md). The app is checked too: its platform
+  # layer has stand-ins on other systems (platform/unported.rs), and `ARKE_UNPORTED` lets its
+  # build script past the Windows-only stop. Not checked: arke-indexd (NTFS only).
   portable:
     name: portable crates (linux)
     needs: changes
@@ -155,6 +156,10 @@ jobs:
         run: >
           cargo check --locked -p arke-core -p arke-formats -p arke-notes -p arke-remote
           -p arke-platform -p arke-ui
+      - name: check the app
+        env:
+          ARKE_UNPORTED: "1"
+        run: cargo check --locked -p arke-app
 
   # The `#[ignore]` tests don't run in `test`. These do: the fast Recycle Bin writes the
   # undocumented `$I` records itself, so a Windows update that changes them must turn this red.
