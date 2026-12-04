@@ -197,6 +197,9 @@ pub(crate) struct Properties {
     cancel: Arc<AtomicBool>,
     hash: HashState,
     hash_cancel: Arc<AtomicBool>,
+    /// The checksum row's control (Calculate, Cancel, Copy): one handle, so the keyboard stays
+    /// on the row as they replace each other (#795).
+    hash_focus: FocusHandle,
     /// Attribute changes on a folder reach what is inside too.
     recursive: bool,
     tx: flume::Sender<Msg>,
@@ -305,6 +308,10 @@ impl Properties {
                 window.refresh();
             }),
             cx.observe_window_bounds(window, |this, window, cx| this.bounds_changed(window, cx)),
+            // A control that goes away with the keyboard on it (Unblock once done, Stop once the
+            // count ends) leaves nothing focused, and then Tab has nowhere to start: the window
+            // takes the keyboard back (#795).
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
         ];
         // Whether the folder is a favorite (its action's label), and the size units.
         subscriptions.extend(crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx));
@@ -326,6 +333,7 @@ impl Properties {
             cancel: Arc::new(AtomicBool::new(false)),
             hash: HashState::Idle,
             hash_cancel: Arc::new(AtomicBool::new(false)),
+            hash_focus: cx.focus_handle(),
             recursive: false,
             tx,
             name_error: None,

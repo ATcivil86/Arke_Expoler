@@ -164,10 +164,28 @@ pub(super) fn button(
         .into_any_element()
 }
 
-/// A link-like click target (accent text).
+/// [`button`] on the focus handle `focus`, which the control drawn in its place next keeps: the
+/// keyboard stays on the row when the button is swapped for another (#795).
+fn button_on(
+    id: &'static str,
+    label: impl std::fmt::Display,
+    focus: &gpui::FocusHandle,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    crate::components::Button::new(id, label.to_string())
+        .in_row()
+        .key_stop()
+        .track_focus(focus)
+        .on_click(on_click)
+        .into_any_element()
+}
+
+/// A link-like click target (accent text), on the focus handle `focus` when given (see
+/// [`button_on`]).
 fn link(
     id: &'static str,
     text: impl Into<SharedString>,
+    focus: Option<&gpui::FocusHandle>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let text: SharedString = text.into();
@@ -176,6 +194,9 @@ fn link(
         .debug_selector(move || id.to_owned())
         .a11y_row_button(text.clone())
         .key_stop()
+        .when_some(focus, |d, focus| {
+            d.track_focus(&focus.clone().tab_stop(true))
+        })
         .flex_none()
         .cursor_pointer()
         .text_size(theme::fs_12())
@@ -272,6 +293,7 @@ impl Properties {
                     d.child(link(
                         "props-stop",
                         t!("props.stop").to_string(),
+                        None,
                         cx.listener(|this, _: &ClickEvent, _, cx| this.stop_counting(cx)),
                     ))
                 })
@@ -423,10 +445,14 @@ impl Properties {
     fn checksum_row(&self, cx: &mut Context<Self>) -> Option<CardRow> {
         self.single()
             .filter(|r| !r.entry.is_dir_like() && !r.entry.is_cloud_placeholder())?;
+        // Calculate, Cancel and Copy take turns on one focus handle, so the keyboard stays on the
+        // row as one replaces the other (#795).
+        let focus = &self.hash_focus;
         let value: AnyElement = match &self.hash {
-            HashState::Idle => button(
+            HashState::Idle => button_on(
                 "props-hash",
                 t!("props.hash_calculate"),
+                focus,
                 cx.listener(|this, _: &ClickEvent, _, cx| this.start_hash(cx)),
             ),
             HashState::Running(percent) => div()
@@ -437,6 +463,7 @@ impl Properties {
                 .child(link(
                     "props-hash-cancel",
                     t!("props.cancel").to_string(),
+                    Some(focus),
                     cx.listener(|this, _: &ClickEvent, _, cx| this.cancel_hash(cx)),
                 ))
                 .into_any_element(),
@@ -458,9 +485,10 @@ impl Properties {
                             .text_color(theme::text())
                             .child(format!("{a}\n{b}")),
                     )
-                    .child(button(
+                    .child(button_on(
                         "props-hash-copy",
                         t!("props.hash_copy"),
+                        focus,
                         cx.listener(move |this, _: &ClickEvent, _, _| {
                             this.copy_text(copy.clone());
                         }),

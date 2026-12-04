@@ -199,6 +199,43 @@ fn the_checksum_is_calculated_on_click_and_copied(cx: &mut TestAppContext) {
     assert_eq!(shell.clipboard_text.lock().as_deref(), Some(want));
 }
 
+/// The checksum from the keyboard: the keyboard stays on the row as Calculate turns into Cancel
+/// and then Copy, and Tab goes on from there (#795).
+#[gpui::test]
+fn the_checksum_row_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\h", vec![file("abc.txt", 3)]);
+    fs.set_content(r"C:\h\abc.txt", b"abc".to_vec());
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\h\abc.txt", false)]);
+    ready(cx, &view);
+    cx.run_until_parked();
+    let focused = |cx: &mut VisualTestContext| {
+        read(cx)
+            .focused()
+            .map_or_else(String::new, |n| n.label().to_owned())
+    };
+    let mut reached = false;
+    for _ in 0..30 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        if focused(cx).contains("Calculate") {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab never reaches Calculate");
+    cx.simulate_keystrokes("space");
+    super::dialog_keys::release(cx, "space");
+    wait_screen(cx, "the checksum", |cx| !shown(cx, "SHA-256, Cancel"));
+    let on = focused(cx);
+    assert!(on.contains("Copy"), "the keyboard is on Copy: {on:?}");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    let next = focused(cx);
+    assert!(!next.is_empty() && next != on, "Tab goes on: {next:?}");
+}
+
 /// A checksum under way can be cancelled, and nothing arrives afterwards.
 #[gpui::test]
 fn a_checksum_can_be_cancelled(cx: &mut TestAppContext) {
