@@ -479,6 +479,11 @@ impl Workspace {
                 cx.stop_propagation();
                 return;
             }
+            // Ctrl, Shift or Alt pressed and let go on its own runs nothing, so the menu stays, as
+            // the file list's does: a screen reader user presses Ctrl to quiet the speech (#795).
+            if event.keystroke.is_modifier_key() {
+                return;
+            }
             // The window may be closing; then there is no menu to close. A menu with the keys
             // keeps its own (#795): the arrows, Enter and Esc walk, run and close it, and a
             // letter or digit runs the row it is the access key of.
