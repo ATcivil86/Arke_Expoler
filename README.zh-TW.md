@@ -6,70 +6,70 @@
 GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 
 <p align="center">
-  <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=download" alt="最新版本"></a>
-  <a href="https://github.com/Koimsurai/Arke/actions/workflows/ci.yml"><img src="https://github.com/Koimsurai/Arke/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Windows 10 與 11">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0"></a>
+  <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="最新版本"></a>
+  <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?label=stars&color=c2410c" alt="GitHub 星星數"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 與 11">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-c2410c" alt="AGPL-3.0"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <b>繁體中文</b> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a></p>
 
-<p><b>下載</b>（Windows 10 與 11）· <a href="https://github.com/Koimsurai/Arke/releases">所有版本</a></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.webp">
+  <img src=".github/assets/hero.webp" alt="Arke 開著預覽窗格和右鍵選單的資料夾">
+</picture>
+
+<div align="center">
+
+### 下載
 
 | | x64 | ARM64 |
 | --- | --- | --- |
 | **安裝版** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **免安裝版** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
-<p align="center"><img src=".github/assets/preview.png" alt="Arke 開著預覽窗格的資料夾"></p>
+[所有版本](https://github.com/Koimsurai/Arke/releases) · [Scoop](#安裝)
+
+</div>
+
+<table align="center">
+  <tr>
+    <td align="center" width="25%"><h3>0.2 秒</h3>兩萬個檔案進資源回收筒<br><sub>檔案總管：47 秒</sub></td>
+    <td align="center" width="25%"><h3>0.7 秒</h3>打開十萬個檔案的資料夾<br><sub>檔案總管：2–3 秒</sub></td>
+    <td align="center" width="25%"><h3>10 秒</h3>建好 400 萬個檔案的索引<br><sub>Everything：21 秒</sub></td>
+    <td align="center" width="25%"><h3>0</h3>遙測<br><sub>沒有帳號，沒有廣告</sub></td>
+  </tr>
+</table>
 
 ## 為什麼用 Arke
 
 - **不會卡住。** 列目錄、排序、縮圖、搜尋和檔案操作全都在背景執行。離線的網路位置、十萬個檔案的資料夾，
   都不會讓你捲動、打字或切分頁時停住。
 - **什麼都找得到，而且馬上。** Arke 替本機磁碟維護一份檔名索引，打開時就是最新的。
-- **大量檔案操作很快。** 兩萬個檔案丟進資源回收筒只要 0.2 秒，檔案總管要 47 秒。複製和移動可以暫停，也能復原。
 - **同時開很多資料夾也順手。** 分頁放在直式側邊欄，可以存成工作區；兩個窗格能同步瀏覽，或比對兩邊的內容。
-- **不亂動你的系統。** 沒有遙測，你沒要求就不會更動 Windows
+- **不亂動你的系統。** 你沒要求就不會更動 Windows
   （[會動到什麼、怎麼還原](docs/system-changes.md)，英文）。其他程式的右鍵選單擴充在另一個行程執行，有問題也不會讓
   Arke 當掉。
 
 如果 Arke 對你有幫助，在 GitHub 按個 ⭐，能讓更多人找到它。
 
-Arke 登上了[阮一峰《科技愛好者週刊》第 420 期](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html)，也收錄在 [awesome-rust](https://github.com/rust-unofficial/awesome-rust)、[awesome-gpui](https://github.com/zed-industries/awesome-gpui) 和 [AlternativeTo](https://alternativeto.net/software/arke/about/)。
-
 ## 功能
 
 <table>
   <tr>
-    <td width="50%"><img src=".github/assets/split-view.png" alt="分成左右兩個窗格的分頁，左邊詳細資料、右邊圖示"></td>
-    <td width="50%"><img src=".github/assets/context-menu.png" alt="Arke 的右鍵選單"></td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/layout-editor-dark.webp"><img src=".github/assets/layout-editor.webp" alt="把工具列的刪除按鈕拖進版面編輯器的垃圾桶"></picture><br><b>版面編輯器</b><br>直接在視窗上拖曳工具列的按鈕和側邊欄的區塊，用不到的可以隱藏。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/photos-dark.webp"><img src=".github/assets/photos.webp" alt="捲動相片檢視，旁邊標出月份和年份"></picture><br><b>相片檢視</b><br>照片照原本的長寬比排列，不裁切，旁邊標出月份和年份。</td>
   </tr>
   <tr>
-    <td>任何分頁都能分成左右兩個窗格，同步瀏覽或比對兩邊的內容。</td>
-    <td>Arke 自己的右鍵選單，速度快；完整的 Windows 選單也只差一下。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="分成左右兩個窗格的分頁，左邊詳細資料、右邊圖示"></picture><br><b>分割檢視</b><br>一個分頁裡放兩個窗格，同步瀏覽或比對兩邊的內容。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/quick-look-dark.webp"><img src=".github/assets/quick-look.webp" alt="快速預覽 Markdown 檔案"></picture><br><b>快速預覽</b><br>按空白鍵就能看圖片、相機 RAW 檔、PDF、Office、Markdown、程式碼、壓縮檔、影片和音訊。</td>
   </tr>
   <tr>
-    <td width="50%"><img src=".github/assets/quick-look.png" alt="快速預覽 Markdown 檔案"></td>
-    <td width="50%"><img src=".github/assets/properties.png" alt="Arke 的資料夾內容視窗"></td>
-  </tr>
-  <tr>
-    <td>快速預覽（空白鍵）像 GitHub 一樣顯示 Markdown，也能看圖片、PDF、Office 檔和程式碼。</td>
-    <td>Arke 自己的內容視窗（Alt+Enter），看得到資料夾的空間用在哪裡。</td>
-  </tr>
-  <tr>
-    <td width="50%"><img src=".github/assets/icons-light.png" alt="淺色主題的圖示檢視"></td>
-    <td width="50%"><img src=".github/assets/themes.png" alt="主題與強調色設定"></td>
-  </tr>
-  <tr>
-    <td>詳細資料、圖示、欄位、相片四種檢視，大部分檔案都能在預覽窗格直接看。</td>
-    <td>淺色、深色、深灰三種主題，可換強調色、背景色調或背景圖片。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Arke 的右鍵選單"></picture><br><b>快速的右鍵選單</b><br>Arke 自己的選單；完整的 Windows 選單也只差一下。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="淺色與深色的主題和強調色設定"></picture><br><b>自己的配色</b><br>淺色、深色、深灰三種主題，可換強調色、背景色調或背景圖片。</td>
   </tr>
 </table>
 
-- **檢視**：詳細資料、圖示、欄位，還有照原本長寬比排列、不裁切的相片檢視。每個資料夾記得自己的檢視。
-- **版面編輯器**：直接在視窗上拖曳工具列的按鈕和側邊欄的區塊，用不到的可以隱藏。
-- **預覽**：圖片、相機 RAW 檔、PDF、Office、Markdown、程式碼、壓縮檔、影片和音訊。
 - **搜尋**：邊打邊找，範圍可以是資料夾或整台電腦，能依類型、大小、日期篩選，也能找檔案內容
   （[搜尋語法](docs/search.md)，英文）。
 - **檔案操作**：工作會排隊、可以暫停，能復原與重做；一次重新命名多個檔案；用暫存架收集檔案。
@@ -85,9 +85,12 @@ Arke 登上了[阮一峰《科技愛好者週刊》第 420 期](https://www.ruan
 
 <p align="center"><img src=".github/assets/responsive.gif" alt="Arke 開啟十萬個檔案的資料夾，立刻捲動、重新排序、篩選；接著打開離線的伺服器，一秒內就告知，同時照常瀏覽（真實速度）"></p>
 
-<p align="center"><img src=".github/assets/search-compare.gif" alt="在檔案總管、Files、Arke 搜尋整個 C 槽裡的一個檔案（3 倍速，計時器是真實秒數）"></p>
-
-<p align="center"><img src=".github/assets/delete-compare.gif" alt="把同一個 2 萬個檔案（2.48 GB）的資料夾丟進資源回收筒：Arke 0.2 秒，檔案總管 47.3 秒，最後再從資源回收筒還原（5 倍速，計時器是真實秒數）"></p>
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src=".github/assets/search-compare.gif" alt="在檔案總管、Files、Arke 搜尋整個 C 槽裡的一個檔案（3 倍速，計時器是真實秒數）"><br>在檔案總管、Files 和 Arke 找 C 槽裡的一個檔案</td>
+    <td width="50%" valign="top"><img src=".github/assets/delete-compare.gif" alt="把同一個 2 萬個檔案（2.48 GB）的資料夾丟進資源回收筒：Arke 0.2 秒，檔案總管 47.3 秒，最後再從資源回收筒還原（5 倍速，計時器是真實秒數）"><br>用 Arke 和檔案總管把兩萬個檔案丟進資源回收筒</td>
+  </tr>
+</table>
 
 | | Arke | 對照 |
 | --- | --- | --- |
@@ -194,6 +197,10 @@ Arke 不會收集或傳送任何關於你或你的檔案的資料。它只會在
 Arke 建立在 Zed 編輯器的介面框架 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) 上。搜尋語法參考
 [Everything](https://www.voidtools.com/)，外觀深受 [Files](https://files.community/) 影響，側邊欄分頁則向 Arc 瀏覽器致敬。
 感謝 [LINUX DO](https://linux.do) 社群。
+
+Arke 登上了[阮一峰《科技愛好者週刊》第 420 期](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html)，也收錄在
+[awesome-rust](https://github.com/rust-unofficial/awesome-rust)、
+[awesome-gpui](https://github.com/zed-industries/awesome-gpui) 和 [AlternativeTo](https://alternativeto.net/software/arke/about/)。
 
 名字來自希臘神話：Arke 是 Iris 的雙胞胎姊妹，兩人都是有翅膀的信使。
 
