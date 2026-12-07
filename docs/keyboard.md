@@ -244,7 +244,7 @@ opens the path in the same tab, and Esc goes back to Home.
 | Delete or Backspace | Remove the filter under the cursor |
 | Esc | Close an open menu, then the panel |
 
-The search box shows the filters as tokens before the text and the scope on its right; a box too narrow for every token shows one counting them. The search syntax is described in the [README](../README.md#search-syntax).
+The search box shows the filters as tokens before the text and the scope on its right; a box too narrow for every token shows one counting them. The [search syntax](search.md) has its own page.
 
 ## Go to folder and the command palette
 
