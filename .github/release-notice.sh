@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tells each issue a release fixes that the fix is out. The issues are the "(#N)" or "(#N, #M)" a
-# changeset ends with, as they appear in the release notes; pull requests are skipped.
+# changeset ends with, as they appear in the release notes; pull requests and discussions are
+# skipped.
 #
 # Each issue gets one comment for the first RC of a version that has its fix and one for that
 # version's stable release; a hidden marker plus the release link in the comment keeps later RCs and
@@ -83,11 +84,12 @@ if [ ! -s "$notes/en" ]; then
   done
 fi
 
-# The lines of language $1 about issue $2, without the "- " and the "(#N)" at the end.
+# The lines of language $1 about issue $ISSUE, without the "- " and the "(#N)" at the end, or the
+# several a merged changeset ends with: "(#457) (#440, #488)".
 lines_for() {
   perl -CSD -ne '
     my $n = $ENV{ISSUE};
-    next unless /^- (.*?)\s*\((#\d+(?:, #\d+)*)\)\s*$/;
+    next unless /^- (.*?)\s*((?:\(#\d+(?:, #\d+)*\)\s*)+)$/;
     my ($line, $refs) = ($1, $2);
     print "$line\n" if grep { $_ == $n } $refs =~ /#(\d+)/g;' <"$notes/$1"
 }
@@ -153,8 +155,17 @@ quote_for() {
 }
 
 for n in $numbers; do
-  read -r is_pr state testing < <(gh api "repos/$GH_REPO/issues/$n" \
-    --jq '"\(has("pull_request")) \(.state) \(any(.labels[]; .name == "needs testing"))"')
+  if ! issue="$(gh api "repos/$GH_REPO/issues/$n" \
+    --jq '"\(has("pull_request")) \(.state) \(any(.labels[]; .name == "needs testing"))"' 2>&1)"; then
+    # A discussion's number (#477), or a deleted issue's: nothing to comment on.
+    if [[ "$issue" == *"(HTTP 404)"* || "$issue" == *"(HTTP 410)"* ]]; then
+      echo "#$n: not an issue (a discussion, or deleted), skipped"
+      continue
+    fi
+    echo "::error::#$n: $issue"
+    exit 1
+  fi
+  read -r is_pr state testing <<<"$issue"
   if [ "$is_pr" = true ]; then
     echo "#$n: pull request, skipped"
     continue
