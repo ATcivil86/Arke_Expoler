@@ -101,7 +101,10 @@ fn an_item_in_the_main_menu_runs(cx: &mut TestAppContext) {
 
     super::popup_menus::highlight_row(cx, "Compress with 7-Zip");
     cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    // It runs on the Windows menu's own thread.
+    wait_until(cx, &view, "the command runs", |_| {
+        !shell.shell_invoked.lock().is_empty()
+    });
     let invoked = shell.shell_invoked.lock().clone();
     assert_eq!(invoked.len(), 1, "{invoked:?}");
     assert_eq!(invoked[0].1, 1, "{invoked:?}");

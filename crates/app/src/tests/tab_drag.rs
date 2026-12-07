@@ -971,11 +971,12 @@ fn folders_from_the_temp_folder_are_not_added(cx: &mut TestAppContext) {
 
     // A folder from elsewhere goes first in the list.
     explorer_drag(cx, &[r"C:\f\two"], head);
-    for _ in 0..20 {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while cx.debug_bounds("pin-insertion-mark").is_none() {
+        assert!(Instant::now() < deadline, "the list offers to add it");
         std::thread::sleep(Duration::from_millis(10));
         explorer_move(cx, head);
     }
-    assert!(cx.debug_bounds("pin-insertion-mark").is_some());
     cx.simulate_event(FileDropEvent::Submit {
         position: head + point(px(1.), px(0.)),
     });
