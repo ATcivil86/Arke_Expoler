@@ -32,6 +32,9 @@
 
 </div>
 
+> [!IMPORTANT]
+> Arke публикуется только здесь, в [GitHub Releases](https://github.com/Koimsurai/Arke/releases), и в [Scoop bucket](https://github.com/Koimsurai/scoop-bucket). Другие сайты для загрузки, включая `arke-explorer.com`, не мои, и их файлы не совпадают с официальными релизами. К каждому релизу приложены контрольные суммы SHA-256 для проверки, а при первом запуске Arke никогда не запрашивает права администратора.
+
 <table align="center">
   <tr>
     <td align="center" width="25%"><h3>0,2 с</h3>20 000 файлов в Корзину<br><sub>Проводник: 47 с</sub></td>

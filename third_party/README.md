@@ -295,6 +295,9 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   `PlatformInput::MouseExited` at the last pointer position. Upstream only updated the window's
   hovered status, and since Windows sends no move once the pointer is out, whatever was resting
   under the pointer (a hover, a popup opened for it) stayed as it was. (#841)
+- `src/events.rs` `handle_system_theme_changed`: the appearance callback runs on every
+  `ImmersiveColorSet`, not only when light or dark changed: Windows sends the same message when
+  the accent color changes, which Arke follows. (#958)
 - `src/window.rs` `a11y_init`: the accessibility adapter starts out knowing the window is focused
   when it is the active window (`GetActiveWindow`, what `WM_ACTIVATE` reports), not only when it
   is the foreground window. The first `WM_ACTIVATE` comes before the adapter exists, and the

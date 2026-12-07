@@ -119,6 +119,58 @@ fn resting_on_an_item_selects_it_in_single_click_mode(cx: &mut TestAppContext) {
     single_click(false, cx);
 }
 
+/// #935: while an item's menu is open, resting the pointer on another item leaves the selection
+/// alone, so the menu acts on what was right-clicked; and the pointer having rested on an item
+/// right before the right click doesn't narrow several selected items to it.
+#[gpui::test]
+fn an_open_menu_keeps_the_selection_it_was_opened_on(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\o",
+        vec![file("a.txt", 1), file("b.txt", 1), file("c.txt", 1)],
+    );
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\o");
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    cx.run_until_parked();
+    single_click(true, cx);
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let over = |n: f32| point(bounds.left() + px(60.), bounds.top() + row * (n + 0.5));
+    let rest = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    };
+    let selected = |cx: &mut VisualTestContext| view.update(cx, |v, _| selected_names(v));
+    let right_click = |cx: &mut VisualTestContext, n: f32| {
+        cx.simulate_mouse_down(over(n), MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(over(n), MouseButton::Right, Modifiers::none());
+        assert!(menu_labels(&view, cx).is_some(), "the menu is open");
+    };
+
+    right_click(cx, 0.);
+    cx.simulate_mouse_move(over(2.), None, Modifiers::none());
+    rest(cx);
+    assert!(menu_labels(&view, cx).is_some(), "still open");
+    assert_eq!(selected(cx), ["a.txt"]);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Closed: pointing selects again.
+    cx.simulate_mouse_move(over(1.), None, Modifiers::none());
+    rest(cx);
+    assert_eq!(selected(cx), ["b.txt"]);
+
+    // Two selected, the pointer just come to one of them, then its menu.
+    view.update(cx, |v, cx| {
+        v.selection.select_names(["a.txt".into(), "c.txt".into()]);
+        cx.notify();
+    });
+    cx.simulate_mouse_move(over(2.), None, Modifiers::none());
+    right_click(cx, 2.);
+    rest(cx);
+    assert_eq!(selected(cx), ["a.txt", "c.txt"]);
+    single_click(false, cx);
+}
+
 /// Home hides the recent files when Windows' "Show recently used files" is off, and doesn't read
 /// the list at all.
 #[gpui::test]

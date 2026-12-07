@@ -562,6 +562,14 @@ fn multi_select_survives_sort_and_watcher(cx: &mut TestAppContext) {
         view.update(cx, |v, _| selected_names(v)),
         ["a.txt", "b.txt"]
     );
+    // Ctrl+Alt+Space does the same, for where Ctrl+Space is the input method's (#944).
+    cx.simulate_keystrokes("ctrl-alt-space");
+    assert_eq!(view.update(cx, |v, _| v.selection.len()), 3);
+    cx.simulate_keystrokes("ctrl-alt-space");
+    assert_eq!(
+        view.update(cx, |v, _| selected_names(v)),
+        ["a.txt", "b.txt"]
+    );
 
     // Selection survives sorting by size (tracked by name).
     let spec = SortSpec::by(SortColumn::Size, true, false);

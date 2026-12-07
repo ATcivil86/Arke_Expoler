@@ -32,6 +32,9 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 
 </div>
 
+> [!IMPORTANT]
+> Arke 只在 [GitHub Releases](https://github.com/Koimsurai/Arke/releases) 和 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket) 發布。其他下載站（包括 `arke-explorer.com`）都不是我經營的，上面的檔案也和官方版本不一致。每個版本都附有 SHA-256 校驗值可以核對；官方的 Arke 第一次啟動時也不會要求系統管理員權限。
+
 <table align="center">
   <tr>
     <td align="center" width="25%"><h3>0.2 秒</h3>兩萬個檔案進資源回收筒<br><sub>檔案總管：47 秒</sub></td>

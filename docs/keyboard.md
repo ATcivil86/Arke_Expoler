@@ -44,7 +44,7 @@ Moving and selecting:
 | Home, End | First or last item |
 | Shift+Up, Down, Page Up, Page Down, Home, End | Extend the selection |
 | Ctrl+A | Select all |
-| Ctrl+Space | Add or remove the item under the cursor from the selection |
+| Ctrl+Space or Ctrl+Alt+Space | Add or remove the item under the cursor from the selection. Use Ctrl+Alt+Space where Ctrl+Space turns a Chinese input method on and off |
 | Type letters | Jump to the next item whose name starts with what you typed (type-to-jump). Space is part of the name while you are typing. With a Chinese, Japanese or Korean input method, the jump comes when you commit what you composed; the composition shows in a small box under the selected item |
 | Esc | Close Quick look if it is open, otherwise clear the filter, otherwise clear the selection |
 

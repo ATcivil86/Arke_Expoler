@@ -381,9 +381,21 @@ fn pictures_out_of_time_order_offer_to_sort_by_date(cx: &mut TestAppContext) {
 /// inside its tile, letterboxed, not at its own shape spilling over the tiles under it.
 #[gpui::test]
 fn a_picture_stays_inside_its_tile(cx: &mut TestAppContext) {
-    let fs = FakeFs::new();
     // 3:10, past the 1:3 a tile may take; its thumbnail still wide enough not to pass for an icon.
-    let bytes = png_bytes(600, 2000);
+    picture_fills_its_tile(cx, 600, 2000);
+}
+
+/// #962: the whole picture is in its tile, not the top left corner of its thumbnail at the
+/// thumbnail's own size.
+#[gpui::test]
+fn a_wide_picture_is_shown_whole(cx: &mut TestAppContext) {
+    picture_fills_its_tile(cx, 2560, 1600);
+}
+
+/// A picture of `w` by `h` pixels, alone in a folder, is laid out over exactly its tile.
+fn picture_fills_its_tile(cx: &mut TestAppContext, w: u32, h: u32) {
+    let fs = FakeFs::new();
+    let bytes = png_bytes(w, h);
     fs.set_content(r"C:\strip\strip.png", bytes.clone());
     fs.insert_dir(r"C:\strip", vec![file("strip.png", bytes.len() as u64)]);
     let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\strip");
@@ -407,9 +419,15 @@ fn a_picture_stays_inside_its_tile(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(5));
     };
     let tile = cx.debug_bounds("photo-0").expect("the tile");
+    let off = [
+        picture.left() - tile.left(),
+        picture.top() - tile.top(),
+        picture.right() - tile.right(),
+        picture.bottom() - tile.bottom(),
+    ];
     assert!(
-        picture.top() >= tile.top() - px(0.5) && picture.bottom() <= tile.bottom() + px(0.5),
-        "the picture {picture:?} stays in its tile {tile:?}"
+        off.iter().all(|d| d.abs() <= px(0.5)),
+        "the picture {picture:?} is as large as its tile {tile:?}"
     );
 }
 

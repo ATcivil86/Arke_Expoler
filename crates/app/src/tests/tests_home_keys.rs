@@ -556,17 +556,19 @@ fn up_in_a_drive_root_opens_home_on_that_drive(cx: &mut TestAppContext) {
     });
 }
 
-/// #878: while Home shows, Alt+Up there steps aside and leaves the drive's root shown instead of
-/// opening Home again.
+/// #878: nothing is above Home, so Alt+Up there leaves it as it is, rather than going back to the
+/// drive it was opened from.
 #[gpui::test]
-fn up_on_home_over_a_drive_root_does_not_reopen_home(cx: &mut TestAppContext) {
+fn up_on_home_stays_on_home(cx: &mut TestAppContext) {
     let (_ws, _shell, cx) = drive_root_window(cx);
     key(cx, "alt-up");
     settle(cx, "Home opens", |cx| {
         cx.debug_bounds("home-path-row").is_some()
     });
     key(cx, "alt-up");
-    settle(cx, "Home steps aside", |cx| {
-        cx.debug_bounds("home-path-row").is_none()
-    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("home-path-row").is_some(),
+        "Home still shows"
+    );
 }

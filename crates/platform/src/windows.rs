@@ -255,14 +255,27 @@ pub fn mouse_hover_time() -> std::time::Duration {
     })
 }
 
-/// Windows accent color as 0xRRGGBB. Asks DWM only (no registry); cheap enough for the UI thread.
+/// Windows accent color as 0xRRGGBB, as Settings shows it. One registry value, so cheap enough for
+/// the UI thread. DWM's own color is only the fallback: it is the accent blended for window
+/// frames, far darker with some accents (#958).
 pub fn system_accent() -> Option<u32> {
     use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    const DWM: &str = r"Software\Microsoft\Windows\DWM";
+    if let Some(abgr) = read_reg_dword(HKEY_CURRENT_USER, DWM, "AccentColor") {
+        return Some(rgb_of_abgr(abgr));
+    }
     let mut color = 0u32;
     let mut opaque = windows::core::BOOL::default();
     // SAFETY: both are correctly sized out params.
     unsafe { DwmGetColorizationColor(&raw mut color, &raw mut opaque) }.ok()?;
     Some(color & 0x00ff_ffff)
+}
+
+/// `0xAABBGGRR`, as Windows stores a color, as 0xRRGGBB.
+const fn rgb_of_abgr(abgr: u32) -> u32 {
+    let [red, green, blue, _alpha] = abgr.to_le_bytes();
+    u32::from_be_bytes([0, red, green, blue])
 }
 
 /// Sets a dark or light window frame (title bar, Mica). Needed when the app theme differs from

@@ -1894,10 +1894,14 @@ fn folder_keys_work_on_home(cx: &mut TestAppContext) {
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
     assert!(super::search::in_search_box(cx));
 
+    // Nothing is above Home, so Up stays there, as its button is off (#878).
     cx.simulate_keystrokes("escape");
     open_home(cx);
     cx.simulate_keystrokes("alt-up");
-    wait_until(cx, &view, "up", loaded(r"C:\t"));
+    cx.run_until_parked();
+    assert_eq!(shown_page(cx), home);
+    cx.simulate_keystrokes("ctrl-k");
+    cx.run_until_parked();
     assert_eq!(shown_page(cx), None);
 
     // The other pages over a tab do the same. Settings opens in a tab of its own: Ctrl+K closes

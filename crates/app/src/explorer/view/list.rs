@@ -187,12 +187,9 @@ impl Explorer {
         let modified = entry
             .modified
             .map_or_default(|t| self.services.shell.format_time(t));
-        // Nested tree rows are named by relative path; read the file name. A folder's localized
-        // name is read as it is shown (#370).
-        let name = entry
-            .shown
-            .as_deref()
-            .unwrap_or_else(|| arke_core::tree::leaf(&entry.name));
+        // As it is shown: a folder's localized name (#370), no extension while they are hidden
+        // (#880).
+        let name = self.shown_name_of(entry);
         let target = self
             .link_target_text(entry)
             .map_or_default(|target| target.to_string());
@@ -200,7 +197,7 @@ impl Explorer {
             .dimensions_read(entry)
             .map_or_default(|text| text.to_string());
         crate::a11y::item_label(
-            name,
+            &name,
             &[
                 &arke_core::format::type_label(entry),
                 &size,

@@ -814,7 +814,8 @@ impl Explorer {
 
     /// Single-click mode (point to select, as in File Explorer): the pointer moved over item `ix`.
     /// Starts the hover timer unless the item already waits for it or the move is a drag, a
-    /// press, a modifier chord, or a finger or pen (#46).
+    /// press, a modifier chord, or a finger or pen (#46). Not while the list's menu is open,
+    /// either: it acts on the selection, which has to stay what was right-clicked (#935).
     pub(super) fn on_row_pointer_move(
         &mut self,
         ix: usize,
@@ -832,6 +833,7 @@ impl Explorer {
             || self.search.mode
             || self.renaming.is_some()
             || self.marquee.is_some()
+            || self.context_menu.open.is_some()
             || cx.has_active_drag()
             || crate::platform::sys::pointer_is_touch_or_pen()
         {
@@ -892,6 +894,7 @@ impl Explorer {
             || self.search.mode
             || self.renaming.is_some()
             || self.marquee.is_some()
+            || self.context_menu.open.is_some()
             || cx.has_active_drag()
         {
             return;

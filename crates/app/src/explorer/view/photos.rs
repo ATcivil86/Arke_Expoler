@@ -240,6 +240,7 @@ impl Explorer {
                     focused,
                     cut: cut.get(k).copied().unwrap_or(false),
                     exact: laid.exact.get(ix).copied().unwrap_or(false),
+                    size: (cell.w, cell.h),
                 };
                 let rename = renaming
                     .as_ref()
@@ -311,9 +312,7 @@ impl Explorer {
                     .opacity(1. - t)
                     .overflow_hidden()
                     .children(image.map(|image| {
-                        img(image)
-                            .absolute()
-                            .inset_0()
+                        tile_picture(image, (cell.w, cell.h))
                             .rounded(theme::r_photo())
                             .object_fit(ObjectFit::Cover)
                     }))
@@ -343,13 +342,8 @@ impl Explorer {
         let video = file_kind(entry) == FileKind::Video || maybe_transport_stream(entry);
         let pictured = picture.is_some() || file_kind(entry) == FileKind::Image;
         let body: AnyElement = match (picture, &image) {
-            // Pinned to the tile's four edges, not `size_full`: an image without an aspect ratio
-            // of its own takes the picture's, which would make it as tall as the picture's shape
-            // at the tile's width and spill over the tiles under it.
-            (Some(picture), _) => img(Arc::clone(picture))
+            (Some(picture), _) => tile_picture(Arc::clone(picture), state.size)
                 .debug_selector(move || format!("photo-{ix}-picture"))
-                .absolute()
-                .inset_0()
                 .rounded(radius)
                 .object_fit(if state.exact {
                     ObjectFit::Cover
@@ -673,6 +667,16 @@ struct TileState {
     focused: bool,
     cut: bool,
     exact: bool,
+    /// The tile's width and height.
+    size: (f32, f32),
+}
+
+/// `image` over a whole tile of `size`. In pixels, both ways: GPUI gives an image without a width
+/// or height of its own the thumbnail's, whatever edges it is pinned to, so the tile would show
+/// only the thumbnail's top left corner (#962); sized in percent it takes the picture's shape and
+/// spills over the tiles under it.
+fn tile_picture(image: Arc<RenderImage>, (w, h): (f32, f32)) -> gpui::Img {
+    img(image).absolute().top_0().left_0().w(px(w)).h(px(h))
 }
 
 /// Over the picture: the selection's ring and wash, the keyboard's ring, or the hover's wash.

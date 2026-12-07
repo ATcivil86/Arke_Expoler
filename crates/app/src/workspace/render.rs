@@ -180,8 +180,11 @@ impl Render for Workspace {
                 this.page_key(window, cx, |e, window, cx| e.focus_path_bar(a, window, cx));
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::GoUp, window, cx| {
-                // The page steps aside; from a drive's root Up would open Home again, which is
-                // what the key was pressed on.
+                // Nothing is above Home (#878); its Up button is disabled too.
+                if this.home_open() {
+                    return;
+                }
+                // Another page steps aside; from a drive's root Up would open Home over it.
                 this.page_key(window, cx, |e, window, cx| {
                     if !e.at_drive_root() {
                         e.go_up(a, window, cx);

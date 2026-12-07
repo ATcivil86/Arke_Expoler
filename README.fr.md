@@ -32,6 +32,9 @@ Rendu par GPU, écrit en Rust, un seul petit exe.</p>
 
 </div>
 
+> [!IMPORTANT]
+> Arke n'est publié qu'ici, sur [GitHub Releases](https://github.com/Koimsurai/Arke/releases), et dans le [bucket Scoop](https://github.com/Koimsurai/scoop-bucket). Les autres sites de téléchargement, dont `arke-explorer.com`, ne sont pas gérés par moi et leurs fichiers ne correspondent pas aux versions officielles. Chaque version est accompagnée de sommes de contrôle SHA-256 pour vérifier, et Arke ne demande jamais les droits d'administrateur au premier lancement.
+
 <table align="center">
   <tr>
     <td align="center" width="25%"><h3>0,2 s</h3>20 000 fichiers vers la Corbeille<br><sub>Explorateur de fichiers : 47 s</sub></td>

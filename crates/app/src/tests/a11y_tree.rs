@@ -2118,6 +2118,25 @@ fn a_clicked_tab_menu_gives_the_keys_back(cx: &mut TestAppContext) {
     assert_eq!(focused(&tree(cx)), file, "back on the file");
 }
 
+/// #880: a file is read by the name the list shows, without its extension while extensions are
+/// hidden.
+#[gpui::test]
+fn a_file_is_read_without_a_hidden_extension(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    cx.simulate_keystrokes("down");
+    let name = |cx: &mut VisualTestContext| {
+        let (_, label) = focused(&tree(cx));
+        label.split(", ").next().unwrap_or_default().to_owned()
+    };
+    let whole = name(cx);
+    let (stem, _) = whole.rsplit_once('.').expect("a name with an extension");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.show_extensions = false, cx));
+    });
+    assert_eq!(name(cx), stem);
+}
+
 /// Quick look is read as what is focused while it is open, with its details (type, size) as the
 /// description; the arrows still move the list and the card follows, and once it closes the file
 /// under the cursor is read again (#795).

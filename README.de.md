@@ -32,6 +32,9 @@ GPU-gerendert, in Rust geschrieben, eine kleine exe.</p>
 
 </div>
 
+> [!IMPORTANT]
+> Arke wird nur hier auf [GitHub Releases](https://github.com/Koimsurai/Arke/releases) und über den [Scoop-Bucket](https://github.com/Koimsurai/scoop-bucket) veröffentlicht. Andere Download-Seiten, auch `arke-explorer.com`, werden nicht von mir betrieben, und ihre Dateien stimmen nicht mit den offiziellen Releases überein. Zu jedem Release gibt es SHA-256-Prüfsummen zum Abgleichen, und Arke verlangt beim ersten Start nie Administratorrechte.
+
 <table align="center">
   <tr>
     <td align="center" width="25%"><h3>0,2 s</h3>20.000 Dateien in den Papierkorb<br><sub>Datei-Explorer: 47 s</sub></td>

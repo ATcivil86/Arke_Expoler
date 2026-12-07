@@ -241,6 +241,7 @@ struct HostReply {
 
 /// Entry point of `arke.exe --shell-host`. Serves requests from stdin until Arke closes it.
 pub(crate) fn run() {
+    crate::platform::sys::keep_stdio_private();
     if std::env::args_os().nth(2).is_some_and(|a| a == SPARE_ARG) {
         spare::begin();
     }
@@ -1135,6 +1136,14 @@ enum SpawnError {
     Thread(#[source] std::io::Error),
 }
 
+/// The reply on a line of the host's output. What an extension printed without ending its line
+/// comes before it; a line with only such output has none.
+fn parse_reply(line: &[u8]) -> Option<HostReply> {
+    const START: &[u8] = b"{\"id\":";
+    let at = line.windows(START.len()).position(|w| w == START)?;
+    serde_json::from_slice(&line[at..]).ok()
+}
+
 /// Starts a host. A `spare` warms up with the kinds of items in `learned`.
 fn spawn_host(spare: bool, learned: Learned) -> Result<Host, SpawnError> {
     // ARKE_TEST_HOST_BLOCKED simulates a machine that blocks child processes.
@@ -1180,9 +1189,11 @@ fn spawn_host(spare: bool, learned: Learned) -> Result<Host, SpawnError> {
             std::thread::Builder::new()
                 .name("shell-host-read".into())
                 .spawn(move || {
-                    for line in BufReader::new(stdout).lines() {
+                    // Bytes, not text: one line that isn't UTF-8 (an extension's own output, in
+                    // the system's code page) would end the reading (#949).
+                    for line in BufReader::new(stdout).split(b'\n') {
                         let Ok(line) = line else { break };
-                        let Ok(reply) = serde_json::from_str::<HostReply>(&line) else {
+                        let Some(reply) = parse_reply(&line) else {
                             continue;
                         };
                         if reply.id == WARM_REPLY {
@@ -1821,7 +1832,7 @@ pub(crate) fn invoke(
     }
     let current = HOST.lock().take_if(|h| h.generation == generation);
     let was_current = current.is_some();
-    let host = current
+    let mut host = current
         .or_else(|| RETIRED.lock().take_if(|h| h.generation == generation))
         .ok_or(ShellError::MenuExpired)?;
     // Arke owns the foreground; let the host bring any dialog the command opens to the front.
@@ -1847,7 +1858,15 @@ pub(crate) fn invoke(
     let result = match wait.recv() {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(e)) => Err(e),
-        Err(_) => Err(ShellError::HostGone),
+        Err(_) => {
+            // Its output ends a moment before the process does.
+            std::thread::sleep(Duration::from_millis(200));
+            match host.child.try_wait() {
+                Ok(Some(status)) => log::warn!("menu host: ended during a command, {status}"),
+                _ => log::warn!("menu host: no answer to a command, still running"),
+            }
+            Err(ShellError::HostGone)
+        }
     };
     // Closing stdin retires the host; it exits once its windows are gone.
     drop(host);
@@ -2217,6 +2236,23 @@ mod tests {
         drop(send_and_wait);
         drop(writer);
         host.join().unwrap();
+    }
+
+    /// #949: what an extension prints, in any encoding, is passed over, and a reply right after
+    /// it on the same line is still read.
+    #[test]
+    fn replies_are_found_among_other_output() {
+        let reply = serde_json::to_string(&HostReply {
+            id: 7,
+            result: Ok(Reply::Invoked),
+        })
+        .unwrap();
+        let mut line = b"\xcc\xe1\xbd\xbb ".to_vec();
+        assert!(parse_reply(&line).is_none());
+        line.extend(reply.as_bytes());
+        assert_eq!(parse_reply(&line).map(|r| r.id), Some(7));
+        assert_eq!(parse_reply(reply.as_bytes()).map(|r| r.id), Some(7));
+        assert!(parse_reply(b"").is_none());
     }
 
     /// #821: the host answers a file's "Open with" apps (none for a file without a type), and an

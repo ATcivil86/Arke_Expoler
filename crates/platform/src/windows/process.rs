@@ -50,6 +50,25 @@ pub fn allow_foreground(pid: u32) {
     let _ = unsafe { AllowSetForegroundWindow(pid) };
 }
 
+/// Keeps this process's standard input and output to itself: programs started from here don't
+/// inherit them, so nothing they print lands among a helper's answers to Arke, and they don't hold
+/// its pipes open once it ends.
+pub fn keep_stdio_private() {
+    use windows::Win32::Foundation::{HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation};
+    use windows::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE] {
+        // SAFETY: plain Win32 call; the handle stays the process's.
+        let Ok(handle) = (unsafe { GetStdHandle(which) }) else {
+            continue;
+        };
+        // SAFETY: `handle` is this process's own; only its inherit flag changes.
+        let set = unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
+        if let Err(err) = set {
+            log::debug!("standard handle still inherited: {err}");
+        }
+    }
+}
+
 /// Moves this process's pages out of its working set; they stay in memory as standby pages until
 /// Windows needs the memory. False when that failed.
 pub fn trim_working_set() -> bool {

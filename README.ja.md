@@ -32,6 +32,9 @@ GPU レンダリング、Rust 製、小さな exe 1 つ。</p>
 
 </div>
 
+> [!IMPORTANT]
+> Arke を公開しているのは [GitHub Releases](https://github.com/Koimsurai/Arke/releases) と [Scoop bucket](https://github.com/Koimsurai/scoop-bucket) だけです。`arke-explorer.com` を含むほかのダウンロードサイトは私が運営しているものではなく、そこにあるファイルは公式リリースと一致しません。各リリースには確認用の SHA-256 チェックサムがあります。また、公式の Arke が初回起動時に管理者権限を求めることはありません。
+
 <table align="center">
   <tr>
     <td align="center" width="25%"><h3>0.2 秒</h3>2 万個のファイルをごみ箱へ<br><sub>エクスプローラー：47 秒</sub></td>

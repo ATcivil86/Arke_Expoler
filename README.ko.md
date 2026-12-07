@@ -32,6 +32,9 @@ GPU 렌더링, Rust로 작성, 작은 exe 하나.</p>
 
 </div>
 
+> [!IMPORTANT]
+> Arke는 [GitHub Releases](https://github.com/Koimsurai/Arke/releases)와 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket)에서만 배포됩니다. `arke-explorer.com`을 포함한 다른 다운로드 사이트는 제가 운영하지 않으며, 그곳의 파일은 공식 릴리스와 일치하지 않습니다. 모든 릴리스에는 확인용 SHA-256 체크섬이 있고, 공식 Arke는 처음 실행할 때 관리자 권한을 요구하지 않습니다.
+
 <table align="center">
   <tr>
     <td align="center" width="25%"><h3>0.2초</h3>파일 20,000개를 휴지통으로<br><sub>파일 탐색기: 47초</sub></td>
