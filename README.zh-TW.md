@@ -43,12 +43,10 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 
 ## 為什麼用 Arke
 
-- **不會卡住。** 列目錄、排序、縮圖、搜尋和檔案操作全都在背景執行。離線的網路位置、十萬個檔案的資料夾，
-  都不會讓你捲動、打字或切分頁時停住。
+- **不會卡住。** 列目錄、排序、縮圖、搜尋和檔案操作全都在背景執行。離線的網路位置、十萬個檔案的資料夾，都不會讓你捲動、打字或切分頁時停住。
 - **什麼都找得到，而且馬上。** Arke 替本機磁碟維護一份檔名索引，打開時就是最新的。
 - **同時開很多資料夾也順手。** 分頁放在直式側邊欄，可以存成工作區；兩個窗格能同步瀏覽，或比對兩邊的內容。
-- **不亂動你的系統。** 你沒要求就不會更動 Windows
-  （[會動到什麼、怎麼還原](docs/system-changes.md)，英文）。其他程式的右鍵選單擴充在另一個行程執行，有問題也不會讓
+- **不亂動你的系統。** 你沒要求就不會更動 Windows（[會動到什麼、怎麼還原](docs/system-changes.md)，英文）。其他程式的右鍵選單擴充在另一個行程執行，有問題也不會讓
   Arke 當掉。
 
 如果 Arke 對你有幫助，在 GitHub 按個 ⭐，能讓更多人找到它。
@@ -70,14 +68,12 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
   </tr>
 </table>
 
-- **搜尋**：邊打邊找，範圍可以是資料夾或整台電腦，能依類型、大小、日期篩選，也能找檔案內容
-  （[搜尋語法](docs/search.md)，英文）。
+- **搜尋**：邊打邊找，範圍可以是資料夾或整台電腦，能依類型、大小、日期篩選，也能找檔案內容（[搜尋語法](docs/search.md)，英文）。
 - **檔案操作**：工作會排隊、可以暫停，能復原與重做；一次重新命名多個檔案；用暫存架收集檔案。
 - **位置**：網路位置離線時馬上告訴你，也有 OneDrive 狀態、手機、SFTP 和 WebDAV（實驗性），以及 zip、7z、tar、RAR
   壓縮檔。
 - **Windows 整合**：可以選擇讓資料夾改用 Arke 開啟；啟動器和腳本也能跟它溝通（[整合說明](docs/integration.md)，英文）。
-- **鍵盤與螢幕閱讀器**：全部都能用鍵盤操作，快速鍵都能改（[鍵盤指南](docs/keyboard.md)，英文）；支援螢幕閱讀器，
-  已用 NVDA 檢查過。
+- **鍵盤與螢幕閱讀器**：全部都能用鍵盤操作，快速鍵都能改（[鍵盤指南](docs/keyboard.md)，英文）；支援螢幕閱讀器，已用 NVDA 檢查過。
 
 [完整功能](docs/features.md)（英文）· [更新記錄](CHANGELOG.zh-TW.md)
 
@@ -141,8 +137,7 @@ SmartScreen 可能會要你確認。
 <summary><b>為什麼 SmartScreen 或防毒軟體會警告？</b></summary>
 
 執行檔沒有程式碼簽章，新的未簽章執行檔在 SmartScreen 那裡沒有信譽。每個版本都附 SHA-256 校驗碼和 VirusTotal 掃描結果；
-`gh attestation verify arke-<版本>.exe -R Koimsurai/Arke` 可以確認執行檔是由這個 repo 的發行流程建置的，你也可以從原始碼
-自己建置。
+`gh attestation verify arke-<版本>.exe -R Koimsurai/Arke` 可以確認執行檔是由這個 repo 的發行流程建置的，你也可以從原始碼自己建置。
 
 有些防毒軟體會擋下每個新版本，直到你允許為止。如果更新後新版本被擋下，Arke 會換回原本的版本並告訴你；允許 `arke.exe`
 後再更新一次即可。
@@ -172,8 +167,7 @@ SmartScreen 可能會要你確認。
 
 ## 意見回饋
 
-**設定 › 關於與更新 › 回報問題** 會填好版本、主要設定和最近的記錄，帳戶、電腦、伺服器和檔案名稱都會先遮掉。如果 Arke 打不開，
-記錄檔在 `%LOCALAPPDATA%\Arke\arke.log`。想法和翻譯用詞的指正也歡迎開
+**設定 › 關於與更新 › 回報問題** 會填好版本、主要設定和最近的記錄，帳戶、電腦、伺服器和檔案名稱都會先遮掉。如果 Arke 打不開，記錄檔在 `%LOCALAPPDATA%\Arke\arke.log`。想法和翻譯用詞的指正也歡迎開
 [issue](https://github.com/Koimsurai/Arke/issues)。
 
 ## 從原始碼建置
@@ -189,14 +183,12 @@ cargo nextest run --workspace  # 測試
 
 ## 隱私
 
-Arke 不會收集或傳送任何關於你或你的檔案的資料。它只會在這些時候連網：到 GitHub 檢查新版本（可以關閉）、下載新版，以及連到你
-自己開啟的網路位置（[詳細說明](docs/system-changes.md#network-access)，英文）。
+Arke 不會收集或傳送任何關於你或你的檔案的資料。它只會在這些時候連網：到 GitHub 檢查新版本（可以關閉）、下載新版，以及連到你自己開啟的網路位置（[詳細說明](docs/system-changes.md#network-access)，英文）。
 
 ## 致謝
 
 Arke 建立在 Zed 編輯器的介面框架 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) 上。搜尋語法參考
-[Everything](https://www.voidtools.com/)，外觀深受 [Files](https://files.community/) 影響，側邊欄分頁則向 Arc 瀏覽器致敬。
-感謝 [LINUX DO](https://linux.do) 社群。
+[Everything](https://www.voidtools.com/)，外觀深受 [Files](https://files.community/) 影響，側邊欄分頁則向 Arc 瀏覽器致敬。感謝 [LINUX DO](https://linux.do) 社群。
 
 Arke 登上了[阮一峰《科技愛好者週刊》第 420 期](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html)，也收錄在
 [awesome-rust](https://github.com/rust-unofficial/awesome-rust)、
