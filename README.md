@@ -21,6 +21,9 @@ GPU-rendered, written in Rust, one small exe.</p>
 | **Installer** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **Portable** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
+> [!IMPORTANT]
+> Arke is published only here on [GitHub Releases](https://github.com/Koimsurai/Arke/releases) and through the [Scoop bucket](https://github.com/Koimsurai/scoop-bucket). Other download sites, including `arke-explorer.com`, aren't run by me, and their files don't match the official releases. Every release lists SHA-256 checksums to check against, and Arke never asks for administrator rights when it first starts.
+
 - **It stays responsive.** Listing, sorting, thumbnails, search and file operations never block the window.
 - **It finds anything, instantly.** A file name index of your drives, current the moment you open it.
 - **Big file operations are quick.** 20,000 files to the Recycle Bin in 0.2 s, with progress, pause and undo.

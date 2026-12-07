@@ -21,6 +21,9 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 | **安裝版** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **可攜版** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
+> [!IMPORTANT]
+> Arke 只在 [GitHub Releases](https://github.com/Koimsurai/Arke/releases) 和 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket) 發布。其他下載站（包括 `arke-explorer.com`）都不是我經營的，上面的檔案也和官方版本不一致。每個版本都附有 SHA-256 校驗值可以核對；官方的 Arke 第一次啟動時也不會要求系統管理員權限。
+
 - **不會卡住。** 列出、排序、縮圖、搜尋和檔案操作都不會擋住視窗。
 - **秒找任何檔案。** 為你的磁碟機建立檔名索引，一開啟就是最新的。
 - **大量檔案操作很快。** 2 萬個檔案 0.2 秒進回收筒，有進度、可暫停、可復原。
