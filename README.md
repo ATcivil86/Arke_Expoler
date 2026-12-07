@@ -7,7 +7,7 @@ GPU-rendered, written in Rust, one small exe.</p>
 
 <p align="center">
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="Latest release"></a>
-  <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?label=stars&color=c2410c" alt="GitHub stars"></a>
+  <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 and 11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-c2410c" alt="AGPL-3.0"></a>
 </p>
@@ -37,7 +37,7 @@ GPU-rendered, written in Rust, one small exe.</p>
     <td align="center" width="25%"><h3>0.2 s</h3>20,000 files to the Recycle Bin<br><sub>File Explorer: 47 s</sub></td>
     <td align="center" width="25%"><h3>0.7 s</h3>to open a folder of 100,000 files<br><sub>File Explorer: 2–3 s</sub></td>
     <td align="center" width="25%"><h3>10 s</h3>to index a disk of 4 million files<br><sub>Everything: 21 s</sub></td>
-    <td align="center" width="25%"><h3>0</h3>telemetry<br><sub>no account, no ads</sub></td>
+    <td align="center" width="25%"><h3>0</h3>telemetry, accounts<br>or ads<br><sub>free and open source</sub></td>
   </tr>
 </table>
 

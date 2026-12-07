@@ -7,7 +7,7 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 
 <p align="center">
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="最新版本"></a>
-  <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?label=stars&color=c2410c" alt="GitHub 星星數"></a>
+  <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="GitHub 星星數"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 與 11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-c2410c" alt="AGPL-3.0"></a>
 </p>
@@ -37,7 +37,7 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
     <td align="center" width="25%"><h3>0.2 秒</h3>兩萬個檔案進資源回收筒<br><sub>檔案總管：47 秒</sub></td>
     <td align="center" width="25%"><h3>0.7 秒</h3>打開十萬個檔案的資料夾<br><sub>檔案總管：2–3 秒</sub></td>
     <td align="center" width="25%"><h3>10 秒</h3>建好 400 萬個檔案的索引<br><sub>Everything：21 秒</sub></td>
-    <td align="center" width="25%"><h3>0</h3>遙測<br><sub>沒有帳號，沒有廣告</sub></td>
+    <td align="center" width="25%"><h3>0</h3>沒有遙測、帳號<br>和廣告<br><sub>免費、開源</sub></td>
   </tr>
 </table>
 
