@@ -1169,6 +1169,10 @@ fn shared_state_is_listed() {
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
     (
+        "explorer/top_bar.rs AdminAlone",
+        "set before the first window opens, if at all, and never changed",
+    ),
+    (
         "open_request.rs RecentRequests",
         "counts open requests that keep coming back (#913); nothing draws from it",
     ),

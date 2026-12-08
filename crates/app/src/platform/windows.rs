@@ -455,6 +455,12 @@ pub(crate) fn clipboard_thread() -> virtual_drop::ComThread {
     virtual_drop::ComThread::ole()
 }
 
+/// Asks the program that put files on the clipboard for them, until the result drops
+/// ([`virtual_drop::ask_for_files`]). On a [`clipboard_thread`].
+pub(crate) fn ask_for_clipboard_files() -> Option<virtual_drop::AskedFiles> {
+    virtual_drop::ask_for_files()
+}
+
 /// The one-shot helper commands of arke.exe that only Windows has, run before anything else:
 /// `--pick-file`, a Browse button's file dialog in its own process (`picker.rs`), and
 /// `--com-check`, whether the shell reaches Arke's folder-open COM class (`folder_com.rs`), and
@@ -3157,6 +3163,28 @@ mod wsl_tests {
     }
 }
 
+/// The server (`\\nas`) a shortcut points to. It is no file system path, so the link only holds
+/// it as a shell item; anything else that is one (a printer, a web address) is `None` (#938).
+fn shortcut_server(link: &windows::Win32::UI::Shell::IShellLinkW) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SHGetNameFromIDList, SIGDN_DESKTOPABSOLUTEPARSING};
+    // SAFETY: a plain call on a valid link; the list it returns is freed below.
+    let item = unsafe { link.GetIDList() }.ok()?;
+    // SAFETY: item is the list above, or null, which is an error.
+    let name = unsafe { SHGetNameFromIDList(item, SIGDN_DESKTOPABSOLUTEPARSING) };
+    // SAFETY: GetIDList allocated the list for this caller; not used after this.
+    unsafe { CoTaskMemFree(Some(item.cast_const().cast())) };
+    let name = name.ok()?;
+    // SAFETY: a NUL-terminated string the call allocated.
+    let text = unsafe { name.to_string() }.ok();
+    // SAFETY: allocated for this caller; not used after this.
+    unsafe { CoTaskMemFree(Some(name.0.cast_const().cast())) };
+    let path = PathBuf::from(text?);
+    arke_core::net::share_server(&path)
+        .is_some()
+        .then_some(path)
+}
+
 /// What the shortcut at `path` points to, and whether that is a folder. Reads the `.lnk` only.
 pub(crate) fn read_shortcut(path: &Path) -> Option<(PathBuf, bool)> {
     use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAW};
@@ -3180,13 +3208,59 @@ pub(crate) fn read_shortcut(path: &Path) -> Option<(PathBuf, bool)> {
     unsafe { link.GetPath(&mut buf, &raw mut data, 0) }.ok()?;
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     if len == 0 {
-        return None;
+        return shortcut_server(&link).map(|server| (server, true));
     }
     let target = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
     Some((
         target,
         data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0,
     ))
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    /// A shortcut to a server holds no path, only a shell item (#938); one to This PC is no
+    /// server and stays unread.
+    #[test]
+    fn a_shortcut_to_a_server_is_read() {
+        use windows::Win32::System::Com::{
+            CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile,
+        };
+        use windows::Win32::UI::Shell::{IShellLinkW, SHParseDisplayName, ShellLink};
+        use windows::core::Interface as _;
+        let dir = tempfile::tempdir().unwrap();
+        let make = |name: &str, target: &str| {
+            let _com = crate::platform::windows::fileops::Com::init().unwrap();
+            let target = wide(target);
+            let mut item = std::ptr::null_mut();
+            // SAFETY: target is NUL-terminated; the list is freed below.
+            unsafe {
+                SHParseDisplayName(PCWSTR(target.as_ptr()), None, &raw mut item, 0, None).unwrap();
+            }
+            // SAFETY: COM is initialized on this thread; ShellLink is built in.
+            let link: IShellLinkW =
+                unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.unwrap();
+            // SAFETY: item is the list made above.
+            unsafe { link.SetIDList(item) }.unwrap();
+            // SAFETY: made for this caller; not used after this.
+            unsafe { CoTaskMemFree(Some(item.cast_const().cast())) };
+            let path = dir.path().join(name);
+            let file = wide(path.as_os_str());
+            let saved: IPersistFile = link.cast().unwrap();
+            // SAFETY: file is NUL-terminated and outlives the call.
+            unsafe { saved.Save(PCWSTR(file.as_ptr()), true) }.unwrap();
+            path
+        };
+        let server = read_shortcut(&make("server.lnk", r"\\localhost"));
+        assert_eq!(
+            server.map(|(path, dir)| (path.to_string_lossy().to_lowercase(), dir)),
+            Some((r"\\localhost".to_owned(), true))
+        );
+        let this_pc = make("pc.lnk", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
+        assert_eq!(read_shortcut(&this_pc), None);
+    }
 }
 
 /// Reads Windows Explorer's "Network locations" (`FOLDERID_NetHood`).

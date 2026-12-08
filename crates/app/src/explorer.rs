@@ -46,6 +46,7 @@ mod folder_view;
 mod frame;
 pub(crate) mod groups;
 mod icons;
+mod late_files;
 mod layout;
 mod list_ime;
 mod localized_names;
@@ -107,7 +108,8 @@ pub(crate) use preview::{PreviewBody, PreviewData};
 #[cfg(test)]
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
 pub(crate) use top_bar::{
-    TitleLayout, page_search_row, tabs_in_title_bar, title_name_width, title_search_place,
+    AdminAlone, TitleLayout, page_search_row, tabs_in_title_bar, title_name_width,
+    title_search_place,
 };
 
 // The confirmation's keys, which the Recycle Bin's confirmation uses too (#844).

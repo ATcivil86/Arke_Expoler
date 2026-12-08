@@ -41,7 +41,7 @@ use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
 use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{
-    DROPEFFECT_COPY, DROPEFFECT_NONE, OleGetClipboard, OleInitialize, OleUninitialize,
+    CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_NONE, OleGetClipboard, OleInitialize, OleUninitialize,
     ReleaseStgMedium,
 };
 use windows::Win32::UI::Shell::{
@@ -86,6 +86,51 @@ pub fn clipboard_virtual_files() -> Result<Option<VirtualDrop>, PlatformError> {
     let data = unsafe { OleGetClipboard() }.map_err(PlatformError::from)?;
     let data = from_shell_items(&data).unwrap_or(data);
     VirtualDrop::take(&data).map(Some)
+}
+
+/// The clipboard's data object while its files are copied, from [`ask_for_files`]. Told that the
+/// copy is over when dropped.
+pub struct AskedFiles {
+    _data: IDataObject,
+    operation: Option<AsyncOperation>,
+}
+
+impl Drop for AskedFiles {
+    fn drop(&mut self) {
+        if let Some(operation) = self.operation.take() {
+            operation.end(S_OK, true);
+        }
+    }
+}
+
+/// Asks the program that put files on the clipboard for them (`CF_HDROP`) through its data
+/// object, as File Explorer does, telling it that the copy finishes later where it can take that.
+/// Reading the clipboard's memory alone doesn't tell it that they are wanted (#678). Keep the
+/// result until they are copied. Background thread with OLE ([`ComThread::ole`]).
+pub fn ask_for_files() -> Option<AskedFiles> {
+    // SAFETY: plain call; OLE is initialized on this thread by the caller.
+    let data = unsafe { OleGetClipboard() }.ok()?;
+    let operation = AsyncOperation::start(&data);
+    let ask = query(CF_HDROP.0, -1, TYMED_HGLOBAL);
+    // SAFETY: `ask` lives for the call; the medium is released below.
+    let got = unsafe { data.GetData(&raw const ask) };
+    log::info!(
+        "paste: files not there yet; asked their program for them ({}, {})",
+        if operation.is_some() {
+            "finishes later"
+        } else {
+            "at once"
+        },
+        if got.is_ok() { "listed" } else { "refused" }
+    );
+    if let Ok(mut medium) = got {
+        // SAFETY: releases the medium GetData returned, once.
+        unsafe { ReleaseStgMedium(&raw mut medium) };
+    }
+    Some(AskedFiles {
+        _data: data,
+        operation,
+    })
 }
 
 /// The data object of the shell items `data` lists (`Shell IDList Array`), made in this process,
