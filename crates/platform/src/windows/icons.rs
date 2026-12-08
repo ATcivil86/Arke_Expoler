@@ -10,8 +10,8 @@ use std::path::{Component, Path, Prefix};
 use arke_core::thumbs::Thumbnail;
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, GetDIBits, GetObjectW,
-    HBITMAP, HGDIOBJ, ReleaseDC,
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, GetDIBits, GetDeviceCaps,
+    GetObjectW, HBITMAP, HGDIOBJ, LOGPIXELSX, ReleaseDC,
 };
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::UI::Shell::{
@@ -76,7 +76,7 @@ pub fn file_icon(path: &Path, size: u32) -> Option<Thumbnail> {
     let bitmap = unsafe { Owned::new(bitmap) };
     let mut icon = bitmap_pixels(*bitmap)?;
     if path.extension().is_some_and(is_link_extension) {
-        add_link_arrow(&mut icon);
+        add_link_arrow(&mut icon, size);
     }
     Some(icon)
 }
@@ -87,12 +87,34 @@ pub(crate) fn is_link_extension(ext: &std::ffi::OsStr) -> bool {
     ext.eq_ignore_ascii_case("lnk") || ext.eq_ignore_ascii_case("url")
 }
 
-/// Draws the shell's shortcut arrow (its own overlay icon, at the size nearest the icon's) in the
-/// icon's bottom-left corner. An icon is left as it is when the shell has no such overlay.
-pub(crate) fn add_link_arrow(icon: &mut Thumbnail) {
-    if let Some(arrow) = crate::windows::dragimage::link_overlay(icon.width.max(icon.height)) {
-        icon.draw_overlay(&arrow);
+/// Draws the shell's shortcut arrow (its own overlay icon, at the size nearest the one drawn) in
+/// the icon's bottom-left corner, as big as File Explorer has it on an icon drawn `px` wide (0:
+/// as wide as it is). An icon is left as it is when the shell has no such overlay.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a side of at most the icon's"
+)]
+pub(crate) fn add_link_arrow(icon: &mut Thumbnail, px: u32) {
+    let whole = icon.width.max(icon.height);
+    let drawn = if px == 0 { whole } else { px } as f32;
+    let scale = system_scale();
+    let share = arke_core::thumbs::link_overlay_side(drawn / scale) * scale / drawn;
+    let side = (whole as f32 * share).round() as u32;
+    if let Some(arrow) = crate::windows::dragimage::link_overlay(side) {
+        icon.draw_overlay(&arrow, side);
     }
+}
+
+/// How much Windows scales the main display (1.5 at 150%).
+fn system_scale() -> f32 {
+    // SAFETY: the screen's device context, released below.
+    let dc = unsafe { GetDC(None) };
+    // SAFETY: dc is the context above; only a number is read from it.
+    let dpi = unsafe { GetDeviceCaps(Some(dc), LOGPIXELSX) };
+    // SAFETY: releases the context above, once.
+    unsafe { ReleaseDC(None, dc) };
+    (dpi as f32 / 96.).max(1.)
 }
 
 /// Largest icon frame Windows keeps (the `.ico` format's largest).
@@ -347,7 +369,7 @@ mod tests {
             rgba: [200, 30, 30, 255].repeat(64 * 64),
         };
         let before = icon.clone();
-        add_link_arrow(&mut icon);
+        add_link_arrow(&mut icon, 0);
         assert_ne!(icon, before, "the arrow is drawn");
         let corner = |t: &Thumbnail| t.rgba[(5 * 64 + 60) * 4..(5 * 64 + 60) * 4 + 4].to_vec();
         assert_eq!(corner(&icon), corner(&before), "the top right is untouched");

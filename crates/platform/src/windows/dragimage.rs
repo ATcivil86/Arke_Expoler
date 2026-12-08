@@ -197,7 +197,7 @@ pub fn registered_type_icon(ext: &str, px: u32) -> Option<Thumbnail> {
             .map(|side| list_icon(list_of_size(side), index)),
     )?;
     if crate::windows::icons::is_link_extension(std::ffi::OsStr::new(ext)) {
-        crate::windows::icons::add_link_arrow(&mut icon);
+        crate::windows::icons::add_link_arrow(&mut icon, px);
     }
     Some(icon)
 }
