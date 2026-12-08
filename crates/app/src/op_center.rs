@@ -205,6 +205,18 @@ impl Job {
         (total > 0 && so_far > 0).then(|| so_far.min(total) as f32 / total as f32)
     }
 
+    /// All of the work is handed over, and Windows isn't done with it yet: writing out its cache to
+    /// a slow drive, or an antivirus reading the new file (#1058).
+    fn finishing(&self) -> bool {
+        let total = self.progress.work_total.load(Ordering::Relaxed);
+        self.running() && total > 0 && self.progress.work_done.load(Ordering::Relaxed) >= total
+    }
+
+    /// Progress in whole percent; 100 only says that it is over, which a running job isn't.
+    fn percent(fraction: f32) -> u32 {
+        ((fraction * 100.).floor() as u32).min(99)
+    }
+
     /// Bytes done: progress times total size when the total is known (counts a half-copied large
     /// file), else the sum of finished files.
     fn bytes_so_far(&self) -> u64 {
@@ -310,15 +322,16 @@ impl Job {
                 self.fraction().map_or_else(
                     || t!("ops.state_verifying").into_owned(),
                     |f| {
-                        let percent = (f * 100.).floor() as u32;
+                        let percent = Self::percent(f);
                         t!("ops.state_verifying_percent", percent = percent).into_owned()
                     },
                 )
             }
+            JobState::Running if self.finishing() => t!("ops.state_finishing").into_owned(),
             JobState::Running if self.done_items() == 0 => {
                 // One large file: no item finished yet, but there is progress.
                 if let Some(f) = self.fraction() {
-                    let percent = (f * 100.).floor() as u32;
+                    let percent = Self::percent(f);
                     let mut parts = vec![t!("ops.state_percent", percent = percent).into_owned()];
                     parts.extend(self.speed_text());
                     if let Some(left) = self.remaining() {
@@ -1022,6 +1035,14 @@ mod tests {
             job.detail()
                 .starts_with(&*t!("ops.state_percent", percent = 50))
         );
+        // #1058: never "100%" while it runs, however close.
+        progress.work_done.store(1_572_863_999, Ordering::Relaxed);
+        assert!(
+            job.detail()
+                .starts_with(&*t!("ops.state_percent", percent = 99))
+        );
+        progress.work_done.store(1_572_864_000, Ordering::Relaxed);
+        assert_eq!(job.detail(), t!("ops.state_finishing"));
     }
 
     #[test]

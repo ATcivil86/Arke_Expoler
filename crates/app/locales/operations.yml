@@ -2573,6 +2573,17 @@ ops.state_asking:
   ru: "Ожидание вашего выбора"
   fr: "En attente de votre choix"
   ko: "선택을 기다리는 중"
+ops.state_finishing:
+  en: "Finishing…"
+  zh-TW: "正在完成…"
+  zh-CN: "正在完成…"
+  de: Wird abgeschlossen…
+  es: Finalizando…
+  pt-BR: Finalizando…
+  ja: 完了処理中…
+  ru: "Завершение…"
+  fr: "Finalisation…"
+  ko: "마무리하는 중…"
 ops.state_verifying:
   en: "Verifying…"
   zh-TW: "正在驗證…"
