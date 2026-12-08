@@ -34,8 +34,9 @@ use crate::error::{RemoteError, RemoteResult};
 use crate::hub::TransferSink;
 use crate::mtp::{Device, DeviceInfo, Object, Portable, device_key, is_portable, segments};
 
-/// One request to a device (listing a big folder over MTP can take a while).
-const STEP_TIMEOUT: Duration = Duration::from_secs(60);
+/// One request to a device: listing a big folder over MTP can take a minute, after
+/// [`bulk::SILENCE`] on a device that doesn't answer when asked for all of it at once.
+const STEP_TIMEOUT: Duration = Duration::from_secs(60 + bulk::SILENCE.as_secs());
 /// One chunk of a file.
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(30);
 /// Children asked for at a time while listing.

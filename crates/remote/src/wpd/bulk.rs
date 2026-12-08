@@ -26,7 +26,7 @@ use super::{Child, child_from, text_value};
 /// Folders with fewer objects than this are asked one by one: as fast, and it works everywhere.
 pub(super) const WORTH_IT: usize = 16;
 /// How long the device may stay silent before it counts as not able to do this.
-const SILENCE: Duration = Duration::from_secs(20);
+pub(super) const SILENCE: Duration = Duration::from_secs(20);
 
 /// What the device sent, as read on the thread it was sent on.
 enum Sent {
