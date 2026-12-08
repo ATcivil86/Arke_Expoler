@@ -43,6 +43,25 @@ fn remotes(cache: &Path) -> Arc<Remotes> {
     })
 }
 
+/// #1030: an RSA key file signs in to a real OpenSSH server, which the test server can't check
+/// (russh without RSA). `ARKE_TEST_SFTP` is the server (`sftp://user@host/`), `ARKE_TEST_KEY` a key
+/// file it takes.
+#[test]
+#[ignore = "needs an OpenSSH server and a key it takes; run by hand"]
+fn an_rsa_key_signs_in_to_openssh() {
+    let (cache, _cache) = temp_dir("rsa");
+    let hub = remotes(&cache);
+    let url =
+        RemoteUrl::from_path(Path::new(&std::env::var_os("ARKE_TEST_SFTP").unwrap())).unwrap();
+    hub.set_key_file(&url, std::env::var_os("ARKE_TEST_KEY").map(PathBuf::from));
+    match hub.list(&url) {
+        Err(RemoteError::HostKeyUnknown(key)) => hub.trust(&key).unwrap(),
+        other => panic!("expected an unknown host key, got {other:?}"),
+    }
+    hub.sign_in(&url, None, false).unwrap();
+    assert!(!hub.list(&url).unwrap().is_empty());
+}
+
 #[test]
 fn browses_and_changes_a_real_sftp_server() {
     let (root, _root) = temp_dir("root");
