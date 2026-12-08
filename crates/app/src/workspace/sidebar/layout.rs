@@ -54,10 +54,16 @@ fn scrolling_over(
     // Row positions are laid out unscrolled (from the last frame); the edges in those terms follow
     // the current scroll. A row cut off at either edge fades by how much of it is hidden, so the
     // top reads like the bottom instead of a hard cut.
-    let top = scroll.bounds().top() - scroll.offset().y;
-    let edge = scroll.bounds().bottom() - scroll.offset().y;
+    // The wheel may have pushed the offset past the ends; it is only brought back as the list is
+    // laid out, after this, and nothing draws again then (#1055).
+    let offset = scroll.offset().y.clamp(-scroll.max_offset().y, px(0.));
+    let top = scroll.bounds().top() - offset;
+    let edge = scroll.bounds().bottom() - offset;
+    // Only rows: the tiles are one item, which would fade whole with a sliver of it cut off.
+    let tallest = theme::h_row_side() * 1.6;
     let items = items.into_iter().enumerate().map(|(ix, item)| {
-        let cut = scroll.bounds_for_item(ix).and_then(|b| {
+        let row = scroll.bounds_for_item(ix);
+        let cut = row.filter(|b| b.size.height <= tallest).and_then(|b| {
             if b.top() < edge && b.bottom() > edge + px(0.5) {
                 Some((b.bottom() - edge) / b.size.height)
             } else if b.bottom() > top && b.top() < top - px(0.5) {
