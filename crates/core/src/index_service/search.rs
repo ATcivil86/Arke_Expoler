@@ -186,12 +186,13 @@ impl IndexService {
             ..Query::parse(input, clock)
         };
         let shared = &self.shared;
+        let rules = shared.rules();
         crate::rank::frecent_hits(
             snapshot,
             &query,
             show_hidden,
             max,
-            |path| is_indexable(&shared.opts.roots, path) && !shared.rules.is_inside_excluded(path),
+            |path| is_indexable(&shared.opts.roots, path) && !rules.is_inside_excluded(path),
             |path| {
                 shared.fs.stat(path).ok().map(|e| Stat {
                     is_dir: e.is_dir_like(),

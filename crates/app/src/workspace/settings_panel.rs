@@ -173,6 +173,9 @@ pub(crate) struct SettingsPanel {
     /// Redraws the Search page now and then while it is open, so the index status follows the
     /// index (`search_page::index_status`). Dropped when another category is shown.
     index_watch: Option<gpui::Task<()>>,
+    /// The busiest folders as the Search page lists them, until another category is shown
+    /// (`search_page::keep_in_place`).
+    hot_shown: RefCell<Vec<(std::path::PathBuf, u32)>>,
     /// Settings import path input; the last export/import result is in `backup`.
     import_input: Entity<TextInput>,
     /// Path input for adding an "Open with" app.
@@ -756,6 +759,7 @@ impl SettingsPanel {
             fonts: Rc::default(),
             category: 0,
             index_watch: None,
+            hot_shown: RefCell::default(),
             import_input,
             app_input,
             menu_rows: super::menuprefs::RowKeys::default(),
@@ -964,6 +968,7 @@ impl SettingsPanel {
         let on_search = PAGES[self.category.min(PAGES.len() - 1)].id == registry::PageId::Search;
         if !on_search {
             self.index_watch = None;
+            self.hot_shown.borrow_mut().clear();
             return;
         }
         if self.index_watch.is_some() {

@@ -314,7 +314,7 @@ impl IndexService {
         let index = shared.index.read().clone()?;
         // Folders past the limit were never listed: they'd look empty. Without its children
         // table, going over the whole index could take longer than walking a small folder.
-        if shared.rules.max_items.is_some_and(|max| index.len() >= max) || !index.has_children() {
+        if shared.opts.max_items.is_some_and(|max| index.len() >= max) || !index.has_children() {
             return None;
         }
         let overlay = shared.overlay.lock().under(dir);

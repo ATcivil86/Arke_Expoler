@@ -105,7 +105,10 @@ pub(super) fn index_status(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
             div().into_any_element(),
         ));
     }
-    let hot = hot_entries(hot, &p.s.search_excluded);
+    let mut shown = p.panel.hot_shown.borrow_mut();
+    keep_in_place(&mut shown, hot);
+    let hot = hot_entries(shown.clone(), &p.s.search_excluded);
+    drop(shown);
     if !hot.is_empty() {
         rows.push(hot_heading());
         for (ix, entry) in hot.into_iter().enumerate() {
@@ -113,6 +116,19 @@ pub(super) fn index_status(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
         }
     }
     lines(rows)
+}
+
+/// Brings the busiest folders `shown` up to date with those `now`. While the page is open a row
+/// keeps its place, whatever its count does, so the button under the pointer stays the same
+/// folder's; folders that got busy since come after it, as far as there is room.
+fn keep_in_place(shown: &mut Vec<(PathBuf, u32)>, now: Vec<(PathBuf, u32)>) {
+    for (folder, changes) in now {
+        if let Some(row) = shown.iter_mut().find(|(f, _)| *f == folder) {
+            row.1 = changes;
+        } else if shown.len() < HOT_FOLDERS_MAX {
+            shown.push((folder, changes));
+        }
+    }
 }
 
 /// The first line: built or not, how many items, and when the index last changed.
@@ -685,6 +701,18 @@ mod tests {
                 entry(r"C:\b", 300, true),
                 entry(r"D:\work\tmp", 250, false),
             ]
+        );
+    }
+
+    #[test]
+    fn busy_folders_keep_their_place_while_shown() {
+        let mut shown = Vec::new();
+        super::keep_in_place(&mut shown, vec![(p(r"C:\a"), 900), (p(r"C:\b"), 500)]);
+        // `b` overtook, `c` is new, and `a` (left out of the search) isn't counted anymore.
+        super::keep_in_place(&mut shown, vec![(p(r"C:\c"), 990), (p(r"C:\b"), 950)]);
+        assert_eq!(
+            shown,
+            [(p(r"C:\a"), 900), (p(r"C:\b"), 950), (p(r"C:\c"), 990)]
         );
     }
 

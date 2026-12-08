@@ -300,8 +300,11 @@ pub struct IndexService {
 struct Shared {
     fs: Arc<dyn Fs>,
     opts: IndexOptions,
-    /// Build rules (from `opts`).
-    rules: BuildRules,
+    /// Build rules: from `opts`, then as [`IndexService::set_excluded`] changed them.
+    rules: RwLock<Arc<BuildRules>>,
+    /// Rules the next rebuild starts with: until then changes are recorded by the rules the
+    /// current index was built with, so it stays right.
+    next_rules: Mutex<Option<Arc<BuildRules>>>,
     index: RwLock<Option<Arc<Index>>>,
     overlay: Mutex<Overlay>,
     progress: BuildProgress,
@@ -455,7 +458,8 @@ impl IndexService {
     ) -> Self {
         let shared = Arc::new(Shared {
             fs,
-            rules: opts.rules(),
+            rules: RwLock::new(Arc::new(opts.rules())),
+            next_rules: Mutex::new(None),
             opts,
             index: RwLock::new(None),
             overlay: Mutex::new(Overlay::default()),
@@ -599,6 +603,24 @@ impl IndexService {
     /// Rewalks (no-op if a build is already running).
     pub fn rebuild(&self) {
         self.shared.request_build(Rebuild::Requested);
+    }
+
+    /// Changes the folders left out of the index. It is rebuilt for that in the background while
+    /// the current one keeps answering; a change while one is being built follows it.
+    pub fn set_excluded(&self, excluded: Vec<PathBuf>) {
+        let shared = &self.shared;
+        let mut next = shared.next_rules.lock();
+        let latest = next.clone().unwrap_or_else(|| shared.rules());
+        let rules = BuildRules {
+            excluded,
+            ..(*latest).clone()
+        };
+        if rules.fingerprint() == latest.fingerprint() {
+            return;
+        }
+        *next = Some(Arc::new(rules));
+        drop(next);
+        shared.request_build(Rebuild::SettingsChanged);
     }
 
     /// Times the recorded changes were folded into the index instead of a rebuild.
