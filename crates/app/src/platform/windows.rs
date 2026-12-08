@@ -2016,8 +2016,9 @@ impl Shell for WinShell {
             CloudPin::Free => CF_PIN_STATE_UNPINNED,
             CloudPin::Default => CF_PIN_STATE_UNSPECIFIED,
         };
-        let mut failed = Vec::new();
-        for path in paths {
+        let set = |path: &Path| {
+            // Verbatim: paths of 260 characters and more aren't found otherwise (#1010).
+            let path = arke_core::path::verbatim(path);
             let name = wide(path.as_os_str());
             // Attribute rights only, so opening doesn't read content and won't trigger a download.
             // Directories need BACKUP_SEMANTICS.
@@ -2033,7 +2034,7 @@ impl Shell for WinShell {
                     None,
                 )
             };
-            let result = handle.and_then(|handle| {
+            handle.and_then(|handle| {
                 // SAFETY: CreateFileW just opened this handle for us; Owned closes it once, when
                 // this closure returns.
                 let handle = unsafe { Owned::new(handle) };
@@ -2044,7 +2045,20 @@ impl Shell for WinShell {
                 };
                 // SAFETY: handle was just opened and is valid; synchronous call (no OVERLAPPED).
                 unsafe { CfSetPinState(*handle, state, flags, None) }
-            });
+            })
+        };
+        let denied = windows::Win32::Foundation::ERROR_ACCESS_DENIED.to_hresult();
+        // A sync program busy with the folder may refuse for a moment (#1035): the files it
+        // refuses are tried again, with at most this many waits for all of them.
+        let mut waits = 4;
+        let mut failed = Vec::new();
+        for path in paths {
+            let mut result = set(path);
+            while waits > 0 && result.as_ref().is_err_and(|e| e.code() == denied) {
+                waits -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                result = set(path);
+            }
             if let Err(e) = result {
                 let name = path.file_name().map_or_else(
                     || path.display().to_string(),
