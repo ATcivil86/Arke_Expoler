@@ -176,7 +176,7 @@ impl Explorer {
         let job = crate::op_center::OpCenter::jobs(cx)
             .iter()
             .find(|job| Arc::ptr_eq(&job.progress, progress))
-            .map(|job| (job.detail(), job.fraction()));
+            .map(|job| (job.toast_detail(), job.fraction()));
         if let Some((detail, fraction)) = job.filter(|_| !cancelling) {
             let cancel = Arc::clone(progress);
             return toast(
@@ -232,6 +232,29 @@ impl Explorer {
                 .into_iter()
                 .collect(),
         )
+    }
+
+    /// [`Self::op_toast`] that opens the list of file operations when clicked: the jobs waiting
+    /// and "Pause queue" are there. The keyboard and screen readers have the list's own button. No
+    /// tooltip: it would cover the text.
+    fn own_op_toast(
+        progress: &Arc<crate::shell::OpProgress>,
+        verb: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use std::sync::atomic::Ordering;
+        let running = Arc::clone(progress);
+        div()
+            .id("toast-ops-open")
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                // Its Cancel hears the click first.
+                if !running.cancel.load(Ordering::Relaxed) {
+                    this.open_ops(cx);
+                }
+            }))
+            .child(Self::op_toast(progress, verb, cx))
+            .into_any_element()
     }
 
     /// Short message with Close, plus Undo when it reports an operation that can still be undone.
@@ -351,7 +374,7 @@ impl Explorer {
                 });
             if !own_card && ToastDelays::shown(cx, view, OPS_TOAST) {
                 if let Some((progress, verb)) = &self.running.progress {
-                    toasts.push(Self::op_toast(progress, verb, cx));
+                    toasts.push(Self::own_op_toast(progress, verb, cx));
                 } else {
                     toasts.push(toast(
                         "toast-ops",

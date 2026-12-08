@@ -285,6 +285,32 @@ impl Job {
 
     /// Line below the title: progress, speed, time left, or the final result.
     pub(crate) fn detail(&self) -> String {
+        self.detail_in(false)
+    }
+
+    /// [`Self::detail`] for the toast, one line that is cut where it doesn't fit: the time left
+    /// comes first.
+    pub(crate) fn toast_detail(&self) -> String {
+        self.detail_in(true)
+    }
+
+    /// `done` (the percent or the items so far) with the speed and the time left, as far as they
+    /// are known.
+    fn pace(&self, done: String, time_first: bool) -> String {
+        let left = self
+            .remaining()
+            .map(|left| t!("ops.eta", time = duration_text(round_eta(left))).into_owned());
+        let (first, last) = if time_first {
+            (left, None)
+        } else {
+            (None, left)
+        };
+        let parts = first.into_iter().chain([done]).chain(self.speed_text());
+        let parts: Vec<String> = parts.chain(last).collect();
+        parts.join(&t!("ops.separator"))
+    }
+
+    fn detail_in(&self, time_first: bool) -> String {
         let items = usize::try_from(self.done_items()).unwrap_or(usize::MAX);
         match &self.state {
             JobState::Running if self.progress.cancel.load(Ordering::Relaxed) => {
@@ -332,14 +358,8 @@ impl Job {
                 // One large file: no item finished yet, but there is progress.
                 if let Some(f) = self.fraction() {
                     let percent = Self::percent(f);
-                    let mut parts = vec![t!("ops.state_percent", percent = percent).into_owned()];
-                    parts.extend(self.speed_text());
-                    if let Some(left) = self.remaining() {
-                        parts.push(
-                            t!("ops.eta", time = duration_text(round_eta(left))).into_owned(),
-                        );
-                    }
-                    parts.join(&t!("ops.separator"))
+                    let done = t!("ops.state_percent", percent = percent).into_owned();
+                    self.pace(done, time_first)
                 } else {
                     // The copy engine counted the items but reports nothing until one finishes
                     // (a big folder going to the Recycle Bin is a single item): say how many. A
@@ -358,14 +378,7 @@ impl Job {
                 }
             }
             JobState::Running => {
-                let mut parts = vec![tn!("ops.state_running", items).into_owned()];
-                if let Some(speed) = self.speed_text() {
-                    parts.push(speed);
-                }
-                if let Some(left) = self.remaining() {
-                    parts.push(t!("ops.eta", time = duration_text(round_eta(left))).into_owned());
-                }
-                parts.join(&t!("ops.separator"))
+                self.pace(tn!("ops.state_running", items).into_owned(), time_first)
             }
             JobState::Done { took } => {
                 tn!("ops.state_done", items, time = duration_text(*took)).into_owned()

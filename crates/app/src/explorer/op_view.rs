@@ -151,11 +151,16 @@ impl Explorer {
     /// Opens or closes the list from its button; closing it there fades it out.
     fn toggle_ops(&mut self, cx: &mut Context<Self>) {
         if !self.close_ops(cx) {
-            self.ops_list.open = true;
-            self.ops_list.closing = None;
-            OpCenter::mark_seen(cx);
-            cx.notify();
+            self.open_ops(cx);
         }
+    }
+
+    /// Opens the list (its button, or a click on the progress toast).
+    pub(super) fn open_ops(&mut self, cx: &mut Context<Self>) {
+        self.ops_list.open = true;
+        self.ops_list.closing = None;
+        OpCenter::mark_seen(cx);
+        cx.notify();
     }
 
     /// Dismisses the list (its button or a click outside): it fades out. Returns whether it was
