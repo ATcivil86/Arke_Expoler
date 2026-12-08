@@ -1209,7 +1209,8 @@ pub(crate) trait Shell: Send + Sync + 'static {
     }
     /// The packaged apps' commands registered for item kind `kind` itself (`.txt`, `Directory`,
     /// `Drive`, `Directory\Background`), not only for every file (`*`): the classic Windows
-    /// menu brings those already, so only these are read on their own (#809). Background thread.
+    /// menu brings most of those already, so only these are read beside every menu (#809).
+    /// Background thread.
     fn packaged_commands_of_type(&self, _kind: &str) -> Vec<String> {
         Vec::new()
     }

@@ -708,6 +708,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ("explorer/dnd/hold.rs NEXT", "id counter; never drawn"),
     ("explorer/menu/archive.rs NEXT", "id counter; never drawn"),
     (
+        "explorer/menu/windows_menu.rs EVERY_FILE",
+        "which packaged commands the classic menu brings, learned from each; never drawn",
+    ),
+    (
         "explorer/menu/windows_menu.rs WINDOWS_OWN",
         "what Windows calls its \"New\" and \"Open with\", learned to filter the Windows menu; \
          never drawn",
