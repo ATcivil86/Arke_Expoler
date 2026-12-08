@@ -65,7 +65,7 @@ fn trim_png(mut png: Vec<u8>) -> Vec<u8> {
 /// A device-independent bitmap, as a PNG; `None` when it can't be read.
 fn png_of_dib(dib: &[u8]) -> Option<Vec<u8>> {
     let bmp = bmp_of_dib(dib)?;
-    let decoded = image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp).ok()?;
+    let decoded = arke_core::thumbs::load_image(&bmp, image::ImageFormat::Bmp).ok()?;
     let mut rgba = decoded.to_rgba8();
     // A 32-bit bitmap without a stated alpha channel has zeros there: it is opaque.
     if rgba.pixels().all(|p| p.0[3] == 0) {

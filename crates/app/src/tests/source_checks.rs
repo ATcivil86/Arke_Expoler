@@ -995,6 +995,14 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "shell helper process: who serves menus; never drawn",
     ),
     (
+        "texts.rs PLACES",
+        "where each text is, unpacked once; never changes",
+    ),
+    (
+        "texts.rs TABLES",
+        "a language's texts, unpacked once; never change",
+    ),
+    (
         "thumb_host.rs PDF_NEXT",
         "thumbnail helper process: which to wait for; never drawn",
     ),

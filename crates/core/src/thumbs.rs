@@ -166,6 +166,16 @@ pub fn decode_thumbnail(bytes: &[u8], max_side: u32) -> Result<Thumbnail, Decode
     decode_photo(bytes, max_side).map(|p| p.image)
 }
 
+/// Decodes a whole picture of a known format that Arke or Windows made. For the user's own files
+/// use [`decode_photo`], which limits memory.
+///
+/// The other crates call this rather than the `image` crate: each crate that decodes a picture
+/// gets its own copy of every decoder in the exe, and the linker can't tell they are the same.
+#[inline(never)]
+pub fn load_image(bytes: &[u8], format: ImageFormat) -> image::ImageResult<DynamicImage> {
+    image::load_from_memory_with_format(bytes, format)
+}
+
 /// Like [`decode_thumbnail`], plus original size and capture info for the preview pane.
 ///
 /// Memory stays low however big the image: a JPEG is decoded straight at a reduced size where

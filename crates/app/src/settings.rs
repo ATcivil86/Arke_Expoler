@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::explorer::{IconSize, ViewMode};
 
+mod read;
+
 /// Debounce for coalescing consecutive changes into one write.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// How long startup waits for the settings file (read in the background, usually 1-2 ms). If it arrives
@@ -118,8 +120,9 @@ where
     }))
 }
 
-/// [`lenient_field`] for each enum-typed field (`deserialize_with = "lenient::<field>"`), so its
-/// warning names the field: serde doesn't tell a `deserialize_with` function which field it reads.
+/// [`lenient_field`] for the enum-typed fields of a saved tab (`deserialize_with =
+/// "lenient::<field>"`), so its warning names the field: serde doesn't tell a `deserialize_with`
+/// function which field it reads. The settings' own are read in `settings/read.rs`.
 mod lenient {
     macro_rules! fields {
         ($($field:ident),* $(,)?) => {$(
@@ -133,29 +136,7 @@ mod lenient {
         )*};
     }
 
-    fields!(
-        tab_layout,
-        tab_strip_place,
-        new_tab,
-        last_tab,
-        density,
-        search_default,
-        theme,
-        dark_shade,
-        accent,
-        tint,
-        material,
-        start_location,
-        sort_by,
-        folders,
-        default_view,
-        nav_scope,
-        language,
-        update_channel_choice,
-        page,
-        drag_default,
-        expanded,
-    );
+    fields!(page, expanded);
 }
 
 /// 0.10 fails to parse a settings file whose `material` it doesn't know and then uses every
@@ -178,18 +159,6 @@ const HANDLED_KEYS: [&str; 6] = [
     "space_quicklook",
     EXPORT_MARK,
 ];
-
-/// The keys kept unread ([`Settings::other`]), without the [`HANDLED_KEYS`]: migrations read those
-/// from the raw file, or this version writes them itself, so keeping them would write them twice
-/// or bring an old switch back. Dropped while parsing, so every way of reading settings (the file,
-/// a backup, a plain `serde_json` read) leaves them out.
-fn unhandled_keys<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<serde_json::Map<String, serde_json::Value>, D::Error> {
-    let mut keys = serde_json::Map::deserialize(deserializer)?;
-    keys.retain(|key, _| !HANDLED_KEYS.contains(&key.as_str()));
-    Ok(keys)
-}
 
 /// Rewrites a serialized settings object so 0.10 can read it (see [`BACKDROP_KEY`]).
 fn downgrade_material(value: &mut serde_json::Value) {
@@ -862,8 +831,8 @@ impl TableTime {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+/// Every setting. Written by serde, read by `settings/read.rs`, which names each one.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "one bool per on/off setting in settings.json"
@@ -871,7 +840,6 @@ impl TableTime {
 pub(crate) struct Settings {
     /// Schema version of the file (see [`SETTINGS_VERSION`]); 0 when the file has none, while
     /// new settings are of this version.
-    #[serde(default)]
     pub(crate) version: u32,
     /// Pinned folders that do not fit on the tiles: the list under the tiles, in user order.
     pub(crate) pinned: Vec<PathBuf>,
@@ -886,20 +854,15 @@ pub(crate) struct Settings {
     pub(crate) recycle_pinned: bool,
     /// Recent folders, newest first (for Ctrl+T).
     pub(crate) recent: Vec<PathBuf>,
-    #[serde(deserialize_with = "lenient::tab_layout")]
     pub(crate) tab_layout: TabLayout,
     /// Where the tab strip is drawn with the tabs on top (layout edit mode).
-    #[serde(deserialize_with = "lenient::tab_strip_place")]
     pub(crate) tab_strip_place: TabStripPlace,
     /// Opening a folder in a new tab switches to a tab already showing it instead.
     pub(crate) one_tab_per_folder: bool,
     /// What Ctrl+T does (#90).
-    #[serde(deserialize_with = "lenient::new_tab")]
     pub(crate) new_tab: NewTabAction,
     /// What closing the last tab does (#253, #255).
-    #[serde(deserialize_with = "lenient::last_tab")]
     pub(crate) last_tab: LastTabAction,
-    #[serde(deserialize_with = "lenient::density")]
     pub(crate) density: Density,
     /// Preview pane on the right.
     pub(crate) preview_pane: bool,
@@ -912,7 +875,6 @@ pub(crate) struct Settings {
     /// (`external.rs`). Empty: nothing is sent (#145).
     pub(crate) external_preview_switch: String,
     /// Where the search box searches when Ctrl+F opens it (#513).
-    #[serde(deserialize_with = "lenient::search_default")]
     pub(crate) search_default: crate::explorer::scope::Scope,
     /// Ctrl+T searches the whole PC. Needs an index, off by default.
     pub(crate) global_search: bool,
@@ -946,10 +908,8 @@ pub(crate) struct Settings {
     pub(crate) place_names: crate::place_names::Names,
     /// Names the user gave favorites (#259), shown on their tile or row in the sidebar only.
     pub(crate) favorite_names: crate::place_names::Names,
-    #[serde(deserialize_with = "lenient::theme")]
     pub(crate) theme: ThemeMode,
     /// Background of the dark theme.
-    #[serde(deserialize_with = "lenient::dark_shade")]
     pub(crate) dark_shade: DarkShade,
     /// The sidebar is collapsed to a column of icons (Ctrl+B).
     pub(crate) sidebar_collapsed: bool,
@@ -961,46 +921,35 @@ pub(crate) struct Settings {
     pub(crate) sidebar_follow: bool,
     /// Sidebar sections collapsed to their heading. Before 0.8 only This PC could collapse
     /// (`this_pc_collapsed`, see [`Settings::migrate_this_pc_collapsed`]).
-    #[serde(deserialize_with = "known_sections")]
     pub(crate) collapsed_sections: Vec<SidebarSection>,
     /// Sidebar sections hidden from their heading's menu, shown again from the menu of the
     /// sidebar's empty space (#323).
-    #[serde(deserialize_with = "known_sections")]
     pub(crate) hidden_sections: Vec<SidebarSection>,
     /// The sidebar's sections in the order arranged (`layout.rs` keys: `home`, `favorites`,
     /// `this_pc`, `network`, `tabs`), empty for the built-in order. Unknown keys are skipped and a
     /// section it doesn't name keeps its built-in place, as in [`Settings::menu_order`].
-    #[serde(deserialize_with = "string_list")]
     pub(crate) sidebar_order: Vec<String>,
     /// The pane bar's buttons in the order arranged, the actions' and the view tools' together
     /// (`layout.rs` keys), empty for the built-in order.
-    #[serde(deserialize_with = "string_list")]
     pub(crate) pane_bar_order: Vec<String>,
     /// The pane bar's buttons taken off it (`layout.rs` keys): their keys, menus and commands
     /// still work.
-    #[serde(deserialize_with = "string_list")]
     pub(crate) pane_bar_hidden: Vec<String>,
     /// The navigation group's buttons taken off it (`refresh`, `edit_layout`); Back and Forward
     /// always show.
-    #[serde(deserialize_with = "string_list")]
     pub(crate) nav_hidden: Vec<String>,
     /// The navigation group's buttons in the sidebar's top row, in their order (`layout.rs`
     /// keys: `back`, `forward`, `refresh`, `edit_layout`); one in neither list goes here after
     /// the one before it in the built-in order. Both lists empty: all four here, as built
     /// (`layout::nav_order`).
-    #[serde(deserialize_with = "string_list")]
     pub(crate) nav_sidebar_top: Vec<String>,
     /// The navigation group's buttons at the start of each pane's bar, in their order.
-    #[serde(deserialize_with = "string_list")]
     pub(crate) nav_pane_bar: Vec<String>,
     /// The layout editor has shown, once, the tip on how it works (`workspace/edit_layout.rs`).
     pub(crate) layout_tip_seen: bool,
-    #[serde(deserialize_with = "lenient::accent")]
     pub(crate) accent: Accent,
-    #[serde(deserialize_with = "lenient::tint")]
     pub(crate) tint: Tint,
     /// Stored as `mica` plus `backdrop: "acrylic"` for Acrylic, see [`downgrade_material`].
-    #[serde(deserialize_with = "lenient::material")]
     pub(crate) material: Material,
     /// UI font name; empty means default.
     pub(crate) font: String,
@@ -1017,7 +966,6 @@ pub(crate) struct Settings {
     pub(crate) sidebar_split: f32,
     /// Show hidden items (Ctrl+H, applies to all tabs).
     pub(crate) show_hidden: bool,
-    #[serde(deserialize_with = "lenient::start_location")]
     pub(crate) start_location: StartLocation,
     /// Show file extensions. When off the list shows only the stem; rename still edits the full name.
     pub(crate) show_extensions: bool,
@@ -1026,13 +974,10 @@ pub(crate) struct Settings {
     /// Thumbnails on network locations too. Reads images from the server, off by default.
     pub(crate) network_thumbnails: bool,
     /// Default sort for new tabs; changes also apply to tabs that have not picked their own sort.
-    #[serde(deserialize_with = "lenient::sort_by")]
     pub(crate) sort_by: SortBy,
     pub(crate) sort_descending: bool,
-    #[serde(deserialize_with = "lenient::folders")]
     pub(crate) folders: FolderOrder,
     /// View mode for new tabs.
-    #[serde(deserialize_with = "lenient::default_view")]
     pub(crate) default_view: ViewMode,
     /// Icon size of the Icons view for new tabs and folders with no view of their own (#477).
     /// Older files and older versions have none: it stays the size Icons always had.
@@ -1053,7 +998,6 @@ pub(crate) struct Settings {
     /// one. Before 0.7 `open_external_in_tab` (see [`Settings::migrate_single_window`]).
     pub(crate) single_window: bool,
     /// What back and forward move through.
-    #[serde(deserialize_with = "lenient::nav_scope")]
     pub(crate) nav_scope: NavScope,
     /// A two-finger swipe left or right on a precision touchpad goes back or forward (#70).
     pub(crate) swipe_nav: bool,
@@ -1063,12 +1007,10 @@ pub(crate) struct Settings {
     /// Copies of new items on local SSDs done by Arke, several files at once, instead of the
     /// Windows engine (`platform/src/windows/fast_copy.rs`).
     pub(crate) fast_copy: bool,
-    #[serde(deserialize_with = "lenient::language")]
     pub(crate) language: Language,
     /// What a drag of files with no key held does: File Explorer's rule (a move on the same
     /// drive, a copy to another) or always a copy, as in Total Commander and Double Commander
     /// (`explorer/drop_policy.rs`). No row in Settings yet; the setup guide's preset sets it.
-    #[serde(deserialize_with = "lenient::drag_default")]
     pub(crate) drag_default: crate::explorer::drop_policy::DragDefault,
     /// Ask before moving to the Recycle Bin. Permanent deletes are always confirmed by Windows.
     pub(crate) confirm_recycle: bool,
@@ -1184,7 +1126,6 @@ pub(crate) struct Settings {
     pub(crate) recent_commands: Vec<String>,
     /// Auto update: channel (`None` follows this build's channel), whether to check automatically,
     /// and the last check time (Unix seconds).
-    #[serde(deserialize_with = "lenient::update_channel_choice")]
     pub(crate) update_channel_choice: Option<crate::build_info::Channel>,
     pub(crate) update_auto: bool,
     pub(crate) update_checked: Option<u64>,
@@ -1236,8 +1177,8 @@ pub(crate) struct Settings {
     pub(crate) properties_window: Option<PropertiesPlace>,
     /// Keys this version doesn't know, such as a later version's settings: kept and written back
     /// as they were, so those settings survive going back to this version and forward again.
-    /// Never holds [`HANDLED_KEYS`] (see [`unhandled_keys`]).
-    #[serde(flatten, deserialize_with = "unhandled_keys")]
+    /// Never holds [`HANDLED_KEYS`].
+    #[serde(flatten)]
     pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
 

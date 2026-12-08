@@ -25,10 +25,20 @@ pub(crate) use notes::{Block, Highlight, Release};
 
 use crate::build_info::{self, Channel};
 
-const CHANGELOGS: [(&str, &str); 3] = [
-    ("en", include_str!("../../../CHANGELOG.md")),
-    ("zh-TW", include_str!("../../../CHANGELOG.zh-TW.md")),
-    ("zh-CN", include_str!("../../../CHANGELOG.zh-CN.md")),
+/// The changelogs by language, packed (`texts.rs`).
+const CHANGELOGS: [(&str, &[u8]); 3] = [
+    (
+        "en",
+        include_bytes!(concat!(env!("OUT_DIR"), "/CHANGELOG.md.z")),
+    ),
+    (
+        "zh-TW",
+        include_bytes!(concat!(env!("OUT_DIR"), "/CHANGELOG.zh-TW.md.z")),
+    ),
+    (
+        "zh-CN",
+        include_bytes!(concat!(env!("OUT_DIR"), "/CHANGELOG.zh-CN.md.z")),
+    ),
 ];
 
 /// Changesets of an RC or nightly build, separated by U+001E lines; empty otherwise.
@@ -122,11 +132,11 @@ pub(crate) fn releases(lang: &str) -> Vec<Release> {
             return notes::parse_changelog(&md);
         }
     }
-    let text = CHANGELOGS
+    let packed = CHANGELOGS
         .iter()
         .find(|(l, _)| *l == lang)
-        .map_or(CHANGELOGS[0].1, |(_, t)| t);
-    notes::parse_changelog(text)
+        .map_or(CHANGELOGS[0].1, |(_, packed)| packed);
+    notes::parse_changelog(&crate::texts::unpack(packed))
 }
 
 /// This build's own changes when it is an RC or nightly (`None` for stable and dev builds).

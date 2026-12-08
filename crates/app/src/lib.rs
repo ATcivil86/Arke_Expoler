@@ -117,6 +117,7 @@ mod shell;
 #[cfg(windows)]
 mod shell_host;
 mod spring;
+mod texts;
 #[cfg(windows)]
 mod thumb_host;
 mod touch_hold;
@@ -135,8 +136,13 @@ mod workspace;
 #[cfg(test)]
 mod tests;
 
-// UI string tables (locales/*.yml, embedded at compile time); falls back to English
-rust_i18n::i18n!("locales", fallback = "en");
+// UI string tables (locales/*.yml), from `texts.rs`; falls back to English. The folder named here
+// doesn't exist, so the macro builds in no tables of its own.
+rust_i18n::i18n!(
+    "locales-in-texts-rs",
+    fallback = "en",
+    backend = texts::Packed
+);
 
 use std::path::Path;
 use std::sync::Arc;
