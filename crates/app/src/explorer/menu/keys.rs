@@ -303,22 +303,23 @@ impl Explorer {
 
     /// Menu closed without a choice: release the background Windows menus too (fire and forget).
     pub(super) fn release_shell_menu(&mut self) {
-        self.release_shell_menus_but(None);
+        for session in self.take_shell_menus_but(None) {
+            self.services.shell.release_shell_menu(session);
+        }
     }
 
-    /// Releases the menu's Windows menus (whole and single extensions) except session `keep`,
-    /// which is about to run a command.
-    pub(super) fn release_shell_menus_but(&mut self, keep: Option<u64>) {
+    /// Takes the menu's Windows menus (whole and single extensions) out of it, to be released,
+    /// except session `keep`, which is about to run a command.
+    pub(super) fn take_shell_menus_but(&mut self, keep: Option<u64>) -> Vec<u64> {
         let Some(menu) = self.context_menu.open.as_mut() else {
-            return;
+            return Vec::new();
         };
         let mut sessions: Vec<u64> = menu.parts.drain(..).map(|(s, _)| s).collect();
         if menu.shell_session.is_some_and(|s| Some(s) != keep) {
             sessions.extend(menu.shell_session.take());
         }
-        for session in sessions.into_iter().filter(|s| Some(*s) != keep) {
-            self.services.shell.release_shell_menu(session);
-        }
+        sessions.retain(|s| Some(*s) != keep);
+        sessions
     }
 
     /// The pointer is at `screen` (physical pixels) over a row. `true` once it has moved from the

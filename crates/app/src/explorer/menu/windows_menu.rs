@@ -569,11 +569,13 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Runs a Windows menu item on a background STA thread; some commands open windows.
+    /// Runs a Windows menu item on a background STA thread; some commands open windows. Then
+    /// releases the menu's `others`.
     pub(super) fn invoke_shell_menu(
         &self,
         session: u64,
         id: u32,
+        others: Vec<u64>,
         position: Point<Pixels>,
         window: &Window,
     ) {
@@ -592,6 +594,9 @@ impl Explorer {
                     error = e
                 )
                 .into_owned())));
+            }
+            for other in others {
+                shell.release_shell_menu(other);
             }
         });
     }

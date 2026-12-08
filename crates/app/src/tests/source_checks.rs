@@ -995,6 +995,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "shell helper process: who serves menus; never drawn",
     ),
     (
+        "shell_host/again.rs READ",
+        "shell helper process: what open menus were read from; never drawn",
+    ),
+    (
         "texts.rs PLACES",
         "where each text is, unpacked once; never changes",
     ),

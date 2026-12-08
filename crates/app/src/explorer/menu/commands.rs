@@ -44,7 +44,14 @@ impl Explorer {
             MenuCommand::ShellPart { session, .. } => Some(session),
             _ => None,
         };
-        self.release_shell_menus_but(keep);
+        // With a Windows command to run, the others are released once it has run: an extension
+        // that crashes as it is released would take the command's process with it (#949).
+        let others = if keep.is_some() {
+            self.take_shell_menus_but(keep)
+        } else {
+            self.release_shell_menu();
+            Vec::new()
+        };
         let Some(menu) = self.context_menu.open.take() else {
             return;
         };
@@ -299,11 +306,11 @@ impl Explorer {
             C::DropCancel | C::MoreOptions | C::PinPending(_) => {}
             C::Shell(id) => {
                 if let Some(session) = menu.shell_session {
-                    self.invoke_shell_menu(session, id, menu.position, window);
+                    self.invoke_shell_menu(session, id, others, menu.position, window);
                 }
             }
             C::ShellPart { session, id } => {
-                self.invoke_shell_menu(session, id, menu.position, window);
+                self.invoke_shell_menu(session, id, others, menu.position, window);
             }
             C::TogglePin => {
                 let path = match targets.first() {
