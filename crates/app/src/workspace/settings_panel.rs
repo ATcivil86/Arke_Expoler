@@ -45,6 +45,7 @@ mod appearance;
 mod arrangement;
 mod backup;
 mod context_menu;
+mod exclude_box;
 mod files;
 mod general;
 mod registry;
@@ -176,6 +177,8 @@ pub(crate) struct SettingsPanel {
     /// The busiest folders as the Search page lists them, until another category is shown
     /// (`search_page::keep_in_place`).
     hot_shown: RefCell<Vec<(std::path::PathBuf, u32)>>,
+    /// The Search page's box that finds a folder to leave out.
+    exclude_box: exclude_box::ExcludeBox,
     /// Settings import path input; the last export/import result is in `backup`.
     import_input: Entity<TextInput>,
     /// Path input for adding an "Open with" app.
@@ -701,6 +704,7 @@ impl SettingsPanel {
         subscriptions.push(cx.observe_in(&store, window, |this, _, window, cx| {
             this.sync_accent_input(window, cx);
             this.sync_text_boxes(window, cx);
+            this.sync_exclude_box(window, cx);
             cx.notify();
         }));
         // What the pages show of the rest of the app: the update and the problem report (About),
@@ -760,6 +764,7 @@ impl SettingsPanel {
             category: 0,
             index_watch: None,
             hot_shown: RefCell::default(),
+            exclude_box: exclude_box::ExcludeBox::new(window, cx),
             import_input,
             app_input,
             menu_rows: super::menuprefs::RowKeys::default(),
