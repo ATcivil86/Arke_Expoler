@@ -214,16 +214,16 @@ tint.accent:
   fr: "Comme l'accentuation"
   ko: "강조 색에 맞춤"
 tint.paper:
-  en: Like the file list
-  zh-TW: 與檔案清單相同
-  zh-CN: 与文件列表相同
-  de: Wie die Dateiliste
-  es: Igual que la lista de archivos
-  pt-BR: Igual à lista de arquivos
-  ja: ファイル一覧と同じ
-  ru: "Как список файлов"
-  fr: "Comme la liste de fichiers"
-  ko: "파일 목록과 같게"
+  en: Sidebar like the files area
+  zh-TW: 側邊欄與檔案區同色
+  zh-CN: 侧边栏与文件区同色
+  de: Seitenleiste wie Dateibereich
+  es: Barra lateral como los archivos
+  pt-BR: Barra lateral como os arquivos
+  ja: サイドバーをファイル領域と同じ色に
+  ru: "Боковая панель как область файлов"
+  fr: "Barre latérale comme les fichiers"
+  ko: "사이드바를 파일 영역과 같은 색으로"
 settings.theme_gray:
   en: Dark gray
   zh-TW: 深灰

@@ -57,6 +57,7 @@ pub(super) fn theme(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement 
         Icon::Theme,
         t!("settings.theme"),
         None,
+        None,
         mode_tiles(p.s, focus, held(focus, p.window), THEME_TILE),
     )
 }
@@ -162,12 +163,14 @@ pub(super) fn tint_options(current: Tint) -> Vec<(Tint, Cow<'static, str>)> {
 }
 
 /// Accent: a round swatch per color and Windows' own, as one radio group, then "Custom", which
-/// opens the hue strip and the code under them.
+/// opens the hue strip and the code under them. The current color's name is beside the title: at
+/// the end of the swatches it read as the name of the last one, "Custom" (#957).
 pub(super) fn accent(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     row_over(
         Icon::Accent,
         t!("settings.accent"),
         Some(t!("settings.accent_desc")),
+        Some(accent_label(p.s.accent)),
         accent_body(p, cx),
     )
 }
@@ -292,8 +295,7 @@ pub(super) fn tint_label(tint: Tint) -> String {
 }
 
 /// The accent's swatches (Arke orange, each preset, Windows' own) as one radio group, "Custom"
-/// beside them and the current color's name; the hue strip and code under them while "Custom"
-/// is open.
+/// beside them; the hue strip and code under them while "Custom" is open.
 fn accent_body(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let (page, window) = (p.panel, p.window);
     let current = p.s.accent;
@@ -359,14 +361,7 @@ fn accent_body(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
                 .items_center()
                 .gap(theme::s_8())
                 .child(swatches)
-                .child(custom_swatch(open, custom_accent(current), cx))
-                .child(
-                    div()
-                        .pl(theme::s_4())
-                        .text_size(theme::fs_12())
-                        .text_color(theme::text_muted())
-                        .child(accent_label(current)),
-                ),
+                .child(custom_swatch(open, custom_accent(current), cx)),
         )
         .when(open, |d| {
             d.child(custom_editor(&page.accent_input, window, cx))
