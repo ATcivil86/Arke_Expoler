@@ -795,11 +795,35 @@ fn without_duplicates(
             }
             ShellMenuEntry::Submenu {
                 label, children, ..
-            } => !is_duplicate_submenu(label, children, ours, pinned),
+            } => {
+                !is_duplicate_submenu(label, children, ours, pinned)
+                    && !repeats_rows(label, children, &classic, pinned)
+            }
             _ => true,
         })
         .collect();
     crate::shell::tidy_separators(kept)
+}
+
+/// Whether a submenu only repeats rows that are beside it, as Bandizip adds its commands both ways
+/// (#941): then the rows are enough. Not when something in it is pinned, which is read from it.
+fn repeats_rows(
+    label: &str,
+    children: &[ShellMenuEntry],
+    rows: &[String],
+    pinned: &[String],
+) -> bool {
+    let mut items = 0;
+    let repeated = children.iter().all(|child| match child {
+        ShellMenuEntry::Item { label, .. } => {
+            items += 1;
+            rows.iter().any(|row| same_label(row, label))
+        }
+        ShellMenuEntry::Submenu { .. } => false,
+        ShellMenuEntry::Separator => true,
+    });
+    let inside = pin_key(&[label, ""]);
+    repeated && items > 0 && !pinned.iter().any(|key| key.starts_with(inside.as_str()))
 }
 
 /// The canonical verbs of Windows' rows Arke's menu (`ours`) has its own of, and of the ones only
@@ -1382,6 +1406,29 @@ mod duplicate_tests {
         ];
         let kept = without_duplicates(menu, &[], &[]);
         assert_eq!(labels(&kept), ["Scan", "Scan", "New Folder"]);
+    }
+
+    /// Bandizip's commands as rows and in its submenu too (#941): the rows are enough. A submenu
+    /// with more than the rows have, or with a pinned row in it, stays.
+    #[test]
+    fn a_submenu_that_only_repeats_rows_goes() {
+        let menu = |more: &[&str]| {
+            let names = ["Extract here", "Extract to…"];
+            let inside = names.iter().chain(more);
+            let mut menu: Vec<_> = names.iter().map(|name| shell_item(name, None)).collect();
+            menu.push(shell_submenu(
+                "Bandizip",
+                inside.map(|name| shell_item(name, None)).collect(),
+            ));
+            menu
+        };
+        let rows = ["Extract here", "Extract to…"];
+        assert_eq!(labels(&without_duplicates(menu(&[]), &[], &[])), rows);
+        let kept = without_duplicates(menu(&["Test archive"]), &[], &[]);
+        assert!(labels(&kept).contains(&"Bandizip"));
+        let pinned = ["Bandizip › Extract here".to_owned()];
+        let kept = without_duplicates(menu(&[]), &[], &pinned);
+        assert!(labels(&kept).contains(&"Bandizip"));
     }
 
     #[test]
