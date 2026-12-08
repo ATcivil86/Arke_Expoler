@@ -18,6 +18,7 @@ use gpui::{
     Window, actions,
 };
 
+use super::dnd::Writable;
 use super::{AppEvent, Explorer, spawn_thread};
 use crate::shell::WindowRef;
 use crate::shell::{
@@ -1615,6 +1616,28 @@ impl Explorer {
         is_move: bool,
         cx: &mut Context<Self>,
     ) {
+        self.run_transfer_with(sources, dest, is_move, Writable::default(), cx);
+    }
+
+    /// Copies files another program dropped; those in `writable` stay writable (#482).
+    pub(super) fn run_dropped_copy(
+        &mut self,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        writable: Writable,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_transfer_with(sources, dest, false, writable, cx);
+    }
+
+    fn run_transfer_with(
+        &mut self,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        is_move: bool,
+        writable: Writable,
+        cx: &mut Context<Self>,
+    ) {
         let touched = Some(dest.clone());
         let names: Vec<Arc<str>> = sources
             .iter()
@@ -1634,6 +1657,12 @@ impl Explorer {
         spawn_thread("transfer", move || {
             let verb = op.verb();
             let (result, undo, handed_off, landed, lossy) = env.run(&op, &progress);
+            if !writable.is_empty()
+                && matches!(result, Ok(OpOutcome::Done))
+                && let (Some(names), Some((dest, _))) = (&landed, &arrive)
+            {
+                writable.unlock_copies(dest, names);
+            }
             let arrive = match (landed, arrive) {
                 (Some(names), Some((dir, _))) => Some((dir, names)),
                 (_, arrive) => arrive,
