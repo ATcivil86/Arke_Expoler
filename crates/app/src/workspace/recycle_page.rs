@@ -57,18 +57,37 @@ impl Workspace {
         }
     }
 
-    /// "Empty Recycle Bin" or "Restore all" from the sidebar row's menu (#679): opens the page (or
-    /// goes to it), which asks as its own buttons do, once the whole bin is listed.
+    /// "Empty Recycle Bin" or "Restore all" from the sidebar row's menu (#679): asks as the page's
+    /// own buttons do, once the whole bin is listed. The page asks when it is the one shown;
+    /// otherwise the question comes over what is, which stays (#1057).
     pub(super) fn ask_recycle_whole(
         &mut self,
         job: crate::recycle_bin::Job,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_recycle(false, window, cx);
-        if let Some(page) = &self.pages.recycle {
+        if let Some(page) = self.pages.recycle.as_ref().filter(|p| self.shows(&p.owner)) {
             page.view.update(cx, |bin, cx| bin.ask_whole(job, cx));
+            return;
         }
+        // One at a time: the bin is being listed for it, or emptied.
+        if self.pages.recycle_ask.is_some() {
+            return;
+        }
+        let shell = Arc::clone(&self.services.shell);
+        let back = self
+            .page_focus(cx)
+            .unwrap_or_else(|| gpui::Focusable::focus_handle(self.active_view().read(cx), cx));
+        let view = cx.new(|cx| RecycleBin::ask_only(shell, job, back, window, cx));
+        let events = cx.subscribe_in(&view, window, Self::on_recycle_event);
+        self.pages.recycle_ask = Some((view, events));
+        cx.notify();
+    }
+
+    /// The question asked without the Recycle Bin page, if one is open.
+    pub(super) fn render_recycle_ask(&self) -> Option<AnyElement> {
+        let (view, _) = self.pages.recycle_ask.as_ref()?;
+        Some(view.clone().into_any_element())
     }
 
     /// Shows the Recycle Bin page over the active tab (`new_tab`: the tab was opened for it).
@@ -115,6 +134,18 @@ impl Workspace {
         match event {
             RecycleEvent::Close => self.close_recycle(window, cx),
             RecycleEvent::Changed => self.refresh_disk_space(cx),
+            RecycleEvent::Asked(said) => {
+                self.pages.recycle_ask = None;
+                self.active_view().update(cx, |explorer, cx| {
+                    match said {
+                        Ok(Some(text)) => explorer.notice.text = Some(text.to_string()),
+                        Ok(None) => {}
+                        Err(why) => explorer.error = Some(why.to_string()),
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            }
             RecycleEvent::OpenFolder(path) => {
                 self.close_recycle(window, cx);
                 let path = path.clone();
