@@ -50,7 +50,7 @@ pub(crate) use arke_platform::windows::{
     fast_recycle, fileops, folder_visit, hotkey, http, icons, jumplist, long_path, menu,
     menu_parts, net, open_together, open_with, openinfolder, optical, packaged, pdf, picker,
     process, program_drop, quick_access, recycle, redirection_guard, registry, shell_drop,
-    shell_new, shell_notify, takeover, text, tray, viewsite, virtual_drop,
+    shell_new, shell_notify, takeover, text, to_explorer, tray, viewsite, virtual_drop,
 };
 #[cfg(test)]
 pub(crate) use arke_platform::windows::{long_tempdir, set_file_times};
@@ -2280,14 +2280,18 @@ pub(crate) fn restore_window(window: WindowRef) {
     let _ = unsafe { ShowWindowAsync(HWND(hwnd as *mut _), SW_RESTORE) };
 }
 
-/// Starts `explorer.exe` with `target` (a path or `shell:::{CLSID}`) for something Arke can't show.
-/// Launching explorer.exe directly doesn't go through the folder verb for a file-system folder;
-/// should a target still come straight back to Arke (#913), the callers stop handing it over
-/// after a few rounds (`open_request::hand_back`). Runs before any other initialization (the
-/// folder handler path of `arke.exe`).
+/// Opens `target` (a path or `shell:::{CLSID}`), something Arke can't show, in File Explorer. A
+/// place of the shell's is opened past Arke's folder verb ([`to_explorer`]); a path, or a place
+/// the shell can't read by its name, is given to `explorer.exe`. Should a target still come
+/// straight back to Arke (#913), the callers stop handing it over after a few rounds
+/// (`open_request::hand_back`). Runs before any other initialization (the folder handler path of
+/// `arke.exe`).
 pub(crate) fn open_in_explorer(target: &str) -> bool {
     use windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    if target.starts_with("shell:::") && to_explorer::open_named(target) {
+        return true;
+    }
     let file = wide("explorer.exe");
     let params = wide(format!("\"{target}\""));
     // Ignored: ShellExecuteEx is tried either way, and its result is what is returned.
