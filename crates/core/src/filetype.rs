@@ -304,19 +304,35 @@ pub fn can_pdf_thumbnail(entry: &Entry) -> bool {
         && entry.extension() == "pdf"
 }
 
-/// Largest image file Windows is asked to make a thumbnail of when it is over
-/// [`MAX_THUMBNAIL_SOURCE`] (#824); beyond this the file keeps its icon.
-pub const MAX_OVERSIZED_IMAGE_SOURCE: u64 = 1024 * 1024 * 1024;
+/// Largest image or PDF Windows is asked to make a thumbnail of when it is over
+/// [`MAX_THUMBNAIL_SOURCE`] (#824) or [`MAX_PDF_THUMBNAIL_SOURCE`] (#751); beyond this the file
+/// keeps its icon.
+pub const MAX_OVERSIZED_SOURCE: u64 = 1024 * 1024 * 1024;
 
-/// An image file too big for Arke's own decoder ([`MAX_THUMBNAIL_SOURCE`]) gets Windows' thumbnail,
-/// as File Explorer shows it, made in the thumbnail host like a video's. Not cloud placeholders:
-/// making one reads the file.
-pub fn can_oversized_image_thumbnail(entry: &Entry) -> bool {
+/// An image or PDF too big for Arke to make a thumbnail of itself gets Windows' thumbnail, as File
+/// Explorer shows it, made in the thumbnail host like a video's. Not cloud placeholders: making
+/// one reads the file.
+pub fn can_oversized_thumbnail(entry: &Entry) -> bool {
+    let over = if entry.extension() == "pdf" {
+        entry.size > MAX_PDF_THUMBNAIL_SOURCE
+    } else {
+        entry.size > MAX_THUMBNAIL_SOURCE && is_decodable_image_extension(entry.extension())
+    };
     entry.kind == EntryKind::File
         && !entry.is_cloud_placeholder()
-        && entry.size > MAX_THUMBNAIL_SOURCE
-        && entry.size <= MAX_OVERSIZED_IMAGE_SOURCE
-        && is_decodable_image_extension(entry.extension())
+        && over
+        && entry.size <= MAX_OVERSIZED_SOURCE
+}
+
+/// A photo or video on a phone may have a small picture the phone made of it (#1009), which is
+/// asked for instead of reading the file.
+pub fn can_device_thumbnail(entry: &Entry) -> bool {
+    entry.kind == EntryKind::File
+        && entry.size > 0
+        && matches!(
+            kind_for_extension(entry.extension()),
+            FileKind::Image | FileKind::Video
+        )
 }
 
 fn is_decodable_image_extension(ext: &str) -> bool {
@@ -587,23 +603,17 @@ mod tests {
         assert!(!wants_system_icon(&dir));
     }
 
-    /// Images over Arke's own size limit go to Windows instead, up to a ceiling.
+    /// Images and PDFs over Arke's own size limits go to Windows instead, up to a ceiling.
     #[test]
-    fn oversized_images_ask_windows() {
-        assert!(can_oversized_image_thumbnail(&file(
-            "big.png",
-            MAX_THUMBNAIL_SOURCE + 1
-        )));
-        assert!(!can_oversized_image_thumbnail(&file("small.png", 10)));
-        assert!(!can_oversized_image_thumbnail(&file(
-            "huge.png",
-            MAX_OVERSIZED_IMAGE_SOURCE + 1
-        )));
-        assert!(!can_oversized_image_thumbnail(&file(
-            "big.svg",
-            MAX_THUMBNAIL_SOURCE + 1
-        )));
-        assert!(!can_oversized_image_thumbnail(&Entry::new(
+    fn oversized_images_and_pdfs_ask_windows() {
+        let asks = |name: &str, size: u64| can_oversized_thumbnail(&file(name, size));
+        assert!(asks("big.png", MAX_THUMBNAIL_SOURCE + 1));
+        assert!(!asks("small.png", 10));
+        assert!(!asks("huge.png", MAX_OVERSIZED_SOURCE + 1));
+        assert!(!asks("big.svg", MAX_THUMBNAIL_SOURCE + 1));
+        assert!(asks("scan.pdf", MAX_PDF_THUMBNAIL_SOURCE + 1));
+        assert!(!asks("scan.pdf", MAX_THUMBNAIL_SOURCE + 1));
+        assert!(!can_oversized_thumbnail(&Entry::new(
             "big.png",
             EntryKind::File,
             MAX_THUMBNAIL_SOURCE + 1,

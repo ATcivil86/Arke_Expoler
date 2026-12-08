@@ -452,7 +452,7 @@ impl Explorer {
             let key = if allowed {
                 MediaKey::sized(&dir, entry, px)
             } else {
-                MediaKey::type_icon(entry)
+                MediaKey::unread(&dir, entry, thumbnails)
             };
             key.map(|k| k.with_icon_px(icon_px))
         };

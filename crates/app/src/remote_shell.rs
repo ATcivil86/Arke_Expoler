@@ -1418,6 +1418,9 @@ impl Shell for RemoteShell {
         }
         self.inner.video_thumbnail(path, max_side)
     }
+    fn device_thumbnail(&self, path: &Path) -> Result<Option<Vec<u8>>, ShellError> {
+        remote(path).map_or(Ok(None), |url| Ok(self.remotes.thumbnail(&url)?))
+    }
     fn media_details(
         &self,
         path: &Path,

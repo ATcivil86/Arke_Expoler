@@ -320,6 +320,8 @@ struct FakeShell {
     type_icon_sizes: Mutex<Vec<u32>>,
     /// Videos asked for a thumbnail; ones named `broken*` have none.
     video_thumbs: Mutex<Vec<PathBuf>>,
+    /// Files on a phone whose picture was asked for.
+    device_thumbs: Mutex<Vec<PathBuf>>,
     /// Files asked for their details; ones named `silent*` have none.
     detail_reads: Mutex<Vec<PathBuf>>,
     /// Videos played in Quick Look (`Shell::open_video`), by the fake host below.
@@ -1901,6 +1903,18 @@ impl Shell for FakeShell {
             height: 48,
             rgba: vec![255; 48 * 48 * 4],
         })
+    }
+
+    fn device_thumbnail(&self, path: &Path) -> Result<Option<Vec<u8>>, ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "device_thumbnail called on the UI thread"
+        );
+        self.device_thumbs.lock().push(path.to_path_buf());
+        let none = path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("none"));
+        Ok((!none).then(|| png_bytes(160, 120)))
     }
 
     fn video_thumbnail(

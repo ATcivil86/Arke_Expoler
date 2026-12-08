@@ -1099,6 +1099,14 @@ pub(crate) trait Shell: Send + Sync + 'static {
         Ok(None)
     }
 
+    /// The small picture a phone has of one of its photos or videos (#1009), undecoded. Background
+    /// thread; the phone does one thing at a time, so it may take a while. `Ok(None)`: it has
+    /// none, or `path` isn't on a phone.
+    fn device_thumbnail(&self, path: &Path) -> Result<Option<Vec<u8>>, ShellError> {
+        let _ = path;
+        Ok(None)
+    }
+
     /// A video's or audio file's details (frame size, length, bitrate), from the system's
     /// property handlers in a separate process, like [`Shell::video_thumbnail`]. Background
     /// thread. `Ok(None)`: nothing known. `Err`: the process can't start.

@@ -63,20 +63,6 @@ pub enum DecodeError {
     },
 }
 
-impl DecodeError {
-    /// Whether the image is valid as far as known but too big to decode here (so another
-    /// decoder, such as Windows', may still make its thumbnail), as opposed to damaged or unknown.
-    pub fn is_too_large(&self) -> bool {
-        match self {
-            Self::TooLarge { .. } => true,
-            Self::Format { source } | Self::Pixels { source } => {
-                matches!(source, image::ImageError::Limits(_))
-            }
-            Self::Sniff { .. } => false,
-        }
-    }
-}
-
 /// Decoded, downscaled image ready for display.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thumbnail {
@@ -601,14 +587,10 @@ mod tests {
         out
     }
 
-    /// A valid image too big to decode is told apart from a damaged one, so the caller can ask
-    /// Windows for its thumbnail instead.
+    /// An image too big to decode is refused before its pixels take any memory.
     #[test]
-    fn an_image_claiming_huge_dimensions_is_too_large_not_damaged() {
-        let err = decode_thumbnail(&png_claiming(40_000, 40_000), 256).unwrap_err();
-        assert!(err.is_too_large(), "{err:?}");
-        let err = decode_thumbnail(b"not an image at all", 256).unwrap_err();
-        assert!(!err.is_too_large(), "{err:?}");
+    fn an_image_claiming_huge_dimensions_is_refused() {
+        assert!(decode_thumbnail(&png_claiming(40_000, 40_000), 256).is_err());
     }
 
     pub(crate) fn png_bytes(w: u32, h: u32) -> Vec<u8> {

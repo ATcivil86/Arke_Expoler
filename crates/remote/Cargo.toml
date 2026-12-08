@@ -44,6 +44,14 @@ features = [
     "Win32_System_Variant",
 ]
 
+[target.'cfg(windows)'.dependencies]
+windows-core.workspace = true
+
+# `#[implement]` (wpd/bulk.rs) expands to `::windows_core`, which cargo shear can't see in the
+# source.
+[package.metadata.cargo-shear]
+ignored = ["windows-core"]
+
 [features]
 # A local SFTP server for the app's end-to-end tests (`testing`)
 test-support = []
