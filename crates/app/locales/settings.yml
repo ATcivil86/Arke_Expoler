@@ -1457,16 +1457,16 @@ settings.one_tab_per_folder:
   fr: "Un onglet par dossier"
   ko: "폴더당 탭 1개"
 settings.new_tab:
-  en: "When you press Ctrl+T"
-  zh-TW: "按 Ctrl+T 時"
-  zh-CN: "按 Ctrl+T 时"
-  de: "Bei Strg+T"
-  es: "Al pulsar Ctrl+T"
-  pt-BR: "Ao pressionar Ctrl+T"
-  ja: "Ctrl+T を押したとき"
-  ru: "При нажатии Ctrl+T"
-  fr: "Quand vous appuyez sur Ctrl+T"
-  ko: "Ctrl+T를 누를 때"
+  en: "When you press Ctrl+T or +"
+  zh-TW: "按 Ctrl+T 或「+」時"
+  zh-CN: "按 Ctrl+T 或“+”时"
+  de: "Bei Strg+T oder „+“"
+  es: "Al pulsar Ctrl+T o «+»"
+  pt-BR: "Ao pressionar Ctrl+T ou “+”"
+  ja: "Ctrl+T または「+」を押したとき"
+  ru: "При нажатии Ctrl+T или «+»"
+  fr: "Quand vous appuyez sur Ctrl+T ou « + »"
+  ko: "Ctrl+T 또는 +를 누를 때"
 settings.new_tab_box:
   en: Go to folder
   zh-TW: 前往資料夾

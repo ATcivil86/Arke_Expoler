@@ -622,6 +622,44 @@ fn screen_readers_hear_the_switch(cx: &mut TestAppContext) {
     assert!(told(cx).contains(&address), "{:?}", told(cx));
 }
 
+/// #1080: "+" does what Ctrl+T is set to, wherever the tabs are.
+#[gpui::test]
+fn the_plus_follows_the_new_tab_setting(cx: &mut TestAppContext) {
+    let (ws, _view, cx) = open(cx, 1500.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|s| s.new_tab = crate::settings::NewTabAction::Home, cx);
+        });
+    });
+    settle(cx);
+    let nav = NavPlace::SidebarTop;
+    for (n, (layout, strip, plus)) in [
+        (TabLayout::Vertical, TabStripPlace::OwnRow, "new-tab"),
+        (
+            TabLayout::Horizontal,
+            TabStripPlace::OwnRow,
+            "strip-new-tab",
+        ),
+        (
+            TabLayout::Horizontal,
+            TabStripPlace::TitleBar,
+            "strip-new-tab",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        place(cx, layout, strip, nav);
+        let at = bounds(cx, plus).center();
+        click(cx, at);
+        ws.update(cx, |ws, _| {
+            assert!(ws.palette.open.is_none(), "{layout:?} {strip:?}: no box");
+            assert_eq!(ws.tab_views().count(), n + 2, "{layout:?} {strip:?}");
+        });
+        assert_eq!(shown_page(cx), Some(t!("home.title").into_owned()));
+    }
+}
+
 /// #873: a pinned tab is drawn narrow, so hovering it shows a tooltip, and a screen reader reads
 /// its full title and that it is pinned. Checked on the strip in its own row and in the title bar.
 #[gpui::test]
