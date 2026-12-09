@@ -33,7 +33,7 @@ Renderizado pela GPU, escrito em Rust, um único exe pequeno.</p>
 </div>
 
 > [!IMPORTANT]
-> O Arke só é publicado aqui, no [GitHub Releases](https://github.com/Koimsurai/Arke/releases), e no [bucket do Scoop](https://github.com/Koimsurai/scoop-bucket). Outros sites de download, incluindo `arke-explorer.com`, não são meus, e os arquivos deles não correspondem às versões oficiais. Cada versão traz somas SHA-256 para conferir, e o Arke nunca pede permissão de administrador na primeira vez que é aberto.
+> O Arke só é publicado aqui, no [GitHub Releases](https://github.com/Koimsurai/Arke/releases), e no [bucket do Scoop](https://github.com/Koimsurai/scoop-bucket), com um espelho no [SourceForge](https://sourceforge.net/projects/arke/). Outros sites de download não são meus, e os arquivos deles não correspondem às versões oficiais; `arke-explorer.com` e `github.com/arke-file-explorer` [distribuem malware](https://github.com/Koimsurai/Arke/issues/1034). Cada versão traz somas SHA-256 para conferir, e o Arke nunca pede permissão de administrador na primeira vez que é aberto.
 
 <table align="center">
   <tr>

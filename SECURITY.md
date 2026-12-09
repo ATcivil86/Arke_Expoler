@@ -12,9 +12,11 @@ Only the latest release is supported.
 ## Official downloads
 
 Arke is published only on [GitHub Releases](https://github.com/Koimsurai/Arke/releases) and
-through the [Scoop bucket](https://github.com/Koimsurai/scoop-bucket). Other sites that offer
-Arke, such as `arke-explorer.com`, aren't run by the author, and their packages don't match the
-official releases. Check a download against the SHA-256 on its release page, and don't run a
+through the [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), with a mirror on
+[SourceForge](https://sourceforge.net/projects/arke/). Other sites and repositories that offer
+Arke aren't run by the author, and their packages don't match the official releases. The ones at
+`arke-explorer.com` and `github.com/arke-file-explorer`
+[contain malware](https://github.com/Koimsurai/Arke/issues/1034). Check a download against the SHA-256 on its release page, and don't run a
 copy that asks for administrator rights the first time it starts: official Arke never does.
 If you find a site like this, please report it on the
 [Security tab](https://github.com/Koimsurai/Arke/security).
