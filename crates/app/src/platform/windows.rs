@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use arke_core::wide;
 use windows::Win32::Foundation::{FILETIME, HINSTANCE, SYSTEMTIME};
 use windows::Win32::Storage::FileSystem::{
-    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW,
 };
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -39,10 +39,10 @@ use windows::core::{GUID, Interface, PCWSTR};
 // the app reaches it through here.
 pub(crate) use arke_platform::windows::{
     animations_enabled, background_work_ok, connection_metered, dos_device, double_click_time,
-    file_in_use, fixed_drive_roots, is_network_path, lower_io_priority, mouse_hover_time,
-    network_drive_roots, os_str_to_wide, os_string_from_wide, raw_command_line, read_reg_dword,
-    read_reg_string, reg_subkeys, run_elevated, set_dark_frame, shutting_down, supports_mica,
-    system_accent, system_display_locale, text_locale, ui_locale, user_locale_name,
+    file_in_use, fixed_drive_roots, is_network_path, listed_drives, lower_io_priority,
+    mouse_hover_time, network_drive_roots, os_str_to_wide, os_string_from_wide, raw_command_line,
+    read_reg_dword, read_reg_string, reg_subkeys, run_elevated, set_dark_frame, shutting_down,
+    supports_mica, system_accent, system_display_locale, text_locale, ui_locale, user_locale_name,
     webdav_transport, windows_front_to_back, windows_version,
 };
 pub(crate) use arke_platform::windows::{
@@ -729,8 +729,7 @@ impl Shell for WinShell {
             kind: PlaceKind::Cloud,
         }));
 
-        // SAFETY: no arguments; reads the current drive letter bitmask.
-        let mask = unsafe { GetLogicalDrives() };
+        let mask = listed_drives();
         // Removable drives left out for having no disk, logged when that set changes.
         let mut hidden = 0u32;
         for i in 0..26u8 {
@@ -1731,16 +1730,28 @@ impl Shell for WinShell {
             .arg("-d")
             .arg(&escaped)
             .spawn();
-        if wt.is_ok() {
+        let Err(err) = wt else {
+            return Ok(());
+        };
+        // The alias can be off in Settings with the app still there (#1094).
+        let args = terminal_folder(dir);
+        if TERMINAL_APPS
+            .iter()
+            .any(|app| packaged::activate(app, &args).is_ok())
+        {
+            log::info!("wt.exe didn't start ({err}); opened Windows Terminal by its app ID");
             return Ok(());
         }
-        std::process::Command::new("powershell.exe")
-            .arg("-NoExit")
-            .current_dir(dir)
-            .creation_flags(CREATE_NEW_CONSOLE)
-            .spawn()
-            .map(|_| ())
-            .map_err(ShellError::from)
+        let console = |program: &str| {
+            std::process::Command::new(program)
+                .arg("-NoExit")
+                .current_dir(dir)
+                .creation_flags(CREATE_NEW_CONSOLE)
+                .spawn()
+        };
+        log::info!("no Windows Terminal ({err}): opening PowerShell");
+        console("pwsh.exe").or_else(|_| console("powershell.exe"))?;
+        Ok(())
     }
 
     fn run_in(&self, command_line: &str, dir: &Path) -> Result<(), ShellError> {
@@ -2811,14 +2822,26 @@ fn through_terminal(program: &str, args: &str, dir: &Path) -> Option<String> {
     if !matches!(name, "powershell" | "pwsh" | "cmd") {
         return None;
     }
-    let escape = |s: &str| s.replace(';', "\\;");
-    let dir = escape(&dir.to_string_lossy());
-    let mut out = format!("-d \"{dir}\" {name}");
+    let mut out = format!("{} {name}", terminal_folder(dir));
     if !args.is_empty() {
         out.push(' ');
-        out.push_str(&escape(args));
+        out.push_str(&args.replace(';', "\\;"));
     }
     Some(out)
+}
+
+/// Windows Terminal and its Preview, by app ID.
+const TERMINAL_APPS: [&str; 2] = [
+    "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+    "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe!App",
+];
+
+/// Windows Terminal's argument to start in `dir` (`-d "dir"`). A trailing backslash (`C:\`) is
+/// doubled: alone it would escape the closing quote.
+fn terminal_folder(dir: &Path) -> String {
+    let dir = dir.to_string_lossy().replace(';', "\\;");
+    let end = if dir.ends_with('\\') { "\\" } else { "" };
+    format!("-d \"{dir}{end}\"")
 }
 
 /// Splits a command line into program and arguments. The program may be quoted to contain
@@ -2855,6 +2878,11 @@ mod command_tests {
         assert_eq!(
             through_terminal("pwsh", "-NoExit", dir).as_deref(),
             Some(r#"-d "C:\work\;dir" pwsh -NoExit"#)
+        );
+        assert_eq!(
+            through_terminal("cmd", "", std::path::Path::new(r"C:\")).as_deref(),
+            Some(r#"-d "C:\\" cmd"#),
+            "a drive's root keeps its closing quote"
         );
         assert_eq!(through_terminal("code", ".", dir), None);
         assert_eq!(through_terminal("bash", "", dir), None);

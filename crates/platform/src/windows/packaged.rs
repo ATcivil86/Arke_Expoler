@@ -18,6 +18,29 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
 
+/// Starts the packaged app with the ID `app` (`family!App`) with `args`, as its Start menu tile
+/// does. Fails when it isn't installed. Background thread; initializes COM.
+pub fn activate(app: &str, args: &str) -> Result<(), crate::error::PlatformError> {
+    use windows::Win32::System::Com::{
+        CLSCTX_LOCAL_SERVER, CoAllowSetForegroundWindow, CoCreateInstance,
+    };
+    use windows::Win32::UI::Shell::{
+        AO_NONE, ApplicationActivationManager, IApplicationActivationManager,
+    };
+    use windows::core::PCWSTR;
+    let _com = crate::windows::fileops::Com::init()?;
+    let (app, args) = (arke_core::wide(app), arke_core::wide(args));
+    // SAFETY: COM is initialized on this thread; a built-in Windows component.
+    let manager: IApplicationActivationManager =
+        unsafe { CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER) }?;
+    // Ignored: without it the app's window may open behind Arke's.
+    // SAFETY: manager is a valid interface; nothing is reserved.
+    let _ = unsafe { CoAllowSetForegroundWindow(&manager, None) };
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    unsafe { manager.ActivateApplication(PCWSTR(app.as_ptr()), PCWSTR(args.as_ptr()), AO_NONE) }?;
+    Ok(())
+}
+
 /// Item types (`Directory`, `Directory\Background`, `Drive`, `*`, `.txt`...) the command with
 /// class id `clsid` (`{...}`) is registered for; empty when the manifest can't be read.
 pub fn item_types(clsid: &str) -> Vec<String> {

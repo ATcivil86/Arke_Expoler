@@ -600,10 +600,20 @@ pub fn dos_device(letter: char) -> Option<String> {
     (!first.is_empty()).then(|| String::from_utf16_lossy(first))
 }
 
+/// The drives to list, a bit per letter (A: first): every drive but those the policy "Hide these
+/// specified drives in My Computer" (`NoDrives`) hides, as in File Explorer (#1088). Their folders
+/// still open when asked for.
+pub fn listed_drives() -> u32 {
+    use windows::Win32::UI::Shell::{REST_NODRIVES, SHRestricted};
+    // SAFETY: no arguments; reads the current drive letter bitmask.
+    let drives = unsafe { GetLogicalDrives() };
+    // SAFETY: plain query; the shell reads the policy, the machine's before the user's.
+    drives & !unsafe { SHRestricted(REST_NODRIVES) }
+}
+
 /// Fixed drive roots (`C:\`). Only asks for the drive type, no disk access; fine on the UI thread.
 pub fn fixed_drive_roots() -> Vec<PathBuf> {
-    // SAFETY: no arguments; reads the current drive letter bitmask.
-    let mask = unsafe { GetLogicalDrives() };
+    let mask = listed_drives();
     (0..26u8)
         .filter(|i| mask & (1 << i) != 0)
         .map(|i| format!("{}:\\", char::from(b'A' + i)))
@@ -618,8 +628,7 @@ pub fn fixed_drive_roots() -> Vec<PathBuf> {
 
 /// Network drive roots (`X:\`). Only asks for the drive type, no network; fine on the UI thread.
 pub fn network_drive_roots() -> Vec<PathBuf> {
-    // SAFETY: no arguments; reads the current drive letter bitmask.
-    let mask = unsafe { GetLogicalDrives() };
+    let mask = listed_drives();
     (0..26u8)
         .filter(|i| mask & (1 << i) != 0)
         .map(|i| format!("{}:\\", char::from(b'A' + i)))
