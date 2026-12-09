@@ -1387,7 +1387,7 @@ ops.new_folder_name:
 ops.new_text_file_name:
   en: New Text Document
   zh-TW: 新增文字文件
-  zh-CN: 新建 文本文档
+  zh-CN: 新建文本文档
   de: Neues Textdokument
   es: Nuevo documento de texto
   pt-BR: Novo Documento de Texto
