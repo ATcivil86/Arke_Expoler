@@ -279,3 +279,15 @@ jobs:
         run: |
           git log --format=%s "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" |
             while IFS= read -r subject; do sh tools/check-commit-msg.sh -s "$subject" || exit 1; done
+      # The description is read now, not from the event, so a re-run sees it edited.
+      - name: check attribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git log --format='author: %an <%ae>%n%B' "$BASE..$HEAD" > commits.txt
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > description.txt
+          sh tools/check-attribution.sh "A commit" < commits.txt
+          sh tools/check-attribution.sh "The description" < description.txt
