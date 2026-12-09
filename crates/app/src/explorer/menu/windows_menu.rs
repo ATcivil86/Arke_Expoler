@@ -658,9 +658,11 @@ fn remember_rows(kind: &'static str, count: usize, cx: &mut Context<Explorer>) {
     });
 }
 
-/// Windows menu items that only File Explorer itself may run: from any other program Windows
-/// answers "access denied" (#344). Files hides them too.
-const EXPLORER_ONLY_VERBS: &[&str] = &["pintostartscreen", "unpinfromstartscreen"];
+/// Windows menu items that are of no use outside File Explorer. Pinning to Start only works from
+/// there: to any other program Windows answers "access denied" (#344), and Files hides it too. A
+/// file's "Add to Favorites" adds it to File Explorer's Home, so in Arke, which has favorites of
+/// its own, it looked as if nothing happened (#666).
+const EXPLORER_ONLY_VERBS: &[&str] = &["pintostartscreen", "unpinfromstartscreen", "pintohomefile"];
 
 /// Windows' submenus Arke's menu may have its own of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1406,6 +1408,19 @@ mod duplicate_tests {
         ];
         let kept = without_duplicates(menu, &[], &[]);
         assert_eq!(labels(&kept), ["Scan", "Scan", "New Folder"]);
+    }
+
+    /// File Explorer's own favorites and Start menu aren't offered (#344, #666); a folder's "Pin
+    /// to Quick access" is.
+    #[test]
+    fn what_only_explorer_shows_goes() {
+        let menu = vec![
+            shell_item("Pin to Start", Some("pintostartscreen")),
+            shell_item("Add to Favorites", Some("pintohomefile")),
+            shell_item("Pin to Quick access", Some("pintohome")),
+        ];
+        let kept = without_duplicates(menu, &[], &[]);
+        assert_eq!(labels(&kept), ["Pin to Quick access"]);
     }
 
     /// Bandizip's commands as rows and in its submenu too (#941): the rows are enough. A submenu
