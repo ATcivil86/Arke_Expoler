@@ -839,6 +839,13 @@ impl Job {
 /// Localized message for an I/O error (common kinds get friendlier text).
 pub(crate) fn describe_io_error(err: &std::io::Error) -> String {
     use std::io::ErrorKind;
+    // An HRESULT (0x80070005) has no kind and no text of its own, only its number (#1069).
+    if let Some(code) = err.raw_os_error()
+        && crate::net::win32_code(code) != code
+    {
+        let plain = std::io::Error::from_raw_os_error(crate::net::win32_code(code));
+        return describe_io_error(&plain);
+    }
     match err.kind() {
         ErrorKind::NotFound => t!("io.not_found").into_owned(),
         ErrorKind::PermissionDenied => t!("io.denied").into_owned(),
