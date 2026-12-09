@@ -12,7 +12,7 @@
 //! - Paths are used in their `\\?\` form, so long paths and names Windows normally mangles (a
 //!   trailing period or space, `con`, `nul`) are deleted too instead of "not found".
 //! - Folders are listed once (large fetches) and their attributes used as listed, with no stat per
-//!   item; the files and links of one folder are deleted on 4 to 8 threads, folders bottom-up.
+//!   item; a folder is emptied on 4 to 8 threads, bottom-up ([`walk`]).
 //! - Cancel is checked before each item; progress goes to `OpProgress`.
 //!
 //! Call from a background thread.
@@ -21,7 +21,7 @@ use std::fs;
 use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 
 use arke_core::fs::Fs as _;
 use arke_core::{EntryKind, RealFs};
@@ -29,6 +29,8 @@ use arke_core::{EntryKind, RealFs};
 use crate::types::{ItemFailure, OpOutcome, OpProgress};
 
 use crate::error::PlatformError;
+
+mod walk;
 
 const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
@@ -310,19 +312,6 @@ fn info_record(data: &Path) -> Option<PathBuf> {
     Some(data.with_file_name(format!("$I{rest}")))
 }
 
-/// One step of [`remove_tree`]'s walk.
-enum Step {
-    /// List this folder, delete its files and links in parallel, then visit its subfolders.
-    List { path: PathBuf, readonly: bool },
-    /// Every child of this folder has been dealt with: delete the folder itself. `failed_before`
-    /// is how many failures there were when it was listed, so a child's failure is told apart.
-    Leave {
-        path: PathBuf,
-        readonly: bool,
-        failed_before: usize,
-    },
-}
-
 /// What a listed child is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -393,11 +382,11 @@ fn list_dir_std(dir: &Path) -> io::Result<Vec<Child>> {
     Ok(children)
 }
 
-/// Fewer files than this in a folder are deleted on the calling thread: starting threads costs
-/// more than it saves.
+/// Fewer items than this are deleted on the calling thread: starting threads costs more than it
+/// saves.
 const PARALLEL_MIN: usize = 64;
 
-/// How many threads delete the files of one folder: the machine's, within 4 to 8. Deleting is
+/// How many threads empty a folder: the machine's, within 4 to 8. Deleting is
 /// mostly waiting on the file system (and antivirus), so more than the cores still helps.
 fn workers() -> usize {
     static WORKERS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -430,62 +419,6 @@ fn remove_child(child: &Child, patience: &Patience) -> io::Result<()> {
     })
 }
 
-/// Deletes the files and links of one folder, in parallel when there are many. Cancel is checked
-/// before each item, so at most one item per thread is still being removed after it. Failures go
-/// to `failed` in listing order. Returns true if cancelled.
-fn remove_batch(
-    children: &[Child],
-    progress: &OpProgress,
-    patience: &Patience,
-    failed: &mut Vec<(PathBuf, io::Error)>,
-) -> bool {
-    if children.len() < PARALLEL_MIN {
-        for child in children {
-            if progress.cancel.load(Ordering::Relaxed) {
-                return true;
-            }
-            if let Some(e) = account(remove_child(child, patience), progress) {
-                failed.push((child.path.clone(), e));
-            }
-        }
-        return false;
-    }
-    let next = AtomicUsize::new(0);
-    let stopped = AtomicBool::new(false);
-    let work = || {
-        let mut errors: Vec<(usize, PathBuf, io::Error)> = Vec::new();
-        loop {
-            if progress.cancel.load(Ordering::Relaxed) {
-                stopped.store(true, Ordering::Relaxed);
-                break;
-            }
-            let ix = next.fetch_add(1, Ordering::Relaxed);
-            let Some(child) = children.get(ix) else { break };
-            if let Some(e) = account(remove_child(child, patience), progress) {
-                errors.push((ix, child.path.clone(), e));
-            }
-        }
-        errors
-    };
-    let mut errors = std::thread::scope(|scope| {
-        let mut helpers = Vec::new();
-        for _ in 1..workers().min(children.len()) {
-            helpers.push(scope.spawn(work));
-        }
-        let mut errors = work();
-        for helper in helpers {
-            match helper.join() {
-                Ok(more) => errors.extend(more),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-        errors
-    });
-    errors.sort_by_key(|(ix, ..)| *ix);
-    failed.extend(errors.into_iter().map(|(_, path, e)| (path, e)));
-    stopped.load(Ordering::Relaxed)
-}
-
 /// How [`remove_tree`] ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Walked {
@@ -498,12 +431,7 @@ enum Walked {
     },
 }
 
-/// Deletes `path` and everything below it.
-///
-/// The walk keeps its own stack rather than recursing, so a folder nested thousands of levels deep
-/// (which `\\?\` paths allow) can't overflow the thread's stack, and only one folder is open at a
-/// time. Folders are removed after their contents (post-order); the files and links inside one
-/// folder are removed in parallel ([`remove_batch`]).
+/// Deletes `path` and everything below it, a folder on several threads ([`walk`]).
 fn remove_tree(
     path: &Path,
     progress: &OpProgress,
@@ -549,61 +477,9 @@ fn remove_tree(
         }
         return FILE;
     }
-    let mut steps = vec![Step::List {
-        path: path.to_path_buf(),
-        readonly,
-    }];
-    while let Some(step) = steps.pop() {
-        match step {
-            Step::List { path, readonly } => {
-                if progress.cancel.load(Ordering::Relaxed) {
-                    return Walked::Cancelled;
-                }
-                // Listed in full and closed before going deeper.
-                let children = match list_dir(&path) {
-                    Ok(children) => children,
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                    Err(e) => {
-                        failed.push((path, e));
-                        continue;
-                    }
-                };
-                steps.push(Step::Leave {
-                    path,
-                    readonly,
-                    failed_before: failed.len(),
-                });
-                let (dirs, leaves): (Vec<Child>, Vec<Child>) =
-                    children.into_iter().partition(|c| c.kind == Kind::Dir);
-                if remove_batch(&leaves, progress, patience, failed) {
-                    return Walked::Cancelled;
-                }
-                steps.extend(dirs.into_iter().rev().map(|c| Step::List {
-                    path: c.path,
-                    readonly: c.readonly,
-                }));
-            }
-            Step::Leave {
-                path,
-                readonly,
-                failed_before,
-            } => {
-                // A folder that failed for a child already recorded isn't tried again: that would
-                // only spend the waiting budget.
-                let result = if failed.len() > failed_before {
-                    remove_writable(&path, readonly, |p| fs::remove_dir(p))
-                } else {
-                    patience.run(|| remove_writable(&path, readonly, |p| fs::remove_dir(p)))
-                };
-                // The folder failed because of a child already recorded: don't report it twice.
-                if result.is_err() && failed.len() > failed_before {
-                    continue;
-                }
-                if let Some(e) = account(result, progress) {
-                    failed.push((path, e));
-                }
-            }
-        }
+    let across = crate::windows::fast_copy::solid_state_at(path);
+    if walk::remove_folder(path, readonly, across, progress, patience, failed) {
+        return Walked::Cancelled;
     }
     FOLDER
 }
@@ -685,6 +561,39 @@ mod tests {
             progress.done.load(Ordering::Relaxed)
         );
         assert!(!dir.exists());
+    }
+
+    /// Timing for #1032, not a check: a tree like a `node_modules`, three times.
+    #[test]
+    #[ignore = "benchmark: writes 60,000 files in 6,000 folders to %TEMP%, three times"]
+    #[expect(
+        clippy::print_stderr,
+        reason = "a benchmark run by hand prints its timings"
+    )]
+    fn purge_tree_timing() {
+        for _ in 0..3 {
+            let sb = Sandbox::new("tree-timing");
+            let tree = sb.0.join("node_modules");
+            for package in 0..1_000 {
+                for inner in ["", "lib", "dist", "dist/esm", "dist/cjs", "src"] {
+                    let dir = tree.join(format!("p{package:04}")).join(inner);
+                    fs::create_dir_all(&dir).unwrap();
+                    for i in 0..10 {
+                        fs::write(dir.join(format!("f{i}.js")), [b'x'; 2000]).unwrap();
+                    }
+                }
+            }
+            let progress = OpProgress::default();
+            let started = std::time::Instant::now();
+            let result = purge(std::slice::from_ref(&tree), &progress);
+            eprintln!(
+                "permanent delete of a tree: {:?} ({:?}, {} items)",
+                started.elapsed(),
+                result.map_err(|e| e.to_string()),
+                progress.done.load(Ordering::Relaxed)
+            );
+            assert!(!tree.exists());
+        }
     }
 
     /// #330: exFAT and FAT drives keep items right in `$Recycle.Bin`, with no folder per user;

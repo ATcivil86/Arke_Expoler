@@ -10,6 +10,10 @@
 //! - Office documents and types with a thumbnail provider registered in Windows (found out per
 //!   extension in the background, [`start_handler_probe`]) get Windows' thumbnail, made in the
 //!   thumbnail host like a video's frame (#777); one Windows makes none for keeps its icon.
+//! - An image or PDF Arke can't make a thumbnail of itself (an unusual TIFF, one too big to
+//!   decode, an encrypted PDF) gets Windows' the same way (#751, #824).
+//! - Photos and videos on a phone get the small picture the phone has of them, one at a time
+//!   (#1009); the files themselves aren't read.
 //! - System icons: 1 background thread (COM STA), only for `.exe`, `.lnk`, `.ico`, and folders'
 //!   custom icons from their `desktop.ini` (#274); the same read tells Windows' own folders
 //!   (Desktop, Downloads...) apart, which get Arke's icons for them (#915).
@@ -33,9 +37,9 @@ use std::time::{Duration, Instant, SystemTime};
 use arke_core::Entry;
 use arke_core::filetype::{
     FileKind, MAX_THUMBNAIL_SOURCE, can_audio_thumbnail, can_design_thumbnail,
-    can_handler_thumbnail, can_office_thumbnail, can_oversized_image_thumbnail, can_pdf_thumbnail,
-    can_raw_thumbnail, can_thumbnail, can_video_thumbnail, design_file, maybe_transport_stream,
-    sniffed_kind, wants_system_icon, wants_type_icon,
+    can_device_thumbnail, can_handler_thumbnail, can_office_thumbnail, can_oversized_thumbnail,
+    can_pdf_thumbnail, can_raw_thumbnail, can_thumbnail, can_video_thumbnail, design_file,
+    maybe_transport_stream, sniffed_kind, wants_system_icon, wants_type_icon,
 };
 use arke_core::loader::Loader;
 use arke_core::thumb_cache::{ThumbCache, ThumbKey};
@@ -101,6 +105,8 @@ pub(crate) enum MediaKind {
     /// icons view draws between the folder icon's back and its front (#324). Made from one read of
     /// the folder's listing and the pictures' own thumbnails.
     FolderPictures,
+    /// The small picture a phone has of one of its photos or videos (#1009).
+    Device,
 }
 
 impl MediaKind {
@@ -108,7 +114,7 @@ impl MediaKind {
     pub(crate) const fn is_picture(self) -> bool {
         matches!(
             self,
-            Self::Thumbnail | Self::Video | Self::Pdf | Self::FolderPictures
+            Self::Thumbnail | Self::Video | Self::Pdf | Self::FolderPictures | Self::Device
         )
     }
 }
@@ -209,12 +215,29 @@ fn has_no_preview(path: &Path, entry: &Entry) -> bool {
 }
 
 fn remember_no_preview(key: &MediaKey) {
-    let mut known = NO_PREVIEW.lock();
-    if known.len() >= NO_PREVIEW_MAX {
-        known.clear();
-    }
-    known.insert((key.path.clone(), key.modified, key.size));
+    remember(&mut NO_PREVIEW.lock(), key);
 }
+
+fn remember(files: &mut HashSet<FileVersion>, key: &MediaKey) {
+    if files.len() >= NO_PREVIEW_MAX {
+        files.clear();
+    }
+    files.insert((key.path.clone(), key.modified, key.size));
+}
+
+/// Images and PDFs Arke couldn't make a thumbnail of this run: Windows is asked instead (#751),
+/// by the loader that waits for the thumbnail host, so the others' threads don't.
+static ASK_WINDOWS: LazyLock<Mutex<HashSet<FileVersion>>> = LazyLock::new(Mutex::default);
+
+fn asks_windows(path: &Path, entry: &Entry) -> bool {
+    let files = ASK_WINDOWS.lock();
+    // Nearly always empty: asked for every picture in every frame, so the path isn't copied then.
+    !files.is_empty() && files.contains(&(path.to_path_buf(), entry.modified, entry.size))
+}
+
+/// Side a phone's picture is kept at, whatever size it is drawn at: they are small, and another
+/// icon size shouldn't ask the phone again.
+const DEVICE_PX: u32 = 384;
 
 /// Largest side a folder's custom icon is asked at: an `.ico`'s largest frame.
 const FOLDER_ICON_MAX: u32 = 256;
@@ -344,7 +367,8 @@ impl MediaKey {
             || can_audio_thumbnail(entry)
             || maybe_transport_stream(entry)
             || can_office_thumbnail(entry)
-            || can_oversized_image_thumbnail(entry)
+            || can_oversized_thumbnail(entry)
+            || ((can_thumbnail(entry) || can_pdf_thumbnail(entry)) && asks_windows(&path, entry))
         {
             // Made by Windows in the thumbnail host. A `.ts` file is a video only if its first
             // bytes say so, which the loader reads (D703): TypeScript keeps its icon. An Office
@@ -365,6 +389,28 @@ impl MediaKey {
             kind,
             px,
         })
+    }
+
+    /// Key for an item whose file isn't read for a thumbnail ([`crate::explorer::Explorer`]'s
+    /// `media_ok` said no): on a phone the picture the phone has of a photo or video, with
+    /// `thumbnails`, until it turns out to have none; else the type's icon.
+    pub(crate) fn unread(dir: &Path, entry: &Entry, thumbnails: bool) -> Option<Self> {
+        if thumbnails
+            && can_device_thumbnail(entry)
+            && arke_core::remote::RemoteUrl::from_path(dir).is_some_and(|url| url.scheme.is_mtp())
+        {
+            let path = dir.join(&*entry.name);
+            if !has_no_preview(&path, entry) {
+                return Some(Self {
+                    path,
+                    modified: entry.modified,
+                    size: entry.size,
+                    kind: MediaKind::Device,
+                    px: DEVICE_PX,
+                });
+            }
+        }
+        Self::type_icon(entry)
     }
 
     /// Key for a folder's custom icon: only folders Windows would read a `desktop.ini` for (the
@@ -492,6 +538,7 @@ pub(crate) struct MediaStore {
     videos: Loader<MediaKey>,
     pdfs: Loader<MediaKey>,
     folder_pictures: Loader<MediaKey>,
+    devices: Loader<MediaKey>,
     /// Compressed thumbnails were decoded on the UI thread this frame (eviction is due after it).
     decoded_in_frame: bool,
     /// The loaders are told what is wanted at the end of the next frame even if it didn't change
@@ -817,7 +864,6 @@ impl MediaStore {
         let (tx, rx) = flume::unbounded::<MediaEvent>();
         let thumbs = {
             let fs = Arc::clone(&services.fs);
-            let shell = Arc::clone(&services.shell);
             let tx = tx.clone();
             Loader::new("thumbnail", 3, move |key: &MediaKey| {
                 #[cfg(test)]
@@ -841,19 +887,16 @@ impl MediaStore {
                     None if raw => {
                         arke_core::thumbs::raw_thumbnail(fs.as_ref(), &key.path, key.px.max(1))
                     }
-                    None => match fs
-                        .read(&key.path, MAX_THUMBNAIL_SOURCE)
-                        .map(|bytes| decode_thumbnail(&bytes, key.px.max(1)))
-                    {
-                        Ok(Ok(thumb)) => Some(thumb),
-                        // Valid but too big to decode here (#824): Windows' thumbnail, as File
-                        // Explorer shows it, made in the thumbnail host.
-                        Ok(Err(err)) if err.is_too_large() => shell
-                            .video_thumbnail(&key.path, key.px.max(1))
-                            .ok()
-                            .flatten(),
-                        _ => None,
-                    },
+                    None => {
+                        let bytes = fs.read(&key.path, MAX_THUMBNAIL_SOURCE).ok()?;
+                        let thumb = decode_thumbnail(&bytes, key.px.max(1)).ok();
+                        if thumb.is_none() {
+                            // Too big to decode here (#824), or a kind of file the decoder doesn't
+                            // know (#751): asked of Windows from now on.
+                            remember(&mut ASK_WINDOWS.lock(), key);
+                        }
+                        thumb
+                    }
                 });
                 if (design.is_some() || raw) && thumb.is_none() {
                     remember_no_preview(key);
@@ -958,6 +1001,30 @@ impl MediaStore {
                     let _ = tx.send(MediaEvent::Unavailable(key.clone()));
                     return;
                 }
+                if thumb.is_none() {
+                    // The renderer can't open it; a PDF program's thumbnail provider may (#751).
+                    remember(&mut ASK_WINDOWS.lock(), key);
+                }
+                let _ = tx.send(MediaEvent::Loaded(key.clone(), thumb));
+            })
+        };
+        let devices = {
+            let shell = Arc::clone(&services.shell);
+            let tx = tx.clone();
+            // One at a time, as a phone answers; what scrolled away is forgotten, so opening
+            // another folder waits for one picture at most.
+            Loader::new("device-thumbnail", 1, move |key: &MediaKey| {
+                let thumb = thumb_cache().load(&key.thumb_key(), || {
+                    let picture = shell
+                        .device_thumbnail(&key.path)
+                        .inspect_err(|e| log::info!("no picture from the device: {e}"))
+                        .ok()?;
+                    let thumb = picture.and_then(|bytes| decode_thumbnail(&bytes, key.px).ok());
+                    if thumb.is_none() {
+                        remember_no_preview(key);
+                    }
+                    thumb
+                });
                 let _ = tx.send(MediaEvent::Loaded(key.clone(), thumb));
             })
         };
@@ -1005,6 +1072,7 @@ impl MediaStore {
             videos,
             pdfs,
             folder_pictures,
+            devices,
             decoded_in_frame: false,
             resend: false,
             local_disk: HashMap::new(),
@@ -1027,6 +1095,7 @@ impl MediaStore {
                     MediaKind::Video => self.videos.acknowledge(&key),
                     MediaKind::Pdf => self.pdfs.acknowledge(&key),
                     MediaKind::FolderPictures => self.folder_pictures.acknowledge(&key),
+                    MediaKind::Device => self.devices.acknowledge(&key),
                 }
                 if key.kind == MediaKind::FolderIcon {
                     // Its desktop.ini was read again and says otherwise now.
@@ -1288,8 +1357,8 @@ impl MediaStore {
 
     fn apply_wanted(&mut self) {
         let keys = self.pins.wanted();
-        let (mut thumbs, mut icons, mut videos, mut pdfs, mut folders) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut thumbs, mut icons, mut videos) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut pdfs, mut folders, mut devices) = (Vec::new(), Vec::new(), Vec::new());
         for key in &keys {
             if self.decoded.contains(key) {
                 continue;
@@ -1300,6 +1369,7 @@ impl MediaStore {
                 MediaKind::Video => videos.push(key.clone()),
                 MediaKind::Pdf => pdfs.push(key.clone()),
                 MediaKind::FolderPictures => folders.push(key.clone()),
+                MediaKind::Device => devices.push(key.clone()),
             }
         }
         self.thumbs.set_wanted(thumbs);
@@ -1307,6 +1377,7 @@ impl MediaStore {
         self.videos.set_wanted(videos);
         self.pdfs.set_wanted(pdfs);
         self.folder_pictures.set_wanted(folders);
+        self.devices.set_wanted(devices);
         // Wanted ones become the most recently used, the first (on screen) last: once no view
         // holds them, they are the last to go.
         for key in keys.iter().rev() {

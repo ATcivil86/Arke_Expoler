@@ -611,7 +611,7 @@ impl Explorer {
                         .and_then(|px| MediaKey::folder_pictures(&dir, e, px))
                         .or_else(|| MediaKey::sized(&dir, e, thumb_px))
                 } else {
-                    MediaKey::type_icon(e)
+                    MediaKey::unread(&dir, e, thumb_px.is_some())
                 }
                 .map(|k| k.with_icon_px(icon_px))
             })

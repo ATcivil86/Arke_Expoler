@@ -222,6 +222,46 @@ fn excluded_folders_are_not_indexed_and_invalidate_the_cache() {
     drop(svc);
 }
 
+/// Leaving a folder out while the index is in use: it keeps answering until the one without the
+/// folder is built, the busiest folders are still known, and the folder can come back.
+#[test]
+fn exclusions_change_while_the_index_answers() {
+    let (_, cache, _tmp) = temp_cache("live-excluded");
+    let fs = FakeFs::new();
+    let dir = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0);
+    let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+    fs.insert_dir(r"C:\", vec![dir("Games"), dir("Work")]);
+    fs.insert_dir(r"C:\Games", vec![file("level-report.dat")]);
+    fs.insert_dir(r"C:\Work", vec![file("q3-report.docx")]);
+    let allowed = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let can_build = Arc::clone(&allowed);
+    let options = IndexOptions {
+        can_build: Arc::new(move || can_build.load(Ordering::Relaxed)),
+        refresh_after: Duration::from_hours(1),
+        ..opts(Some(cache))
+    };
+    let svc = IndexService::start(fs, options, || {});
+    wait("index built", || ready(&svc));
+    assert_eq!(found(&svc, "report").len(), 2);
+    let built = svc.rebuilds();
+
+    allowed.store(false, Ordering::Relaxed);
+    svc.set_excluded(vec![PathBuf::from(r"C:\Games")]);
+    wait("the rebuild is put off", || svc.status().waiting);
+    assert_eq!(found(&svc, "report").len(), 2, "the old index answers");
+    allowed.store(true, Ordering::Relaxed);
+    wait("left out", || {
+        found(&svc, "report") == [r"C:\Work\q3-report.docx"]
+    });
+    assert_eq!(svc.rebuilds(), built + 1);
+    wait("settled", || ready(&svc));
+    svc.set_excluded(vec![PathBuf::from(r"c:\games\")]);
+    assert_eq!(svc.rebuilds(), built + 1, "the same folder: nothing to do");
+
+    svc.set_excluded(Vec::new());
+    wait("back again", || found(&svc, "report").len() == 2);
+}
+
 #[test]
 fn exclusion_rules_compare_paths_loosely() {
     let rules = BuildRules {
@@ -299,10 +339,11 @@ fn serves_the_cached_index_while_rebuilding() {
     assert!(svc.status().scanning.is_some(), "rebuilding meanwhile");
     assert_eq!(found(&svc, "report"), [r"C:\old\old-report.txt"]);
 
-    // Rebuild done: swapped for the new one.
+    // Rebuild done: swapped for the new one (a moment after the status says so).
     fs.release_all();
-    wait("rebuild done", || ready(&svc));
-    assert_eq!(found(&svc, "report"), [r"C:\new\new-report.txt"]);
+    wait("the new index", || {
+        ready(&svc) && found(&svc, "report") == [r"C:\new\new-report.txt"]
+    });
     drop(svc);
 }
 

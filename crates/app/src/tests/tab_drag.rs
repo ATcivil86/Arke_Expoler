@@ -806,11 +806,12 @@ fn folders_from_explorer_dropped_on_a_tile_edge_are_still_added(cx: &mut TestApp
     // A folder: given time to be checked, the mark still shows.
     let edge = left_edge(cx, "tile-slot-1");
     explorer_drag(cx, &[r"C:\f\one"], edge);
-    for _ in 0..20 {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while cx.debug_bounds("pin-insertion-mark").is_none() {
+        assert!(Instant::now() < deadline, "the tiles offer to add it");
         std::thread::sleep(Duration::from_millis(10));
         explorer_move(cx, edge);
     }
-    assert!(cx.debug_bounds("pin-insertion-mark").is_some());
     cx.simulate_event(FileDropEvent::Submit {
         position: edge + point(px(1.), px(0.)),
     });

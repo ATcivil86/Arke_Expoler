@@ -304,6 +304,12 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
 - `src/events.rs` `handle_system_theme_changed`: the appearance callback runs on every
   `ImmersiveColorSet`, not only when light or dark changed: Windows sends the same message when
   the accent color changes, which Arke follows. (#958)
+- `src/dispatcher.rs` `dispatch_on_main_thread`: a task that comes in while the app quits, after
+  its platform window is gone, is no longer logged as an "Invalid window handle" error. (#934)
+- `src/shaders.hlsl` `polychrome_sprite_vertex`, `polychrome_sprite_fragment`: an image is only
+  sampled inside its own atlas tile. Drawn bigger than it is, its outer edge blended in the
+  image beside it in the atlas, as a faint line along its right or bottom. Worth offering
+  upstream.
 - `src/window.rs` `a11y_init`: the accessibility adapter starts out knowing the window is focused
   when it is the active window (`GetActiveWindow`, what `WM_ACTIVATE` reports), not only when it
   is the foreground window. The first `WM_ACTIVATE` comes before the adapter exists, and the

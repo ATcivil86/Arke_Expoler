@@ -63,20 +63,6 @@ pub enum DecodeError {
     },
 }
 
-impl DecodeError {
-    /// Whether the image is valid as far as known but too big to decode here (so another
-    /// decoder, such as Windows', may still make its thumbnail), as opposed to damaged or unknown.
-    pub fn is_too_large(&self) -> bool {
-        match self {
-            Self::TooLarge { .. } => true,
-            Self::Format { source } | Self::Pixels { source } => {
-                matches!(source, image::ImageError::Limits(_))
-            }
-            Self::Sniff { .. } => false,
-        }
-    }
-}
-
 /// Decoded, downscaled image ready for display.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thumbnail {
@@ -96,15 +82,20 @@ impl Thumbnail {
             && self.rgba.len() as u64 == u64::from(self.width) * u64::from(self.height) * 4
     }
 
-    /// Draws `overlay` (RGBA, straight alpha) over this picture, stretched or shrunk to its size:
-    /// each pixel takes the average of the overlay pixels it covers, weighted by their alpha, so
-    /// the edges of a 256 px overlay stay smooth at 64 px. For the shortcut arrow on a link's icon.
-    /// Does nothing when either picture is empty or its buffer is the wrong length.
-    pub fn draw_overlay(&mut self, overlay: &Self) {
+    /// Draws `overlay` (RGBA, straight alpha) over the bottom-left square of this picture, `side`
+    /// pixels wide (at most the whole picture), stretched or shrunk to it: each pixel takes the
+    /// average of the overlay pixels it covers, weighted by their alpha, so the edges of a 256 px
+    /// overlay stay smooth at 64 px. For the shortcut arrow on a link's icon
+    /// ([`link_overlay_side`]). Does nothing when either picture is empty or its buffer is the
+    /// wrong length.
+    pub fn draw_overlay(&mut self, overlay: &Self, side: u32) {
         if !self.is_whole() || !overlay.is_whole() {
             return;
         }
-        let (w, h) = (self.width as usize, self.height as usize);
+        let width = self.width as usize;
+        let side = side.max(1) as usize;
+        let (w, h) = (width.min(side), (self.height as usize).min(side));
+        let top = self.height as usize - h;
         let (ow, oh) = (overlay.width as usize, overlay.height as usize);
         for y in 0..h {
             let (y0, y1) = (y * oh / h, ((y + 1) * oh / h).max(y * oh / h + 1).min(oh));
@@ -130,13 +121,13 @@ impl Thumbnail {
                     continue;
                 }
                 // The overlay's colour times its alpha, 0 to 255 * 255.
-                let top = [red, green, blue].map(|c| c / count);
-                let at = (y * w + x) * 4;
+                let ink = [red, green, blue].map(|c| c / count);
+                let at = ((top + y) * width + x) * 4;
                 let px = &mut self.rgba[at..at + 4];
                 let base_a = u64::from(px[3]);
                 let keep = 255 - top_a;
                 let out_a = top_a + base_a * keep / 255;
-                for (c, over) in px[..3].iter_mut().zip(top) {
+                for (c, over) in px[..3].iter_mut().zip(ink) {
                     let under = u64::from(*c) * base_a;
                     let weighted = over + under * keep / 255;
                     *c = u8::try_from((weighted / out_a).min(255)).unwrap_or(255);
@@ -145,6 +136,14 @@ impl Thumbnail {
             }
         }
     }
+}
+
+/// How wide Windows' shortcut overlay is drawn on an icon drawn `icon` wide, both in pixels at
+/// 100% (#851). The arrow takes up the overlay's bottom-left two fifths. As File Explorer has it:
+/// a small icon's overlay is the icon's size, a medium icon's (48) is 32, and from large icons
+/// (96) up it stays 48, so the arrow doesn't grow with the picture.
+pub fn link_overlay_side(icon: f32) -> f32 {
+    icon.min(24. + (icon - 24.) / 3.).min(48.)
 }
 
 /// Photo for the preview: downscaled image, original size (after EXIF rotation), capture info.
@@ -164,6 +163,16 @@ pub struct Photo {
 /// rotated upright per EXIF.
 pub fn decode_thumbnail(bytes: &[u8], max_side: u32) -> Result<Thumbnail, DecodeError> {
     decode_photo(bytes, max_side).map(|p| p.image)
+}
+
+/// Decodes a whole picture of a known format that Arke or Windows made. For the user's own files
+/// use [`decode_photo`], which limits memory.
+///
+/// The other crates call this rather than the `image` crate: each crate that decodes a picture
+/// gets its own copy of every decoder in the exe, and the linker can't tell they are the same.
+#[inline(never)]
+pub fn load_image(bytes: &[u8], format: ImageFormat) -> image::ImageResult<DynamicImage> {
+    image::load_from_memory_with_format(bytes, format)
 }
 
 /// Like [`decode_thumbnail`], plus original size and capture info for the preview pane.
@@ -420,7 +429,15 @@ mod tests {
             }
         }
         let mut icon = solid(4, [255, 0, 0, 255]);
-        icon.draw_overlay(&arrow);
+        // In the bottom-left half: the arrow is that half's bottom-left quarter, one pixel.
+        let mut small = icon.clone();
+        small.draw_overlay(&arrow, 2);
+        let drawn = |t: &Thumbnail| -> Vec<usize> {
+            let pixels = t.rgba.as_chunks::<4>().0.iter().enumerate();
+            pixels.filter(|(_, p)| p[2] > 0).map(|(i, _)| i).collect()
+        };
+        assert_eq!(drawn(&small), [12]);
+        icon.draw_overlay(&arrow, 4);
         let pixel = |x: usize, y: usize| icon.rgba[(y * 4 + x) * 4..(y * 4 + x) * 4 + 4].to_vec();
         for (x, y) in [(0, 2), (1, 2), (0, 3), (1, 3)] {
             assert_eq!(pixel(x, y), [0, 0, 255, 255], "arrow at {x},{y}");
@@ -433,9 +450,9 @@ mod tests {
     #[test]
     fn a_half_clear_overlay_blends_and_a_clear_one_changes_nothing() {
         let mut icon = solid(2, [200, 200, 200, 255]);
-        icon.draw_overlay(&solid(2, [0, 0, 0, 0]));
+        icon.draw_overlay(&solid(2, [0, 0, 0, 0]), 2);
         assert_eq!(icon, solid(2, [200, 200, 200, 255]));
-        icon.draw_overlay(&solid(2, [0, 0, 0, 128]));
+        icon.draw_overlay(&solid(2, [0, 0, 0, 128]), 2);
         let [r, g, b, a] = [icon.rgba[0], icon.rgba[1], icon.rgba[2], icon.rgba[3]];
         assert_eq!((r, g, b, a), (r, r, r, 255));
         assert!((98..=102).contains(&r), "about half as dark: {r}");
@@ -444,18 +461,25 @@ mod tests {
     #[test]
     fn an_overlay_over_a_clear_icon_keeps_its_colour() {
         let mut icon = solid(2, [0; 4]);
-        icon.draw_overlay(&solid(2, [10, 20, 30, 128]));
+        icon.draw_overlay(&solid(2, [10, 20, 30, 128]), 9);
         assert_eq!(&icon.rgba[..4], &[10, 20, 30, 128]);
+    }
+
+    #[test]
+    fn the_shortcut_overlay_stops_growing_with_the_icon() {
+        let sides = [16., 24., 48., 96., 256.].map(link_overlay_side);
+        assert_eq!(sides, [16., 24., 32., 48., 48.]);
     }
 
     #[test]
     fn a_broken_overlay_is_ignored() {
         let mut icon = solid(2, [1, 2, 3, 255]);
-        icon.draw_overlay(&Thumbnail {
+        let broken = Thumbnail {
             width: 4,
             height: 4,
             rgba: vec![9; 8],
-        });
+        };
+        icon.draw_overlay(&broken, 2);
         assert_eq!(icon, solid(2, [1, 2, 3, 255]));
     }
 
@@ -591,14 +615,10 @@ mod tests {
         out
     }
 
-    /// A valid image too big to decode is told apart from a damaged one, so the caller can ask
-    /// Windows for its thumbnail instead.
+    /// An image too big to decode is refused before its pixels take any memory.
     #[test]
-    fn an_image_claiming_huge_dimensions_is_too_large_not_damaged() {
-        let err = decode_thumbnail(&png_claiming(40_000, 40_000), 256).unwrap_err();
-        assert!(err.is_too_large(), "{err:?}");
-        let err = decode_thumbnail(b"not an image at all", 256).unwrap_err();
-        assert!(!err.is_too_large(), "{err:?}");
+    fn an_image_claiming_huge_dimensions_is_refused() {
+        assert!(decode_thumbnail(&png_claiming(40_000, 40_000), 256).is_err());
     }
 
     pub(crate) fn png_bytes(w: u32, h: u32) -> Vec<u8> {

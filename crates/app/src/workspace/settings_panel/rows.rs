@@ -276,18 +276,24 @@ pub(super) fn row_with(
 }
 
 /// A row whose choices are drawn under its title rather than beside it (the theme's tiles, the
-/// accent's swatches): the title row as [`card`] with nothing on its right but its "↺", and
-/// `body` under it, lined up with the title.
+/// accent's swatches): the title row as [`card`] with the name of the `chosen` one on its right,
+/// where the choices don't show their names, and `body` under it, lined up with the title.
 pub(super) fn row_over(
     icon: Icon,
     title: impl Into<SharedString>,
     desc: Option<Cow<'static, str>>,
+    chosen: Option<String>,
     body: AnyElement,
 ) -> AnyElement {
+    let chosen = div()
+        .text_size(theme::fs_12())
+        .text_color(theme::text_muted())
+        .children(chosen)
+        .into_any_element();
     div()
         .flex()
         .flex_col()
-        .child(card(icon, title, desc, div().into_any_element()))
+        .child(card(icon, title, desc, chosen))
         .child(
             div()
                 .pl(theme::s_16() + icon_col() + theme::s_16())

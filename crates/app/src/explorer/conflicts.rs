@@ -554,15 +554,13 @@ pub(crate) fn settle_with_user(
     }
     let (reply, answer) = flume::bounded(1);
     progress.asking.store(true, Ordering::Relaxed);
-    let sent = ask.send(AppEvent::ConflictAsk(Box::new(Ask {
+    let question = AppEvent::ConflictAsk(Box::new(Ask {
         scan: Arc::clone(&scan),
         progress: Arc::clone(progress),
         reply,
-    })));
-    let choices = if sent.is_err() {
-        // The tab is gone: nobody can answer.
-        None
-    } else {
+    }));
+    // Asked in another window when the tab is gone.
+    let choices = if crate::finish_first::deliver(ask, question) {
         loop {
             match answer.recv_timeout(ANSWER_POLL) {
                 Ok(choices) => break choices,
@@ -572,6 +570,8 @@ pub(crate) fn settle_with_user(
                 Err(_) => break None,
             }
         }
+    } else {
+        None
     };
     progress.asking.store(false, Ordering::Relaxed);
     let choices = choices.ok_or(OpOutcome::Cancelled)?;

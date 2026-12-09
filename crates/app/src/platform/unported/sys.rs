@@ -335,6 +335,11 @@ pub(crate) fn clipboard_thread() -> ThreadSetup {
     ThreadSetup
 }
 
+/// Asks the program that put files on the clipboard for them: not asked here.
+pub(crate) fn ask_for_clipboard_files() -> Option<ThreadSetup> {
+    None
+}
+
 /// Sets this thread up for a drop's data: nothing to set up here.
 pub(crate) fn drop_thread() -> ThreadSetup {
     ThreadSetup

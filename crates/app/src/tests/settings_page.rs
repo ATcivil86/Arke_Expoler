@@ -296,6 +296,94 @@ fn an_outdated_search_service_offers_an_update(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("search-service").is_some(), "Remove stays");
 }
 
+/// Settings › Search › Drives: part of a name finds folders (no files) to leave out of the search,
+/// Enter takes the first, and the box is empty and ready for the next. A full path works as
+/// well; what is inside a folder left out isn't offered.
+#[gpui::test]
+fn a_folder_to_exclude_is_found_by_name(cx: &mut TestAppContext) {
+    use crate::settings::SettingsStore;
+    let fs = FakeFs::new();
+    let dir = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0);
+    fs.insert_dir(
+        r"C:\",
+        vec![dir("Games"), dir("Work"), file("steam.txt", 1)],
+    );
+    fs.insert_dir(r"C:\Games", vec![dir("steamapps")]);
+    fs.insert_dir(r"C:\Games\steamapps", vec![dir("steamcache")]);
+    fs.insert_dir(r"C:\Games\steamapps\steamcache", vec![]);
+    fs.insert_dir(r"C:\Work", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (_ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\Work");
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(2400.)));
+    cx.update(|_, cx| {
+        crate::global_search::GlobalSearch::init(
+            Arc::clone(&fs) as Arc<dyn arke_core::Fs>,
+            Arc::clone(&shell) as Arc<dyn crate::shell::Shell>,
+            crate::global_search::Roots::Fixed(vec![PathBuf::from(r"C:\")]),
+            None,
+            cx,
+        );
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.global_search = true, cx));
+    });
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.search"));
+    let until = |cx: &mut VisualTestContext, what: &str, ok: &dyn Fn(&mut App) -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !cx.update(|_, cx| ok(cx)) {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    until(cx, "the index", &|cx| {
+        crate::global_search::GlobalSearch::local_service(cx)
+            .is_some_and(|s| s.status().count.is_some() && s.status().scanning.is_none())
+    });
+    let found = |cx: &mut VisualTestContext, folder: &str| {
+        let (place, name) = folder.rsplit_once('\\').unwrap();
+        let button = format!("{name}, {}", t!("settings.index_hot_exclude"));
+        let screen = super::screen::Screen::read(cx);
+        screen
+            .find(&button)
+            .is_some_and(|b| b.description().trim_end_matches('\\') == place)
+    };
+
+    click_drawn(cx, "exclude-folder");
+    let offered = |cx: &mut VisualTestContext, folder: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !found(cx, folder) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{folder} isn't offered"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            cx.run_until_parked();
+        }
+    };
+    cx.simulate_input("steam");
+    offered(cx, r"C:\Games\steamapps\steamcache");
+    assert!(found(cx, r"C:\Games\steamapps"));
+    assert!(!found(cx, r"C:\steam.txt"), "folders only");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let excluded = settings(cx).search_excluded;
+    assert_eq!(excluded, [PathBuf::from(r"C:\Games\steamapps")]);
+    assert!(!found(cx, r"C:\Games\steamapps\steamcache"), "emptied");
+
+    // The keyboard is still in the box. What is inside the one left out isn't offered; a full
+    // path is.
+    cx.simulate_input(r"C:\Games\steamapps\steamcache");
+    cx.run_until_parked();
+    assert!(!found(cx, r"C:\Games\steamapps\steamcache"));
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(r"C:\Work");
+    offered(cx, r"C:\Work");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(settings(cx).search_excluded.len(), 2);
+}
+
 /// Settings › Integration: while "Open folders in Arke" is on and programs running as
 /// administrator still open File Explorer, the setting's row says so with "Fix", which asks for
 /// approval again (#451, #629). Not while the setting is off, not once they reach Arke, and "Fix"

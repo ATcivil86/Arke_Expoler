@@ -134,6 +134,9 @@ pub(crate) enum RecycleEvent {
     OpenFolder(PathBuf),
     /// Restore or permanent delete finished (drive capacity changed)
     Changed,
+    /// A question asked without the page (`RecycleBin::only_asks`) is over: what to say, if
+    /// anything, or what went wrong.
+    Asked(Result<Option<SharedString>, SharedString>),
 }
 
 /// A row of the context menu.
@@ -271,6 +274,9 @@ pub(crate) struct RecycleBin {
     /// Empty or Restore all asked for from outside the page (the sidebar's row menu, #679) before
     /// the whole bin was listed: asked once it is, as the page's own buttons do.
     queued_ask: Option<Job>,
+    /// Not a page, only its question, over whatever the window shows (the sidebar's row menu,
+    /// #1057): nothing else is drawn, and it goes once that is over ([`RecycleEvent::Asked`]).
+    only_asks: bool,
     /// The tab the page is in: what a drag out of the page names as its source, so drops of the
     /// items are heard like any other file drag (#739).
     runner: Option<WeakEntity<Explorer>>,
@@ -486,12 +492,16 @@ impl RecycleBin {
         });
         let running = cx.observe_global::<Running>(|this: &mut Self, cx| {
             // Finished: show what is left.
-            if Self::busy(cx).is_none() {
+            if Self::busy(cx).is_none() && !this.only_asks {
                 this.reload(cx);
             }
             cx.notify();
         });
-        let changed = cx.observe_global::<BinChanged>(|this: &mut Self, cx| this.refresh(cx));
+        let changed = cx.observe_global::<BinChanged>(|this: &mut Self, cx| {
+            if !this.only_asks {
+                this.refresh(cx);
+            }
+        });
         let media = crate::media::MediaStore::existing(cx);
         let mut redraw = crate::redraw::follow(crate::redraw::Stores::PREFS, cx);
         if let Some(media) = &media {
@@ -520,6 +530,7 @@ impl RecycleBin {
             row_pressed: false,
             ask: None,
             queued_ask: None,
+            only_asks: false,
             runner: None,
             ask_keys: AskKeys {
                 keys: ConfirmKeys::new(cx),
@@ -680,7 +691,9 @@ impl RecycleBin {
                 };
                 // What was listed stays, with the error in a toast; with nothing to show, the
                 // error shows in its place.
-                if self.items.is_empty() {
+                if self.only_asks {
+                    cx.emit(RecycleEvent::Asked(Err(why)));
+                } else if self.items.is_empty() {
                     self.error = Some(why);
                 } else {
                     self.failure = Some(why);
@@ -1338,6 +1351,23 @@ impl RecycleBin {
         cx.notify();
     }
 
+    /// Asks about the whole bin without showing the page ([`Self::only_asks`]); the keyboard is in
+    /// `back`, what the window shows, until the question is up and after it.
+    pub(crate) fn ask_only(
+        shell: Arc<dyn Shell>,
+        job: Job,
+        back: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::new(shell, window, cx);
+        window.focus(&back, cx);
+        this.focus = back;
+        this.only_asks = true;
+        this.ask_whole(job, cx);
+        this
+    }
+
     /// Empty Recycle Bin or Restore all, asked for from outside the page (the sidebar's row
     /// menu, #679): asks as the page's own buttons do, once the whole bin is listed (those
     /// buttons wait for it too, since they act on all of it).
@@ -1354,6 +1384,10 @@ impl RecycleBin {
     fn ask_all(&mut self, job: Job, cx: &mut Context<Self>) {
         if self.whole_bin_offered(cx) {
             self.ask(job, self.items.clone(), true, cx);
+        } else if self.only_asks {
+            let empty = self.items.is_empty();
+            let empty = empty.then(|| t!("recycle.empty").into_owned().into());
+            cx.emit(RecycleEvent::Asked(Ok(empty)));
         }
     }
 
@@ -1519,7 +1553,15 @@ impl RecycleBin {
                 });
                 this.selected.clear();
                 this.cursor = None;
-                this.reload(cx);
+                if this.only_asks {
+                    let said = match this.failure.take() {
+                        Some(why) => Err(why),
+                        None => Ok(this.notice.take()),
+                    };
+                    cx.emit(RecycleEvent::Asked(said));
+                } else {
+                    this.reload(cx);
+                }
                 cx.emit(RecycleEvent::Changed);
                 cx.notify();
             });
@@ -1546,6 +1588,21 @@ fn purge_tally(origins: &[PathBuf], failed: &[ItemFailure]) -> (usize, usize) {
 impl Render for RecycleBin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::redraw::drawing(cx.entity_id());
+        if self.only_asks {
+            self.sync_ask_keys(window, cx);
+            // As big as the window, which the question is centered in.
+            return div()
+                .absolute()
+                .inset_0()
+                .children(self.render_ask(cx))
+                .into_any_element();
+        }
+        self.render_page(window, cx)
+    }
+}
+
+impl RecycleBin {
+    fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.scale = window.scale_factor();
         // What the rows ask of the media cache this frame replaces what they asked before.
         if let Some(media) = &self.media {
@@ -1643,6 +1700,7 @@ impl Render for RecycleBin {
             .children(self.render_menu(window, cx))
             .children(self.render_menu_keys(cx))
             .children(self.render_ask(cx))
+            .into_any_element()
     }
 }
 
@@ -2318,6 +2376,15 @@ impl RecycleBin {
     fn dismiss_ask(&mut self, cx: &mut Context<Self>) {
         if let Some(ask) = self.ask.take() {
             crate::motion::Leaving::start(self, ask, |this| &mut this.ask_closing, cx);
+            if self.only_asks {
+                // Once it has faded out.
+                cx.spawn(async move |this, cx| {
+                    let faded = Duration::from_millis(400);
+                    cx.background_executor().timer(faded).await;
+                    let _ = this.update(cx, |_, cx| cx.emit(RecycleEvent::Asked(Ok(None))));
+                })
+                .detach();
+            }
         }
         cx.notify();
     }

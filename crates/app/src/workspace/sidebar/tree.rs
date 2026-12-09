@@ -528,7 +528,7 @@ impl Sidebar {
                 for child in list.iter() {
                     self.render_tree(
                         child,
-                        display_name(child),
+                        child_name(child),
                         None,
                         None,
                         depth + 1,
@@ -804,22 +804,40 @@ fn has_subfolder(fs: &dyn arke_core::Fs, dir: &Path) -> bool {
     })
 }
 
+/// What a folder is called under its parent: its name, also a share's under its server
+/// (`\\nas\docs` is a root, so [`display_name`] gives all of it).
+fn child_name(path: &Path) -> String {
+    let name = display_name(path);
+    match name.strip_prefix(r"\\").map(|s| s.trim_end_matches('\\')) {
+        Some(share) => share.rsplit('\\').next().unwrap_or(share).to_owned(),
+        None => name,
+    }
+}
+
 /// Subfolders of `dir` in the tree's order, and which of them have no subfolder of their own (only
-/// checked when `local`: network paths can be slow). Runs on a background thread.
+/// checked when `local`: network paths can be slow). A server (`\\nas`) has no folder to list:
+/// `probe` says what it shares (#938). Runs on a background thread.
 fn list_subfolders(
     fs: &dyn arke_core::Fs,
+    probe: Option<&dyn arke_core::net::NetProbe>,
     dir: &Path,
     local: bool,
 ) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let mut dirs: Vec<PathBuf> = match fs.read_dir(dir) {
-        Ok(iter) => iter
-            .filter_map(Result::ok)
-            .filter(|e| e.is_dir_like() && !e.is_hidden())
-            .map(|e| arke_core::remote::canonical(dir.join(&*e.name)))
-            .take(TREE_MAX_CHILDREN)
-            .collect(),
-        Err(_) => Vec::new(),
-    };
+    let entries: Vec<arke_core::Entry> =
+        if let Some((probe, server)) = probe.zip(arke_core::net::share_server(dir)) {
+            probe
+                .shares(server)
+                .map_or_default(|shares| arke_core::net::share_entries(&shares))
+        } else {
+            fs.read_dir(dir)
+                .map_or_default(|iter| iter.filter_map(Result::ok).collect())
+        };
+    let mut dirs: Vec<PathBuf> = entries
+        .into_iter()
+        .filter(|e| e.is_dir_like() && !e.is_hidden())
+        .map(|e| arke_core::remote::canonical(dir.join(&*e.name)))
+        .take(TREE_MAX_CHILDREN)
+        .collect();
     // Same case-insensitive natural order as the file list.
     dirs.sort_by(|a, b| {
         arke_core::sort::natural_cmp(
@@ -1069,7 +1087,8 @@ impl Workspace {
             .name("tree".into())
             .spawn(move || {
                 let local = shell.is_local_disk(&dir);
-                let _ = tx.send(list_subfolders(fs.as_ref(), &dir, local));
+                let probe = shell.net_probe();
+                let _ = tx.send(list_subfolders(fs.as_ref(), probe.as_deref(), &dir, local));
             });
         if spawned.is_err() {
             return;
@@ -1130,12 +1149,14 @@ impl Workspace {
         let spawned = std::thread::Builder::new()
             .name("tree-follow".into())
             .spawn(move || {
+                let probe = shell.net_probe();
                 for dir in to_list {
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
                     let local = shell.is_local_disk(&dir);
-                    let (dirs, leaves) = list_subfolders(fs.as_ref(), &dir, local);
+                    let (dirs, leaves) =
+                        list_subfolders(fs.as_ref(), probe.as_deref(), &dir, local);
                     if tx.send((dir, dirs, leaves)).is_err() {
                         return;
                     }
@@ -1308,6 +1329,44 @@ mod tests {
                 space: None,
             },
         )
+    }
+
+    /// A server has no folder to list: its shares are what it holds (#938), without the hidden
+    /// and the printer ones.
+    #[test]
+    fn a_server_opens_to_its_shares() {
+        use arke_core::net::{NetProbe, Share};
+        struct Nas;
+        impl NetProbe for Nas {
+            fn unc(&self, _: &Path) -> Option<PathBuf> {
+                None
+            }
+            fn reach(&self, _: &str) -> arke_core::net::Reach {
+                arke_core::net::Reach::Up
+            }
+            fn shares(&self, server: &str) -> std::io::Result<Vec<Share>> {
+                assert_eq!(server, "nas");
+                let share = |name: &str, kind| Share {
+                    name: name.to_owned(),
+                    kind,
+                };
+                Ok(vec![
+                    share("video", 0),
+                    share("docs", 0),
+                    share("C$", 0),
+                    share("printer", 1),
+                ])
+            }
+        }
+        let fs = arke_core::fake::FakeFs::new();
+        let list = |dir: &str| list_subfolders(fs.as_ref(), Some(&Nas), Path::new(dir), false).0;
+        assert_eq!(
+            list(r"\\nas"),
+            [PathBuf::from(r"\\nas\docs"), PathBuf::from(r"\\nas\video")]
+        );
+        assert!(list(r"C:\gone").is_empty());
+        let names = [r"\\nas\docs", r"\\nas\docs\2026", r"C:\a"].map(|p| child_name(Path::new(p)));
+        assert_eq!(names, ["docs", "2026", "a"]);
     }
 
     #[test]

@@ -114,7 +114,7 @@ fn right_aligned(bounds: Bounds<Pixels>, mut fit: Bounds<Pixels>) -> Bounds<Pixe
 
 /// A WebP in the BGRA order GPUI draws.
 fn decode(bytes: &[u8]) -> Option<Arc<RenderImage>> {
-    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::WebP).ok()?;
+    let image = arke_core::thumbs::load_image(bytes, image::ImageFormat::WebP).ok()?;
     let mut pixels = image.into_rgba8();
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);

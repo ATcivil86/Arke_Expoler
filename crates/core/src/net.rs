@@ -302,7 +302,7 @@ pub fn tcp_reach_with(
 /// The Win32 error code in an `HRESULT_FROM_WIN32` value (`0x8007xxxx`), which shell APIs return
 /// for the same errors; other codes as they are. Without this, "network path not found" arriving
 /// as 0x80070035 showed its raw number and no Retry.
-const fn win32_code(code: i32) -> i32 {
+pub(crate) const fn win32_code(code: i32) -> i32 {
     const FACILITY_WIN32: u32 = 0x8007_0000;
     let bits = code.cast_unsigned();
     if bits & 0xFFFF_0000 == FACILITY_WIN32 {
@@ -519,6 +519,12 @@ mod tests {
         assert_eq!(
             describe(&io::Error::from_raw_os_error(hresult), true).0,
             describe(&io::Error::from_raw_os_error(53), true).0
+        );
+        // No permission on a local folder, as an HRESULT (0x80070005): in words (#1069).
+        let denied = 0x8007_0005_u32.cast_signed();
+        assert_eq!(
+            describe(&io::Error::from_raw_os_error(denied), false).0,
+            t!("io.denied")
         );
         assert_eq!(kind(64, true), FailKind::Offline, "connection dropped");
         assert_eq!(kind(121, true), FailKind::Offline, "timeout");

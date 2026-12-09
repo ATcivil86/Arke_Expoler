@@ -510,6 +510,29 @@ fn a_favorite_is_renamed_where_it_shows(cx: &mut TestAppContext) {
     assert!(current(cx).favorite_names.is_empty());
 }
 
+/// #1045: a press in the sidebar's empty space, which takes no keyboard, ends a rename and keeps
+/// what was typed; and the tile's icon doesn't move for the box.
+#[gpui::test]
+fn a_press_in_the_sidebars_empty_space_keeps_the_new_name(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| st.favorites = Some(vec![p("a")]));
+    refresh(cx);
+    let before = bounds(cx, "tile-slot-0");
+    rename_from_menu(cx, "tile-slot-0");
+    assert_eq!(bounds(cx, "tile-slot-0"), before);
+    let input = ws
+        .update(cx, |ws, cx| {
+            ws.sidebar().read(cx).favorite_rename_box(&p("a"))
+        })
+        .expect("the box is open");
+    input.update(cx, |input, cx| input.set_text("Alpha", cx));
+    let empty = gpui::point(before.center().x, gpui::px(700.));
+    cx.simulate_click(empty, gpui::Modifiers::none());
+    cx.run_until_parked();
+    refresh(cx);
+    assert!(drawn(cx, "tile Alpha") && !drawn(cx, "place-rename-box"));
+}
+
 /// Escape leaves a favorite's name as it was.
 #[gpui::test]
 fn escape_keeps_the_favorites_name(cx: &mut TestAppContext) {

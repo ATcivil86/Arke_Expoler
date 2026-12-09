@@ -39,6 +39,11 @@ pub(super) struct Pages {
     pub(super) settings: Option<super::settings_panel::SettingsPage>,
     /// Open Recycle Bin page.
     pub(super) recycle: Option<super::recycle_page::RecyclePage>,
+    /// A question about the whole Recycle Bin asked without its page (#1057).
+    pub(super) recycle_ask: Option<(
+        gpui::Entity<crate::recycle_bin::RecycleBin>,
+        gpui::Subscription,
+    )>,
     /// Open Home pages, one per tab at most.
     pub(super) homes: Vec<super::home_page::HomeView>,
     /// Open What's new page.

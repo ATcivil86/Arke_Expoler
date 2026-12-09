@@ -9,10 +9,15 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::cache::walked_path;
 use super::{FULL_WALK_EVERY, PROGRESS_TICK, ROOT_RETRY, Rebuild, Shared, spawn};
-use crate::index::Index;
+use crate::index::{BuildRules, Index};
 use crate::journal::Cursor;
 
 impl Shared {
+    /// What the current index leaves out.
+    pub(super) fn rules(&self) -> Arc<BuildRules> {
+        Arc::clone(&self.rules.read())
+    }
+
     /// Age of the current index; `None` if there is none yet.
     pub(super) fn age(&self) -> Option<Duration> {
         let built = self.index.read().as_ref()?.built_at();
@@ -97,6 +102,12 @@ impl Shared {
         if matches!(reason, Rebuild::OverlayFull(_)) && self.merge() {
             return;
         }
+        // Held for the whole build: a change of the exclusions meanwhile gets a build of its own.
+        let next = self.next_rules.lock().take();
+        if let Some(next) = next {
+            *self.rules.write() = next;
+        }
+        let rules = self.rules();
         *self.last_rebuild.lock() = Some(reason);
         self.rebuilds.fetch_add(1, Ordering::Relaxed);
         log::info!(
@@ -205,7 +216,7 @@ impl Shared {
                 &self.stopped,
                 &self.progress,
                 &move || init(),
-                &self.rules,
+                &rules,
             ),
             None => Index::build_listed(
                 self.fs.as_ref(),
@@ -214,7 +225,7 @@ impl Shared {
                 &self.stopped,
                 &self.progress,
                 &move || init(),
-                &self.rules,
+                &rules,
                 &lister,
             ),
         }
@@ -286,21 +297,22 @@ impl Shared {
             .last_full_walk
             .lock()
             .is_some_and(|at| now.saturating_sub(at) < FULL_WALK_EVERY.as_secs());
+        let rules = self.rules();
         let old = current.filter(|old| {
             self.opts.incremental
                 && walked_lately
                 && !matches!(reason, Rebuild::Requested)
                 && old.roots() == self.opts.roots.as_slice()
-                && old.skipped_build_dirs() == self.rules.skip_build_dirs
-                && old.excluded_hash() == self.rules.fingerprint()
-                && self.rules.max_items.is_none_or(|max| old.len() < max)
+                && old.skipped_build_dirs() == rules.skip_build_dirs
+                && old.excluded_hash() == rules.fingerprint()
+                && rules.max_items.is_none_or(|max| old.len() < max)
         })?;
         let overlay = self.overlay.lock().clone();
         if overlay.is_empty() {
             return Some((Arc::clone(old), Vec::new()));
         }
         let relist = overlay.folders_touched();
-        old.merged(&overlay, &self.rules, &self.stopped)
+        old.merged(&overlay, &rules, &self.stopped)
             .map(|merged| (Arc::new(merged.index), relist))
     }
 
@@ -323,7 +335,7 @@ impl Shared {
         };
         self.merging.store(true, Ordering::Release);
         (self.on_change)();
-        let merged = index.merged(&overlay, &self.rules, &self.stopped);
+        let merged = index.merged(&overlay, &self.rules(), &self.stopped);
         let recorded = overlay.len();
         drop(overlay);
         let Some(crate::index::Merged {

@@ -302,7 +302,9 @@ dependencies = [
  "arke-ui",
  "embed-resource",
  "env_logger",
+ "flate2",
  "flume",
+ "foldhash",
  "gpui-pre",
  "gpui-pre-platform",
  "gpui-pre-windows",
@@ -315,6 +317,7 @@ dependencies = [
  "proptest",
  "raw-window-handle",
  "rust-i18n",
+ "rust-i18n-support",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -419,8 +422,10 @@ dependencies = [
  "flume",
  "jiff",
  "log",
+ "num-bigint 0.5.1",
  "parking_lot",
  "percent-encoding",
+ "ring",
  "roxmltree 0.21.2",
  "russh",
  "russh-sftp",
@@ -430,6 +435,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

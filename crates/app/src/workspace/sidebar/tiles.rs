@@ -212,13 +212,22 @@ impl Sidebar {
         let row_menu = path.to_path_buf();
         let renaming = self.favorite_rename_box(path);
         let renamed = renaming.is_some();
-        // Renaming (#259): the name turns into the box, inside the tile.
+        // Renaming (#259): the name turns into the box, inside the tile. The box is taller than
+        // the name, which keeps its room, so the icon stays put (#1045).
         let name = match renaming {
             Some(input) => div()
+                .relative()
                 .w_full()
-                .px(theme::s_2())
-                .flex()
-                .child(crate::place_names::rename_box(input))
+                .child(div().invisible().truncate().child(label.clone()))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .px(theme::s_2())
+                        .flex()
+                        .items_center()
+                        .child(crate::place_names::rename_box(input)),
+                )
                 .into_any_element(),
             None => div()
                 .max_w_full()

@@ -214,16 +214,16 @@ tint.accent:
   fr: "Comme l'accentuation"
   ko: "강조 색에 맞춤"
 tint.paper:
-  en: Like the file list
-  zh-TW: 與檔案清單相同
-  zh-CN: 与文件列表相同
-  de: Wie die Dateiliste
-  es: Igual que la lista de archivos
-  pt-BR: Igual à lista de arquivos
-  ja: ファイル一覧と同じ
-  ru: "Как список файлов"
-  fr: "Comme la liste de fichiers"
-  ko: "파일 목록과 같게"
+  en: Sidebar like the files area
+  zh-TW: 側邊欄與檔案區同色
+  zh-CN: 侧边栏与文件区同色
+  de: Seitenleiste wie Dateibereich
+  es: Barra lateral como los archivos
+  pt-BR: Barra lateral como os arquivos
+  ja: サイドバーをファイル領域と同じ色に
+  ru: "Боковая панель как область файлов"
+  fr: "Barre latérale comme les fichiers"
+  ko: "사이드바를 파일 영역과 같은 색으로"
 settings.theme_gray:
   en: Dark gray
   zh-TW: 深灰
@@ -1457,16 +1457,16 @@ settings.one_tab_per_folder:
   fr: "Un onglet par dossier"
   ko: "폴더당 탭 1개"
 settings.new_tab:
-  en: "When you press Ctrl+T"
-  zh-TW: "按 Ctrl+T 時"
-  zh-CN: "按 Ctrl+T 时"
-  de: "Bei Strg+T"
-  es: "Al pulsar Ctrl+T"
-  pt-BR: "Ao pressionar Ctrl+T"
-  ja: "Ctrl+T を押したとき"
-  ru: "При нажатии Ctrl+T"
-  fr: "Quand vous appuyez sur Ctrl+T"
-  ko: "Ctrl+T를 누를 때"
+  en: "When you press Ctrl+T or +"
+  zh-TW: "按 Ctrl+T 或「+」時"
+  zh-CN: "按 Ctrl+T 或“+”时"
+  de: "Bei Strg+T oder „+“"
+  es: "Al pulsar Ctrl+T o «+»"
+  pt-BR: "Ao pressionar Ctrl+T ou “+”"
+  ja: "Ctrl+T または「+」を押したとき"
+  ru: "При нажатии Ctrl+T или «+»"
+  fr: "Quand vous appuyez sur Ctrl+T ou « + »"
+  ko: "Ctrl+T 또는 +를 누를 때"
 settings.new_tab_box:
   en: Go to folder
   zh-TW: 前往資料夾
@@ -3150,17 +3150,39 @@ settings.search_scope:
   ru: "Диски"
   fr: "Lecteurs"
   ko: "드라이브"
-settings.search_scope_desc:
-  en: "To leave out a folder, right-click it › Exclude from PC search"
-  zh-TW: "要排除資料夾：在它上面按右鍵 →「從整台電腦搜尋排除」"
-  zh-CN: "要排除文件夹：右键单击它 →“从整台电脑搜索中排除”"
-  de: Um einen Ordner auszulassen, mit der rechten Maustaste anklicken › Aus PC-Suche ausschließen
-  es: Para dejar fuera una carpeta, haga clic derecho en ella › Excluir de la búsqueda del equipo
-  pt-BR: Para deixar uma pasta de fora, clique com o botão direito › Excluir da pesquisa do computador
-  ja: フォルダーを除外するには、右クリック › PC の検索から除外
-  ru: "Чтобы исключить папку, щелкните ее правой кнопкой › Исключить из поиска по компьютеру"
-  fr: "Pour laisser de côté un dossier, faites un clic droit dessus › Exclure de la recherche du PC"
-  ko: "폴더를 제외하려면 마우스 오른쪽 단추로 클릭 › 내 PC 검색에서 제외"
+settings.search_exclude:
+  en: "Exclude a folder"
+  zh-TW: "排除資料夾"
+  zh-CN: "排除文件夹"
+  de: Ordner ausschließen
+  es: Excluir una carpeta
+  pt-BR: Excluir uma pasta
+  ja: フォルダーを除外
+  ru: "Исключить папку"
+  fr: "Exclure un dossier"
+  ko: "폴더 제외"
+settings.search_exclude_hint:
+  en: "Folder name or path"
+  zh-TW: "資料夾名稱或路徑"
+  zh-CN: "文件夹名称或路径"
+  de: Ordnername oder Pfad
+  es: Nombre o ruta de la carpeta
+  pt-BR: Nome ou caminho da pasta
+  ja: フォルダー名またはパス
+  ru: "Имя папки или путь"
+  fr: "Nom ou chemin du dossier"
+  ko: "폴더 이름 또는 경로"
+settings.search_exclude_none:
+  en: "No folder found to exclude"
+  zh-TW: "找不到可以排除的資料夾"
+  zh-CN: "找不到可以排除的文件夹"
+  de: Kein Ordner zum Ausschließen gefunden
+  es: No se encontró ninguna carpeta para excluir
+  pt-BR: Nenhuma pasta encontrada para excluir
+  ja: 除外できるフォルダーが見つかりません
+  ru: "Нет папок для исключения"
+  fr: "Aucun dossier à exclure trouvé"
+  ko: "제외할 폴더를 찾을 수 없습니다"
 settings.search_network_readd:
   en: "Add back"
   zh-TW: "加回"

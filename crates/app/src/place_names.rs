@@ -148,6 +148,22 @@ pub(crate) fn drive_name(label: String) -> gpui::Div {
 pub(crate) fn rename_box(input: Entity<TextInput>) -> AnyElement {
     div()
         .debug_selector(|| "place-rename-box".to_owned())
+        // A press anywhere else ends the rename and keeps what was typed, also where nothing takes
+        // the keyboard (the sidebar's empty space, #1045).
+        .on_mouse_down_out({
+            let input = input.downgrade();
+            move |_, window, cx| {
+                let input = input.clone();
+                // After the press: what took the keyboard ended the rename already.
+                window.defer(cx, move |window, cx| {
+                    let _ = input.update(cx, |input, cx| {
+                        if gpui::Focusable::focus_handle(input, cx).is_focused(window) {
+                            cx.emit(crate::text_input::InputEvent::Confirm);
+                        }
+                    });
+                });
+            }
+        })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())

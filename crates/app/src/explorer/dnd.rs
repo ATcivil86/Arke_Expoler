@@ -51,11 +51,13 @@ use super::drop_policy::{
 use super::{Explorer, kind_icon, spawn_thread};
 
 mod hold;
+mod writable;
 use crate::media::MediaKey;
 use crate::recycle_bin::RecycleBin;
 use crate::shell::{DragImage, DragImageRequest, RecycledItem};
 use crate::theme::{self, UiFont as _};
 pub(crate) use hold::{hold_temp_drop, in_temp_folder, new_drop_folder};
+pub(crate) use writable::Writable;
 
 /// Longest edge when decoding the drag image ourselves.
 const DRAG_THUMBNAIL: u32 = 96;
@@ -2198,9 +2200,16 @@ fn transfer_into(
             let (paths, held) = hold_temp_drop(paths);
             if transfer == Transfer::Link && !held {
                 runner.update(cx, |e, cx| e.create_shortcuts(paths, dest, cx));
+            } else if held || transfer == Transfer::Move {
+                runner.update(cx, |e, cx| e.transfer_paths(paths, dest, true, cx));
             } else {
-                let is_move = held || transfer == Transfer::Move;
-                runner.update(cx, |e, cx| e.transfer_paths(paths, dest, is_move, cx));
+                runner.update(cx, |e, cx| {
+                    let shell = Arc::clone(&e.services.shell);
+                    let writable = Writable::note(&paths, move |p| shell.is_fixed_disk(p));
+                    if useful_drop(&paths, &dest) || already_in(&paths, &dest) {
+                        e.run_dropped_copy(paths, dest, writable, cx);
+                    }
+                });
             }
         }
         Source::Files

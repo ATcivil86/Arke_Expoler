@@ -286,7 +286,6 @@ pub(super) static GROUPS: &[GroupDef] = &[
         PageId::Search,
         Some("settings.search_scope"),
     )
-    .note("settings.search_scope_desc")
     .needs(global_search_on),
     GroupDef::boxed(
         GroupId::Network,

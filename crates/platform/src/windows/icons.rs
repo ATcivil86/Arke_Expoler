@@ -10,8 +10,8 @@ use std::path::{Component, Path, Prefix};
 use arke_core::thumbs::Thumbnail;
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, GetDIBits, GetObjectW,
-    HBITMAP, HGDIOBJ, ReleaseDC,
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, GetDIBits, GetDeviceCaps,
+    GetObjectW, HBITMAP, HGDIOBJ, LOGPIXELSX, ReleaseDC,
 };
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::UI::Shell::{
@@ -76,7 +76,7 @@ pub fn file_icon(path: &Path, size: u32) -> Option<Thumbnail> {
     let bitmap = unsafe { Owned::new(bitmap) };
     let mut icon = bitmap_pixels(*bitmap)?;
     if path.extension().is_some_and(is_link_extension) {
-        add_link_arrow(&mut icon);
+        add_link_arrow(&mut icon, size);
     }
     Some(icon)
 }
@@ -87,12 +87,34 @@ pub(crate) fn is_link_extension(ext: &std::ffi::OsStr) -> bool {
     ext.eq_ignore_ascii_case("lnk") || ext.eq_ignore_ascii_case("url")
 }
 
-/// Draws the shell's shortcut arrow (its own overlay icon, at the size nearest the icon's) in the
-/// icon's bottom-left corner. An icon is left as it is when the shell has no such overlay.
-pub(crate) fn add_link_arrow(icon: &mut Thumbnail) {
-    if let Some(arrow) = crate::windows::dragimage::link_overlay(icon.width.max(icon.height)) {
-        icon.draw_overlay(&arrow);
+/// Draws the shell's shortcut arrow (its own overlay icon, at the size nearest the one drawn) in
+/// the icon's bottom-left corner, as big as File Explorer has it on an icon drawn `px` wide (0:
+/// as wide as it is). An icon is left as it is when the shell has no such overlay.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a side of at most the icon's"
+)]
+pub(crate) fn add_link_arrow(icon: &mut Thumbnail, px: u32) {
+    let whole = icon.width.max(icon.height);
+    let drawn = if px == 0 { whole } else { px } as f32;
+    let scale = system_scale();
+    let share = arke_core::thumbs::link_overlay_side(drawn / scale) * scale / drawn;
+    let side = (whole as f32 * share).round() as u32;
+    if let Some(arrow) = crate::windows::dragimage::link_overlay(side) {
+        icon.draw_overlay(&arrow, side);
     }
+}
+
+/// How much Windows scales the main display (1.5 at 150%).
+fn system_scale() -> f32 {
+    // SAFETY: the screen's device context, released below.
+    let dc = unsafe { GetDC(None) };
+    // SAFETY: dc is the context above; only a number is read from it.
+    let dpi = unsafe { GetDeviceCaps(Some(dc), LOGPIXELSX) };
+    // SAFETY: releases the context above, once.
+    unsafe { ReleaseDC(None, dc) };
+    (dpi as f32 / 96.).max(1.)
 }
 
 /// Largest icon frame Windows keeps (the `.ico` format's largest).
@@ -170,7 +192,7 @@ pub(crate) fn bitmap_pixels(bitmap: HBITMAP) -> Option<Thumbnail> {
     Some(Thumbnail {
         width,
         height,
-        rgba: bgra_premultiplied_to_rgba(bgra, None),
+        rgba: bgra_premultiplied_to_rgba(bgra),
     })
 }
 
@@ -183,7 +205,7 @@ pub(crate) fn icon_pixels(color: HBITMAP, mask: HBITMAP) -> Option<Thumbnail> {
     Some(Thumbnail {
         width,
         height,
-        rgba: bgra_premultiplied_to_rgba(bgra, mask.as_ref().map(|(_, _, m)| m.as_slice())),
+        rgba: icon_bgra_to_rgba(bgra, mask.as_ref().map(|(_, _, m)| m.as_slice())),
     })
 }
 
@@ -238,14 +260,30 @@ fn bitmap_bgra(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
     (lines != 0).then_some((width as u32, height as u32, buf))
 }
 
-/// GDI returns premultiplied BGRA. A bitmap whose alpha channel is missing is opaque, or, with
-/// an icon's `mask` (BGRA of its AND mask: white is transparent), opaque where the mask says so.
+/// The shell's pictures (`IShellItemImageFactory`, menu bitmaps) are premultiplied BGRA. One
+/// whose alpha channel is missing is opaque.
+fn bgra_premultiplied_to_rgba(buf: Vec<u8>) -> Vec<u8> {
+    let mut rgba = icon_bgra_to_rgba(buf, None);
+    for p in rgba.as_chunks_mut::<4>().0 {
+        if p[3] != 0 && p[3] != 255 {
+            let a = u16::from(p[3]);
+            for c in &mut p[..3] {
+                *c = (u16::from(*c) * 255 / a).min(255) as u8;
+            }
+        }
+    }
+    rgba
+}
+
+/// An icon's colour bitmap (`ICONINFO::hbmColor`) is straight BGRA: its colours are taken as they
+/// are (#1093). Without an alpha channel it is opaque, or, with the icon's `mask` (BGRA of its AND
+/// mask: white is transparent), opaque where the mask says so.
 ///
 /// The alpha channel counts as missing when it is empty, and also when only a few pixels have
 /// any while many more have colour at alpha 0: a type's icon built from an old-style resource
 /// can come back with a stray pixel or two of alpha, and trusting that drew the whole icon
 /// transparent except for a dot.
-fn bgra_premultiplied_to_rgba(mut buf: Vec<u8>, mask: Option<&[u8]>) -> Vec<u8> {
+fn icon_bgra_to_rgba(mut buf: Vec<u8>, mask: Option<&[u8]>) -> Vec<u8> {
     let (mut with_alpha, mut hidden) = (0usize, 0usize);
     for p in buf.as_chunks::<4>().0 {
         if p[3] != 0 {
@@ -259,13 +297,9 @@ fn bgra_premultiplied_to_rgba(mut buf: Vec<u8>, mask: Option<&[u8]>) -> Vec<u8> 
     for (i, p) in buf.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         p.swap(0, 2);
         if has_alpha {
-            if p[3] != 0 && p[3] != 255 {
-                let a = u16::from(p[3]);
-                for c in &mut p[..3] {
-                    *c = (u16::from(*c) * 255 / a).min(255) as u8;
-                }
-            }
-        } else if mask.is_some_and(|m| m[i * 4] != 0) {
+            continue;
+        }
+        if mask.is_some_and(|m| m[i * 4] != 0) {
             // The mask marks it transparent.
             *p = [0; 4];
         } else {
@@ -347,7 +381,7 @@ mod tests {
             rgba: [200, 30, 30, 255].repeat(64 * 64),
         };
         let before = icon.clone();
-        add_link_arrow(&mut icon);
+        add_link_arrow(&mut icon, 0);
         assert_ne!(icon, before, "the arrow is drawn");
         let corner = |t: &Thumbnail| t.rgba[(5 * 64 + 60) * 4..(5 * 64 + 60) * 4 + 4].to_vec();
         assert_eq!(corner(&icon), corner(&before), "the top right is untouched");
@@ -368,6 +402,56 @@ mod tests {
             width: 1,
             height: 1,
             rgba: vec![1, 2, 3, 255],
+        }
+    }
+
+    /// An `.ico` with one `side` px frame, every pixel `rgba`, as a bitmap or a PNG.
+    fn ico(side: u8, rgba: [u8; 4], png: bool) -> Vec<u8> {
+        let count = usize::from(side) * usize::from(side);
+        let frame = if png {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(side.into(), side.into(), image::Rgba(rgba))
+                .write_to(&mut out, image::ImageFormat::Png)
+                .unwrap();
+            out.into_inner()
+        } else {
+            let mut out = Vec::new();
+            // BITMAPINFOHEADER; the height counts the AND mask too.
+            for v in [40, u32::from(side), u32::from(side) * 2] {
+                out.extend(v.to_le_bytes());
+            }
+            out.extend([1, 0, 32, 0]);
+            out.extend([0; 24]);
+            let [r, g, b, a] = rgba;
+            out.extend([b, g, r, a].repeat(count));
+            let mask_row = usize::from(side).div_ceil(32) * 4;
+            out.extend(vec![0; mask_row * usize::from(side)]);
+            out
+        };
+        let mut file = vec![0, 0, 1, 0, 1, 0, side, side, 0, 0, 1, 0, 32, 0];
+        file.extend(u32::try_from(frame.len()).unwrap().to_le_bytes());
+        file.extend(22u32.to_le_bytes());
+        file.extend(frame);
+        file
+    }
+
+    /// #1093: a half-transparent pixel keeps its colour. It came out brighter, which drew a white
+    /// edge around icons.
+    #[test]
+    fn half_transparent_icon_pixels_keep_their_colour() {
+        let dir = std::env::temp_dir();
+        // As made for the size, and scaled down and up by Windows.
+        for (png, px) in [(false, 48), (true, 48), (false, 32), (true, 96)] {
+            let name = format!("arke-test-icon-{}-{png}-{px}.ico", std::process::id());
+            let path = dir.join(name);
+            std::fs::write(&path, ico(48, [100, 60, 20, 128], png)).unwrap();
+            let icon = resource_icon(&path, 0, px);
+            std::fs::remove_file(&path).unwrap();
+            let icon = icon.expect("the icon");
+            let middle = icon.rgba.as_chunks::<4>().0[icon.rgba.len() / 8];
+            for (got, want) in middle.into_iter().zip([100u8, 60, 20, 128]) {
+                assert!(got.abs_diff(want) <= 2, "png {png}, {px} px: {middle:?}");
+            }
         }
     }
 
@@ -413,10 +497,10 @@ mod tests {
     #[test]
     fn unpremultiplies_and_swaps_channels() {
         // Premultiplied BGRA (b=50, g=0, r=100, a=128) -> RGBA about (199, 0, 99, 128).
-        let out = bgra_premultiplied_to_rgba(vec![50, 0, 100, 128, 0, 0, 0, 0], None);
+        let out = bgra_premultiplied_to_rgba(vec![50, 0, 100, 128, 0, 0, 0, 0]);
         assert_eq!(&out[..4], &[199, 0, 99, 128]);
         // A bitmap with no alpha at all is opaque.
-        let opaque = bgra_premultiplied_to_rgba(vec![1, 2, 3, 0], None);
+        let opaque = bgra_premultiplied_to_rgba(vec![1, 2, 3, 0]);
         assert_eq!(opaque, [3, 2, 1, 255]);
     }
 
@@ -427,7 +511,7 @@ mod tests {
         let green = [0, 200, 0, 0];
         let color = green.repeat(4);
         let mask = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 0];
-        let out = bgra_premultiplied_to_rgba(color, Some(&mask));
+        let out = icon_bgra_to_rgba(color, Some(&mask));
         assert_eq!(&out[..4], &[0, 200, 0, 255]);
         assert_eq!(&out[8..12], &[0, 200, 0, 255]);
         assert_eq!(&out[12..], &[0, 0, 0, 0]);
@@ -439,7 +523,7 @@ mod tests {
     fn a_stray_alpha_pixel_does_not_hide_the_icon() {
         let mut color = [10, 120, 10, 0].repeat(64);
         color[3] = 255;
-        let out = bgra_premultiplied_to_rgba(color, None);
+        let out = icon_bgra_to_rgba(color, None);
         let visible = out
             .as_chunks::<4>()
             .0
@@ -452,7 +536,7 @@ mod tests {
         for p in sparse.as_chunks_mut::<4>().0.iter_mut().take(20) {
             *p = [10, 120, 10, 255];
         }
-        let out = bgra_premultiplied_to_rgba(sparse, None);
+        let out = icon_bgra_to_rgba(sparse, None);
         let visible = out
             .as_chunks::<4>()
             .0

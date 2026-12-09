@@ -64,6 +64,77 @@ fn pending_changesets(manifest: &std::path::Path, channel: &str) {
     }
 }
 
+/// Writes `text`, compressed, to `OUT_DIR/name` for `texts.rs` to unpack.
+fn pack(name: &str, text: &str) {
+    use std::io::Write as _;
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default()).join(name);
+    let packed = std::fs::File::create(&out).and_then(|file| {
+        let mut encoder = flate2::write::ZlibEncoder::new(file, flate2::Compression::best());
+        encoder.write_all(text.as_bytes())?;
+        encoder.finish()
+    });
+    if let Err(e) = packed {
+        panic!("writing {}: {e}", out.display());
+    }
+}
+
+/// The changelogs and license texts, each compressed as its file name with `.z`.
+fn pack_documents(root: &Path) {
+    for name in [
+        "CHANGELOG.md",
+        "CHANGELOG.zh-TW.md",
+        "CHANGELOG.zh-CN.md",
+        "THIRD_PARTY_LICENSES.md",
+    ] {
+        let path = root.join(name);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+        pack(&format!("{name}.z"), &text);
+    }
+}
+
+/// The interface texts of `locales/*.yml` for `texts.rs`: `keys.z` with every key, and for each
+/// language a file with its texts in the same order (U+0001 for one it doesn't have), listed in
+/// `languages.rs`. NUL separates them.
+fn pack_interface_texts(manifest: &Path) {
+    let dir = manifest.join("locales");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let languages = rust_i18n_support::load_locales(&dir.display().to_string(), |_| false);
+    let keys: std::collections::BTreeSet<&str> = languages
+        .values()
+        .flat_map(|texts| texts.keys().map(String::as_str))
+        .collect();
+    assert!(!keys.is_empty(), "no texts in {}", dir.display());
+    let joined = |texts: &mut dyn Iterator<Item = &str>| {
+        let texts: Vec<&str> = texts.collect();
+        assert!(
+            texts.iter().all(|text| !text.contains('\0')),
+            "a text in {} has a NUL in it",
+            dir.display()
+        );
+        texts.join("\0")
+    };
+    pack("keys.z", &joined(&mut keys.iter().copied()));
+    let mut code = String::from("&[\n");
+    for (language, texts) in &languages {
+        let name = format!("{language}.z");
+        let mut texts = keys
+            .iter()
+            .map(|key| texts.get(*key).map_or("\u{1}", String::as_str));
+        pack(&name, &joined(&mut texts));
+        let _ = writeln!(
+            code,
+            "    ({language:?}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}\")) as &[u8]),"
+        );
+    }
+    code.push_str("]\n");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
+    if let Err(e) = std::fs::write(out.join("languages.rs"), code) {
+        panic!("writing languages.rs: {e}");
+    }
+}
+
 /// The highlights' pictures for What's new, built into the exe: the last released version with
 /// highlights' in `assets/whats_new` (`cargo xtask version` puts them there), and for an RC or
 /// nightly build
@@ -259,12 +330,12 @@ fn main() {
 
     pending_changesets(&manifest, &channel);
     whats_new_media(&manifest, &channel);
+    pack_documents(&manifest.join("../.."));
+    pack_interface_texts(&manifest);
     delay_load();
 
     println!("cargo:rerun-if-changed=arke.rc");
     println!("cargo:rerun-if-changed=assets/brand/arke.ico");
-    // `rust_i18n::i18n!` reads the translations at compile time.
-    println!("cargo:rerun-if-changed=locales");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

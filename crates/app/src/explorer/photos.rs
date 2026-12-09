@@ -102,6 +102,10 @@ pub(crate) struct Moves {
     appear: HashMap<Arc<str>, Instant>,
     /// Pictures that went, fading out where they were (drawn under the others).
     leaving: Vec<(Entry, layout::Cell, Instant)>,
+    /// Tests: how many pictures began to slide and to fade in. On a busy machine the moves
+    /// themselves are over before a test looks.
+    #[cfg(test)]
+    begun: (usize, usize),
 }
 
 impl Moves {
@@ -540,6 +544,11 @@ impl Explorer {
         for name in added.into_iter().filter(|n| !renamed.contains_key(&***n)) {
             moves.appear.insert(Arc::clone(name), now);
         }
+        #[cfg(test)]
+        {
+            moves.begun.0 += moves.slides.len();
+            moves.begun.1 += moves.appear.len();
+        }
         // Gone (not renamed): it fades out where it was while the others close up.
         let staying: std::collections::HashSet<&str> = laid.list.iter().map(|e| &*e.name).collect();
         let sources: std::collections::HashSet<&str> = renamed.values().map(|e| &*e.name).collect();
@@ -842,11 +851,10 @@ impl Explorer {
         Some((laid.wall.cols(), laid.wall.cells.clone()))
     }
 
-    /// Tests: how many pictures slide, and how many fade in, after the last change.
+    /// Tests: how many pictures began to slide, and how many to fade in, so far.
     #[cfg(test)]
     pub(crate) fn photo_moves_for_test(&self) -> (usize, usize) {
-        let moves = self.photos.moves.borrow();
-        (moves.slides.len(), moves.appear.len())
+        self.photos.moves.borrow().begun
     }
 
     /// Tests: how many pictures' headers are known.

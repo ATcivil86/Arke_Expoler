@@ -48,6 +48,7 @@ pub mod shell_new;
 pub mod shell_notify;
 pub mod takeover;
 pub mod text;
+pub mod to_explorer;
 pub mod tray;
 pub mod video;
 pub mod viewsite;
@@ -446,7 +447,7 @@ pub fn supports_mica() -> bool {
     status.is_ok() && info.dwMajorVersion >= 10 && info.dwBuildNumber >= 22000
 }
 
-/// UI language: `ARKE_LANG` wins, otherwise the user locale. Traditional Chinese locales
+/// UI language: `ARKE_LANG` wins, otherwise Windows' display language. Traditional Chinese locales
 /// (TW, HK, MO, Hant) map to zh-TW, other Chinese ones (CN, SG, Hans, plain zh) to zh-CN,
 /// Japanese, German, Spanish and Portuguese ones to ja, de, es and pt-BR, Russian, French and
 /// Korean ones to ru, fr and ko, everything else to English.
@@ -457,10 +458,11 @@ pub fn ui_locale() -> String {
     system_locale().to_owned()
 }
 
-/// UI language Windows itself is set to (`zh-TW`, `zh-CN`, `ja`, `de`, `es`, `pt-BR`, `ru`, `fr`, `ko` or `en`), ignoring
-/// `ARKE_LANG` and the Language setting.
+/// The language Windows itself is shown in, or English when Arke has no translation for it,
+/// ignoring `ARKE_LANG` and the Language setting. Not the regional format: an English Windows with
+/// German dates is English (#1076).
 pub(crate) fn system_locale() -> &'static str {
-    locale_for(&user_locale_name())
+    system_display_locale().unwrap_or("en")
 }
 
 /// The user's locale name as Windows reports it (`zh-HK`, `en-US`), empty if it can't be read.
@@ -497,8 +499,8 @@ pub fn text_locale(ui: &str, system: &str) -> Option<&'static str> {
 }
 
 /// The language Windows shows its own texts in (File Explorer's type names), as one of Arke's
-/// locales; `None` when Arke has no translation for it. Not the regional format of
-/// [`system_locale`].
+/// locales; `None` when Arke has no translation for it. Not the regional format
+/// ([`user_locale_name`]).
 pub fn system_display_locale() -> Option<&'static str> {
     let mut buf = [0u16; 85];
     // SAFETY: no arguments.
@@ -598,10 +600,20 @@ pub fn dos_device(letter: char) -> Option<String> {
     (!first.is_empty()).then(|| String::from_utf16_lossy(first))
 }
 
+/// The drives to list, a bit per letter (A: first): every drive but those the policy "Hide these
+/// specified drives in My Computer" (`NoDrives`) hides, as in File Explorer (#1088). Their folders
+/// still open when asked for.
+pub fn listed_drives() -> u32 {
+    use windows::Win32::UI::Shell::{REST_NODRIVES, SHRestricted};
+    // SAFETY: no arguments; reads the current drive letter bitmask.
+    let drives = unsafe { GetLogicalDrives() };
+    // SAFETY: plain query; the shell reads the policy, the machine's before the user's.
+    drives & !unsafe { SHRestricted(REST_NODRIVES) }
+}
+
 /// Fixed drive roots (`C:\`). Only asks for the drive type, no disk access; fine on the UI thread.
 pub fn fixed_drive_roots() -> Vec<PathBuf> {
-    // SAFETY: no arguments; reads the current drive letter bitmask.
-    let mask = unsafe { GetLogicalDrives() };
+    let mask = listed_drives();
     (0..26u8)
         .filter(|i| mask & (1 << i) != 0)
         .map(|i| format!("{}:\\", char::from(b'A' + i)))
@@ -616,8 +628,7 @@ pub fn fixed_drive_roots() -> Vec<PathBuf> {
 
 /// Network drive roots (`X:\`). Only asks for the drive type, no network; fine on the UI thread.
 pub fn network_drive_roots() -> Vec<PathBuf> {
-    // SAFETY: no arguments; reads the current drive letter bitmask.
-    let mask = unsafe { GetLogicalDrives() };
+    let mask = listed_drives();
     (0..26u8)
         .filter(|i| mask & (1 << i) != 0)
         .map(|i| format!("{}:\\", char::from(b'A' + i)))

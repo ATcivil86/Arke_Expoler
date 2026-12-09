@@ -535,6 +535,17 @@ fail.disk_full:
   ru: "Недостаточно места для «%{name}»"
   fr: "Espace insuffisant pour « %{name} »"
   ko: "“%{name}”을(를) 위한 공간이 부족합니다"
+fail.too_big_for_drive:
+  en: "“%{name}” is too large for this drive: FAT32 can't hold files over 4 GB"
+  zh-TW: "「%{name}」太大，無法放進這個磁碟機：FAT32 無法存放超過 4 GB 的檔案"
+  zh-CN: "“%{name}”太大，无法放入此驱动器：FAT32 无法存放超过 4 GB 的文件"
+  de: "„%{name}“ ist zu groß für dieses Laufwerk: FAT32 kann keine Dateien über 4 GB speichern"
+  es: "“%{name}” es demasiado grande para esta unidad: FAT32 no admite archivos de más de 4 GB"
+  pt-BR: "“%{name}” é grande demais para esta unidade: o FAT32 não aceita arquivos com mais de 4 GB"
+  ja: "「%{name}」は大きすぎてこのドライブに保存できません。FAT32 には 4 GB を超えるファイルを保存できません"
+  ru: "«%{name}» слишком велик для этого диска: FAT32 не поддерживает файлы больше 4 ГБ"
+  fr: "« %{name} » est trop volumineux pour ce lecteur : FAT32 n'accepte pas les fichiers de plus de 4 Go"
+  ko: "“%{name}”이(가) 너무 커서 이 드라이브에 저장할 수 없습니다. FAT32에는 4GB를 초과하는 파일을 저장할 수 없습니다"
 fail.offline:
   en: "Can't reach the network location of “%{name}”"
   zh-TW: "無法連線到「%{name}」所在的網路位置"
@@ -733,6 +744,17 @@ fail.why_disk_full:
   ru: "недостаточно места"
   fr: "espace insuffisant"
   ko: "공간 부족"
+fail.why_too_big_for_drive:
+  en: FAT32 can't hold files over 4 GB
+  zh-TW: FAT32 無法存放超過 4 GB 的檔案
+  zh-CN: FAT32 无法存放超过 4 GB 的文件
+  de: FAT32 kann keine Dateien über 4 GB speichern
+  es: FAT32 no admite archivos de más de 4 GB
+  pt-BR: o FAT32 não aceita arquivos com mais de 4 GB
+  ja: FAT32 には 4 GB を超えるファイルを保存できません
+  ru: "FAT32 не поддерживает файлы больше 4 ГБ"
+  fr: "FAT32 n'accepte pas les fichiers de plus de 4 Go"
+  ko: "FAT32에는 4GB를 초과하는 파일을 저장할 수 없음"
 fail.why_name_taken:
   en: an item with the same name appeared there meanwhile
   zh-TW: 期間那裡出現了同名的項目
@@ -1365,7 +1387,7 @@ ops.new_folder_name:
 ops.new_text_file_name:
   en: New Text Document
   zh-TW: 新增文字文件
-  zh-CN: 新建 文本文档
+  zh-CN: 新建文本文档
   de: Neues Textdokument
   es: Nuevo documento de texto
   pt-BR: Novo Documento de Texto
@@ -2154,6 +2176,17 @@ recycle.confirm_restore_all_other:
   ru: "Элементы (%{count}) вернутся на прежние места."
   fr: "%{count} éléments retourneront à leur emplacement d'origine."
   ko: "항목 %{count}개가 원래 위치로 돌아갑니다."
+title.admin:
+  en: "Running as administrator: folders opened by other programs each get their own window. Start Arke normally to avoid this."
+  zh-TW: "正以系統管理員身分執行：其他程式打開的資料夾會各開一個視窗。以一般方式啟動 Arke 就不會這樣。"
+  zh-CN: "正以管理员身份运行：其他程序打开的文件夹会各开一个窗口。以普通方式启动 Arke 就不会这样。"
+  de: "Läuft als Administrator: Ordner, die andere Programme öffnen, erhalten je ein eigenes Fenster. Arke normal starten, um das zu vermeiden."
+  es: "Se ejecuta como administrador: cada carpeta que abran otros programas tendrá su propia ventana. Inicie Arke normalmente para evitarlo."
+  pt-BR: "Executando como administrador: cada pasta aberta por outros programas terá sua própria janela. Inicie o Arke normalmente para evitar isso."
+  ja: "管理者として実行中: 他のプログラムが開くフォルダーはそれぞれ別のウィンドウになります。通常どおり Arke を起動すれば防げます。"
+  ru: "Запущено от имени администратора: каждая папка, открытая другой программой, получает отдельное окно. Чтобы этого не было, запустите Arke обычным образом."
+  fr: "Exécuté en tant qu'administrateur : chaque dossier ouvert par un autre programme a sa propre fenêtre. Démarrez Arke normalement pour l'éviter."
+  ko: "관리자 권한으로 실행 중: 다른 프로그램이 여는 폴더마다 창이 따로 열립니다. Arke를 일반 모드로 시작하면 이런 일이 없습니다."
 ops.center_title:
   en: "File operations"
   zh-TW: "檔案操作"
@@ -2551,6 +2584,17 @@ ops.state_asking:
   ru: "Ожидание вашего выбора"
   fr: "En attente de votre choix"
   ko: "선택을 기다리는 중"
+ops.state_finishing:
+  en: "Finishing…"
+  zh-TW: "正在完成…"
+  zh-CN: "正在完成…"
+  de: Wird abgeschlossen…
+  es: Finalizando…
+  pt-BR: Finalizando…
+  ja: 完了処理中…
+  ru: "Завершение…"
+  fr: "Finalisation…"
+  ko: "마무리하는 중…"
 ops.state_verifying:
   en: "Verifying…"
   zh-TW: "正在驗證…"

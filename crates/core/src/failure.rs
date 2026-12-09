@@ -32,6 +32,8 @@ pub enum FailReason {
     BadNameInside,
     /// Not enough free space.
     DiskFull,
+    /// The file is bigger than the destination's file system can hold: over 4 GB on FAT32 (#1015).
+    TooBigForDrive,
     /// The network location can't be reached.
     Offline,
     /// The item no longer exists. Deleting it counts as done.
@@ -142,6 +144,9 @@ pub const fn from_hresult(hr: i32) -> FailReason {
         0x8027_0036 | 0x8027_0037 | 0x8027_003A => FailReason::NoRecycleBin,
         // COPYENGINE_E_DISK_FULL, _DISK_FULL_CLEAN, _REMOVABLE_FULL
         0x8027_0032 | 0x8027_0033 | 0x8027_000E => FailReason::DiskFull,
+        // COPYENGINE_E_FILE_TOO_LARGE. Not Win32's ERROR_FILE_TOO_LARGE, which is WebDAV's own
+        // limit on downloads.
+        0x8027_000D => FailReason::TooBigForDrive,
         // COPYENGINE_E_NET_DISCONNECT_SRC / _DEST
         0x8027_0025 | 0x8027_0026 => FailReason::Offline,
         // COPYENGINE_E_PATH_NOT_FOUND_SRC
@@ -239,6 +244,8 @@ mod tests {
         assert_eq!(hr(0x8027_0036), FailReason::NoRecycleBin);
         assert_eq!(hr(0x8027_0037), FailReason::NoRecycleBin);
         assert_eq!(hr(0x8027_0023), FailReason::Gone);
+        assert_eq!(hr(0x8027_000D), FailReason::TooBigForDrive);
+        assert_eq!(hr(0x8007_00DF), FailReason::Other);
         // What the destination can't keep (an exFAT drive): streams, extended attributes,
         // properties.
         assert_eq!(hr(0x8027_002D), FailReason::PropertiesLost);

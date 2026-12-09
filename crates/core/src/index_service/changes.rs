@@ -130,7 +130,7 @@ impl Shared {
     /// changes aren't recorded.
     fn skipped_folder_of(&self, path: &Path) -> Option<PathBuf> {
         self.build_dir_of(path)
-            .or_else(|| self.rules.excluded_folder_of(path).map(Path::to_path_buf))
+            .or_else(|| self.rules().excluded_folder_of(path).map(Path::to_path_buf))
     }
 
     /// Takes possibly changed paths and stats them in the background. A change inside a folder

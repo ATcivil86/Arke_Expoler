@@ -29,6 +29,7 @@ pub mod known_hosts;
 mod live_tests;
 pub mod mtp;
 pub mod routing;
+mod rsa_key;
 mod sftp;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

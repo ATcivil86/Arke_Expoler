@@ -103,6 +103,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{GUID, Interface, Owned, PCWSTR, PWSTR, implement};
 
+use super::to_explorer::ItemId;
 use crate::error::PlatformError;
 use crate::takeover::OpenRequest;
 
@@ -1555,9 +1556,8 @@ pub fn reveal_in_explorer(path: &Path, select: bool) -> Result<(), PlatformError
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Place {
     /// A place that is not a file-system folder (Control Panel and its pages, a virtual `shell:`
-    /// folder, a `::{CLSID}` object), by its desktop-absolute parsing name, which File Explorer
-    /// opens.
-    Shell(String),
+    /// folder, a `::{CLSID}` object): its desktop-absolute parsing name, and the place itself.
+    Shell(String, ItemId),
     /// A file-system folder or file.
     FileSystem,
     /// Its first names are a place of the shell's, a later one is nowhere in it (a page Windows
@@ -1626,7 +1626,9 @@ fn place_of(list: &IdList) -> Option<Place> {
     let parsing = unsafe { name.to_string() }.ok();
     // SAFETY: allocated by the shell with the COM task allocator; freed once, here.
     unsafe { CoTaskMemFree(Some(name.0.cast_const().cast())) };
-    parsing.map(Place::Shell)
+    // SAFETY: a valid absolute id list, alive through the call.
+    let id = unsafe { ItemId::copy(list.0.cast_const()) };
+    Some(Place::Shell(parsing?, id?))
 }
 
 /// What the shell parses `text` as, `None` when it can't. COM must be initialized.
@@ -1749,15 +1751,14 @@ fn child_named(folder: &windows::Win32::UI::Shell::IShellFolder, name: &str) -> 
 /// it ([`open_namespace_in_explorer`] reports that). `false` for a file-system path and for text
 /// that names nothing (a command). Reads the namespace only. Background thread.
 pub fn is_shell_namespace_path(text: &str) -> bool {
-    matches!(shell_place(text), Place::Shell(_) | Place::Missing)
+    matches!(shell_place(text), Place::Shell(..) | Place::Missing)
 }
 
-/// Starts `explorer.exe` with `target` (a Control Panel path as File Explorer shows it,
-/// `shell:...`, `::{CLSID}`): File Explorer shows it. A path by display names is handed over as
-/// the shell's own parsing name, which is all explorer.exe understands; one whose last names are
-/// nowhere fails with "not found". Launching explorer.exe directly never goes through the folder
-/// verb, and what it opens is not a file-system folder, so "Open folders in Arke" leaves it
-/// alone. Background thread.
+/// Opens `target` (a Control Panel path as File Explorer shows it, `shell:...`, `::{CLSID}`) in
+/// File Explorer, past the folder verb ([`super::to_explorer`]); if that can't be, by starting
+/// `explorer.exe` with the shell's own parsing name, which is all it understands. A path whose
+/// last names are nowhere fails with "not found". What is opened is not a file-system folder, so
+/// "Open folders in Arke" leaves it alone. Background thread.
 pub fn open_namespace_in_explorer(target: &str) -> Result<(), PlatformError> {
     use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
@@ -1765,7 +1766,8 @@ pub fn open_namespace_in_explorer(target: &str) -> Result<(), PlatformError> {
     debug_assert!(!arke_core::fs::is_ui_thread());
     let place = shell_place(target);
     let target = match &place {
-        Place::Shell(parsing) => parsing.as_str(),
+        Place::Shell(_, id) if id.clone().open() => return Ok(()),
+        Place::Shell(parsing, _) => parsing.as_str(),
         Place::Missing => {
             return Err(windows::core::Error::from(ERROR_FILE_NOT_FOUND.to_hresult()).into());
         }
@@ -2010,7 +2012,7 @@ mod tests {
         // "All Control Panel Items" under it).
         let panel = "::{26EE0668-A00A-44D7-9371-BEB064C98683}";
         let parsed = parsed_place(panel);
-        let Some(Place::Shell(parsing)) = parsed else {
+        let Some(Place::Shell(parsing, _)) = parsed else {
             panic!("Control Panel parses: {parsed:?}");
         };
         let wide = arke_core::wide(panel);
@@ -2036,12 +2038,16 @@ mod tests {
         // SAFETY: allocated by the shell for this caller; freed once.
         unsafe { CoTaskMemFree(Some(shown.0.cast_const().cast())) };
 
-        assert_eq!(walked_place(&name), Place::Shell(parsing.clone()));
-        assert_eq!(
-            walked_place(&name.to_uppercase()),
-            Place::Shell(parsing),
-            "any case"
-        );
+        for (typed, why) in [
+            (name.clone(), "as shown"),
+            (name.to_uppercase(), "any case"),
+        ] {
+            let walked = walked_place(&typed);
+            assert!(
+                matches!(&walked, Place::Shell(found, _) if *found == parsing),
+                "{why}: {walked:?}"
+            );
+        }
         assert_eq!(
             walked_place(&format!(r"{name}\arke-no-such-page-504")),
             Place::Missing

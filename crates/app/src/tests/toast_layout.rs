@@ -100,6 +100,16 @@ fn the_progress_toast_keeps_its_text_on_one_line(cx: &mut TestAppContext) {
         "the text and Cancel on one middle: {text:?} / {cancel:?}"
     );
 
+    // The text opens the list of operations; Cancel only cancels.
+    let open = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.ops_list.is_open());
+    cx.simulate_click(text.center(), gpui::Modifiers::default());
+    assert!(open(cx));
+    cx.simulate_click(gpui::point(px(5.), px(5.)), gpui::Modifiers::default());
+    assert!(!open(cx), "closed by a click elsewhere");
+    let cancel = bounds(cx, "toast-ops-action-0");
+    cx.simulate_click(cancel.center(), gpui::Modifiers::default());
+    assert!(!open(cx));
+
     release.send(()).unwrap();
     wait_until(cx, &view, "copy done", |v| v.running.count() == 0);
 }
