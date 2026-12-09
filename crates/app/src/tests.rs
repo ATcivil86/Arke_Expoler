@@ -47,6 +47,7 @@ mod expanded_more_options;
 mod external_programs;
 mod extract_queue;
 mod favorites;
+mod finish_first;
 mod focus_back_by_size;
 mod folder_merge;
 mod folder_views;
@@ -516,6 +517,8 @@ struct FakeShell {
     unsettled: Mutex<Vec<FileOp>>,
     /// Asking for administrator permission can help (`Shell::can_elevate`).
     elevation: std::sync::atomic::AtomicBool,
+    /// While set, a file operation waits for a message on it before it does anything.
+    op_gate: Mutex<Option<flume::Receiver<()>>>,
     /// While set, an operation run as administrator reports its first item done and waits for a
     /// message on it, or for its cancel.
     elevate_gate: Mutex<Option<flume::Receiver<()>>>,
@@ -653,6 +656,10 @@ impl Shell for FakeShell {
             "file_op_settled called on the UI thread"
         );
         self.settled.lock().push(op.clone());
+        let gate = self.op_gate.lock().clone();
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
         let denied: Vec<_> = {
             let denying = self.deny_settled.lock();
             op.items

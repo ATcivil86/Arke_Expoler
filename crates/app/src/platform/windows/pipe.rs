@@ -25,7 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use windows::core::{Owned, PCWSTR};
 
 use crate::instance::{
-    Asked, CLIENT_TIMEOUT, Quit, Reply, Request, SendOutcome, decode, encode, same_file,
+    Asked, CLIENT_TIMEOUT, QUITS_LATER, Quit, Reply, Request, SendOutcome, decode, encode,
+    same_file,
 };
 
 /// Max message size: paths up to 32767 UTF-16 units plus the other fields.
@@ -282,6 +283,14 @@ fn server_pid(pipe: &Pipe) -> Option<u32> {
 
 /// Sends one message on a connected pipe and reads the reply.
 fn talk(pipe: &Pipe, message: &[u8]) -> SendOutcome {
+    match talk_for_status(pipe, message) {
+        Some(1) => SendOutcome::Delivered,
+        _ => SendOutcome::Failed,
+    }
+}
+
+/// [`talk`], with the status byte the reply is; `None` when there was none.
+fn talk_for_status(pipe: &Pipe, message: &[u8]) -> Option<u8> {
     // This process was just launched by the user and holds foreground rights; pass them to the
     // resident process so its new window can come to front.
     if let Some(pid) = server_pid(pipe) {
@@ -294,15 +303,13 @@ fn talk(pipe: &Pipe, message: &[u8]) -> SendOutcome {
     let mut written = 0u32;
     // SAFETY: message is valid for the call; written is a valid out pointer.
     if unsafe { WriteFile(*pipe.0, Some(message), Some(&raw mut written), None) }.is_err() {
-        return SendOutcome::Failed;
+        return None;
     }
     let mut reply = [0u8; 1];
     let mut read = 0u32;
     // SAFETY: reply is valid and writable for the call; read is a valid out pointer.
-    match unsafe { ReadFile(*pipe.0, Some(&mut reply), Some(&raw mut read), None) } {
-        Ok(()) if read == 1 && reply[0] == 1 => SendOutcome::Delivered,
-        _ => SendOutcome::Failed,
-    }
+    let ok = unsafe { ReadFile(*pipe.0, Some(&mut reply), Some(&raw mut read), None) };
+    (ok.is_ok() && read == 1).then_some(reply[0])
 }
 
 /// Sends an integration API request (`arke.exe --api <json>`) to the resident process and waits
@@ -382,8 +389,20 @@ fn pipe_exists(name: &[u16]) -> bool {
 /// Asks the resident Arke to quit and waits up to `timeout` for it to be gone (`--quit`, the
 /// installer, uninstall), but only when it runs `exe`. The pipe is per user, not per copy: with a
 /// second copy of Arke installed, the resident one may be the other copy, which must keep running.
+/// While file operations run in it, it waits as long as they take: stopping them would leave
+/// broken files (#1078).
 pub(crate) fn quit_resident_of(exe: &Path, timeout: Duration) -> Quit {
     quit_at(&pipe_name(), exe, timeout)
+}
+
+/// What the resident process [`quit_at`] asks is, or answered.
+enum Answer {
+    /// It runs this other exe.
+    Other(PathBuf),
+    /// It quits once its file operations are done; its process id.
+    Later(u32),
+    /// Anything else.
+    Plain,
 }
 
 fn quit_at(name: &[u16], exe: &Path, timeout: Duration) -> Quit {
@@ -396,30 +415,45 @@ fn quit_at(name: &[u16], exe: &Path, timeout: Duration) -> Quit {
         .name("arke-instance-quit".into())
         .spawn(move || {
             let Ok(pipe) = connect(&pipe_name) else {
-                let _ = tx.send(None);
+                let _ = tx.send(Answer::Plain);
                 return;
             };
-            let other = server_pid(&pipe)
+            let server = server_pid(&pipe);
+            let other = server
                 .and_then(process_exe)
                 .filter(|server| !same_file(server, &exe));
-            if other.is_none() {
-                let _ = talk(&pipe, &encode(&Request::Quit));
-            }
             // Dropping the pipe without a message makes the other copy log one warning.
-            let _ = tx.send(other);
+            let answer = match (other, server) {
+                (Some(other), _) => Answer::Other(other),
+                (None, server) => match (talk_for_status(&pipe, &encode(&Request::Quit)), server) {
+                    (Some(QUITS_LATER), Some(pid)) => Answer::Later(pid),
+                    _ => Answer::Plain,
+                },
+            };
+            let _ = tx.send(answer);
         });
     if spawned.is_err() {
         return Quit::StillRunning;
     }
-    if let Ok(Some(other)) = rx.recv_timeout(CLIENT_TIMEOUT) {
-        return Quit::OtherCopy(other);
+    let mut finishing = None;
+    match rx.recv_timeout(CLIENT_TIMEOUT) {
+        Ok(Answer::Other(other)) => return Quit::OtherCopy(other),
+        Ok(Answer::Later(pid)) => finishing = Some(pid),
+        Ok(Answer::Plain) | Err(_) => {}
     }
     let deadline = std::time::Instant::now() + timeout;
-    while std::time::Instant::now() < deadline {
+    // Only while that process is there: another Arke may take the pipe over right after it.
+    while std::time::Instant::now() < deadline
+        || finishing.is_some_and(|pid| process_exe(pid).is_some())
+    {
         if !pipe_exists(name) {
             // The pipe closes as the process exits; give it a moment to finish.
             std::thread::sleep(Duration::from_millis(300));
             return Quit::Gone;
+        }
+        // The answer may come after `CLIENT_TIMEOUT`.
+        if let Ok(Answer::Later(pid)) = rx.try_recv() {
+            finishing = Some(pid);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -531,6 +565,26 @@ mod tests {
         // `quit_at` stops waiting for its pipe thread after `CLIENT_TIMEOUT`; on a busy CI runner
         // the request can still be on its way then.
         assert_eq!(rx.recv_timeout(CLIENT_TIMEOUT).unwrap(), Request::Quit);
+    }
+
+    /// An Arke that finishes its file operations first is waited for past the timeout (#1078).
+    #[test]
+    fn quit_waits_for_file_operations() {
+        let name = test_pipe("quit-later");
+        serve(listen_at(name.clone()).unwrap(), |_| {
+            Reply::Data(vec![QUITS_LATER])
+        });
+        let (tx, rx) = flume::bounded(1);
+        std::thread::spawn(move || {
+            let me = std::env::current_exe().unwrap();
+            let _ = tx.send(quit_at(&name, &me, Duration::from_millis(10)));
+        });
+        // Longer than the wait for the answer, for a busy CI runner.
+        assert!(
+            rx.recv_timeout(CLIENT_TIMEOUT + Duration::from_secs(1))
+                .is_err(),
+            "still waiting"
+        );
     }
 
     #[test]

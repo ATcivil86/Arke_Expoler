@@ -69,7 +69,7 @@ pub(crate) fn install_tray(
                     });
                 }
                 platform::tray::TrayCommand::Quit => {
-                    platform::tray::remove();
+                    // The icon goes as Arke quits (below), which may wait for a copy.
                     update_quiet::quit(update_quiet::QuitReason::User, cx);
                 }
                 platform::tray::TrayCommand::Update => {

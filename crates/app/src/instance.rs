@@ -83,6 +83,10 @@ pub(crate) enum Request {
     Api(String),
 }
 
+/// The status byte that answers [`Request::Quit`] when file operations are running: Arke quits
+/// once they are done (#1078).
+pub(crate) const QUITS_LATER: u8 = 2;
+
 /// What the resident process answers a request with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Reply {

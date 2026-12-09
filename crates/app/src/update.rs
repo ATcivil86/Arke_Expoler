@@ -917,12 +917,18 @@ pub(crate) fn start_download(release: Release, cx: &mut App) {
 }
 
 /// Restart into the new version: launch the new exe (it waits for this process to exit), then quit.
-/// An installer is handled by [`run_setup`], a background download by `update_quiet.rs`.
+/// An installer is handled by [`run_setup`], a background download by `update_quiet.rs`. Waits
+/// for the running file operations.
 pub(crate) fn restart(exe: &Path, cx: &mut App) {
     if crate::update_quiet::owns(exe, cx) {
         crate::update_quiet::restart_now(cx);
         return;
     }
+    let exe = exe.to_path_buf();
+    crate::update_quiet::restart_when_done(move |cx| restart_into(&exe, cx), cx);
+}
+
+fn restart_into(exe: &Path, cx: &mut App) {
     if is_setup(exe) {
         run_setup(exe, cx);
         return;

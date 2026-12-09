@@ -325,7 +325,7 @@ impl Explorer {
                 }
             };
             let done = work(shell.as_ref(), &progress, ops.as_ref());
-            let _ = tx.send(done);
+            crate::finish_first::deliver(&tx, done);
         });
         cx.notify();
     }

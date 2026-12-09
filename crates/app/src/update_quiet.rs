@@ -221,7 +221,8 @@ pub(crate) fn restart_waiting(cx: &App) -> bool {
     cx.try_global::<Quiet>().is_some_and(|q| q.restart_waiting)
 }
 
-fn ops_running(cx: &App) -> bool {
+/// Whether a file operation runs or waits for its turn.
+pub(crate) fn ops_running(cx: &App) -> bool {
     crate::op_center::OpCenter::jobs(cx)
         .iter()
         .any(crate::op_center::Job::running)
@@ -516,13 +517,28 @@ pub(crate) enum QuitReason {
 
 static QUIT_REASON: AtomicU8 = AtomicU8::new(0);
 
-/// Quits, noting why for [`on_quit`].
+/// Quits, or once the running file operations are done (`finish_first.rs`).
 pub(crate) fn quit(reason: QuitReason, cx: &mut App) {
+    if crate::finish_first::busy(cx) {
+        crate::finish_first::quit_after(reason, cx);
+    } else {
+        quit_now(reason, cx);
+    }
+}
+
+/// Quits, noting why for [`on_quit`].
+pub(crate) fn quit_now(reason: QuitReason, cx: &mut App) {
     note_quit(reason);
     cx.quit();
 }
 
-/// Notes why Arke is about to quit (for a quit that happens by itself).
+/// Whether Arke was told to quit (tests: there `cx.quit` does nothing).
+#[cfg(test)]
+pub(crate) fn quit_noted() -> bool {
+    QUIT_REASON.load(Ordering::Relaxed) != 0
+}
+
+/// Notes why Arke is about to quit.
 pub(crate) fn note_quit(reason: QuitReason) {
     QUIT_REASON.store(reason as u8, Ordering::Relaxed);
 }
@@ -575,8 +591,14 @@ pub(crate) fn on_quit(cx: &mut App) {
 /// "Restart now" for a background download: puts it in place and starts it with the tabs that
 /// were open. While file operations run it waits for them.
 pub(crate) fn restart_now(cx: &mut App) {
+    restart_when_done(|cx| apply(Launch::Window, cx), cx);
+}
+
+/// Runs `restart` now, or once the running file operations are done. Only the first one asked for
+/// meanwhile runs.
+pub(crate) fn restart_when_done(restart: impl Fn(&mut App) + 'static, cx: &mut App) {
     if !ops_running(cx) {
-        apply(Launch::Window, cx);
+        restart(cx);
         return;
     }
     let q = state(cx);
@@ -584,7 +606,7 @@ pub(crate) fn restart_now(cx: &mut App) {
         return;
     }
     q.restart_waiting = true;
-    cx.spawn(async |cx| {
+    cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let done = cx.update(|cx| {
@@ -595,7 +617,7 @@ pub(crate) fn restart_now(cx: &mut App) {
                     return false;
                 }
                 state(cx).restart_waiting = false;
-                apply(Launch::Window, cx);
+                restart(cx);
                 true
             });
             if done {
