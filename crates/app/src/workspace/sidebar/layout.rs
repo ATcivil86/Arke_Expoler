@@ -665,7 +665,8 @@ impl Sidebar {
                 ),
             )
         };
-        // Dropping in the empty space below the last tab moves it to the end.
+        // Dropping in the empty space below the last tab moves it to the end. With sections below
+        // the tabs it is a strip: the room left over goes under them (#1091).
         let sidebar = sidebar.child(
             div()
                 .id("tab-list-end")
@@ -675,16 +676,16 @@ impl Sidebar {
                     &self.props.tabs.layout,
                     super::super::tabmove::AreaPart::ListEnd,
                 ))
-                .flex_1()
-                .min_h(theme::s_32())
+                .when(runs.below_drawn, |d| d.flex_none().h(theme::s_12()))
+                .when(!runs.below_drawn, |d| d.flex_1().min_h(theme::s_32()))
                 .on_drop(self.on_window(Workspace::drop_tab_at_end)),
         );
         if !runs.below_drawn {
             return sidebar;
         }
-        // The sections moved below the tabs, at the sidebar's foot over Settings, scrolling on
-        // their own as the places above do.
-        sidebar.child(
+        // The sections moved below the tabs, right under them, scrolling on their own as the
+        // places above do.
+        let sidebar = sidebar.child(
             scrolling(
                 div()
                     .id("sidebar-places-below")
@@ -711,7 +712,8 @@ impl Sidebar {
                 )
                 .right(px(2.) - theme::s_8()),
             ),
-        )
+        );
+        sidebar.child(div().debug_selector(|| "sidebar-space".to_owned()).flex_1())
     }
 
     /// The places' height set by dragging the line above the tabs: while dragged, else as saved.

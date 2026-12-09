@@ -274,6 +274,15 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
     assert!(told(cx, &crate::layout::moved_text(Item::Tabs, 3, 5)));
     assert!(drawn(cx, "sidebar-places-below"));
     assert!(bounds(cx, "network-header").top() > bounds(cx, "tabs-header").top());
+    // Right under the tabs, with the free room below it (#1091).
+    let tabs = bounds(cx, "sidebar-tabs-frame");
+    let below = bounds(cx, "sidebar-places-below");
+    assert!(
+        below.top() - tabs.bottom() < crate::theme::s_32(),
+        "{below:?} under {tabs:?}"
+    );
+    let space = bounds(cx, "sidebar-space");
+    assert!(space.top() >= below.bottom() && space.size.height > crate::theme::s_32());
     assert!(bounds(cx, "this-pc-header").top() < bounds(cx, "tabs-header").top());
 }
 
