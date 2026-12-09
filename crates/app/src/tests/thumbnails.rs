@@ -1118,7 +1118,9 @@ fn network_folders_are_not_read_for_pictures(cx: &mut TestAppContext) {
 /// of subfolders isn't read all at once, and scrolling on drops the ones not started.
 #[gpui::test]
 fn only_visible_folders_are_read_and_scrolling_cancels_the_rest(cx: &mut TestAppContext) {
-    const COUNT: usize = 600;
+    // The screens at either end with a page around them are some 430 folders: a machine too slow
+    // to scroll on before the first ones are read reads them all.
+    const COUNT: usize = 1000;
     let fs = FakeFs::new();
     let folders: Vec<Entry> = (0..COUNT)
         .map(|i| picture_folder(&format!("f{i:03}"), 1))

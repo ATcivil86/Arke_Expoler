@@ -339,10 +339,11 @@ fn serves_the_cached_index_while_rebuilding() {
     assert!(svc.status().scanning.is_some(), "rebuilding meanwhile");
     assert_eq!(found(&svc, "report"), [r"C:\old\old-report.txt"]);
 
-    // Rebuild done: swapped for the new one.
+    // Rebuild done: swapped for the new one (a moment after the status says so).
     fs.release_all();
-    wait("rebuild done", || ready(&svc));
-    assert_eq!(found(&svc, "report"), [r"C:\new\new-report.txt"]);
+    wait("the new index", || {
+        ready(&svc) && found(&svc, "report") == [r"C:\new\new-report.txt"]
+    });
     drop(svc);
 }
 
